@@ -23,11 +23,12 @@ main  <-  preproduction  <-  feature/<name>   (one branch per feature, forked fr
 | `preproduction` | integration branch; parallel-safe scripts, `app_state.dart` split into part files | done |
 | `feature/ci` | GitHub Actions running `scripts/check.sh` stages on pull requests | merged |
 | `feature/design` | design system doc, theme tokens, shared widgets | merged |
-| `feature/groups` | core remove/leave/roster, signed typing frames v2, server group API | server + core merged; group app (state + UI + typing modes) in progress |
+| `feature/groups` | core remove/leave/roster, signed typing frames v2, server group API | merged (server, core and app: create, invite, remove, leave, rename, typing rows, group info) |
 | `feature/settings` | privacy policy, blocks, synced settings blob, account deletion, settings UI | merged (server + client); some toggles are stored but not yet wired (see below) |
 | `feature/receipts` | delivered + read receipts, ticks, "seen by" in groups | merged |
 | `feature/media` | link cards, responsive images, inline video, markdown/text preview | merged |
 | `feature/redesign` | every screen on the design system | auth, link, devices merged; chat, home, attachments after groups and media land |
+| `feature/wiring` | stored settings made real: disappearing messages, auto-download, metadata stripping, switches, PIN hash | merged |
 | `feature/calls` | LiveKit SFU, E2EE calls (DM + group), camera, screen share | server merged; client in progress |
 
 Wired on `feature/wiring`: disappearing messages (timer control message, `ex`, local expiry, `/prune`),
