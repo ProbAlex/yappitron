@@ -223,6 +223,16 @@ abstract final class SettingsStrings {
     'When each message was sent, or who sent it. The server stores neither.',
   ];
   static const aboutFooter = 'Messages, live typing and files are encrypted on your device before they are sent.';
+  static const diagnosticsTitle = 'Diagnostics';
+  static const diagnosticsHelp = 'What went wrong with photos, videos and sending. Kept on this device only.';
+
+  // ---- diagnostics screen
+  static const diagnosticsEmpty = 'Nothing has gone wrong here yet.';
+  static const diagnosticsIntro =
+      'These notes hold no messages, names or file names. Copy them if you report a problem.';
+  static const diagnosticsCopy = 'Copy';
+  static const diagnosticsClear = 'Clear';
+  static const diagnosticsCopied = 'Copied';
 
   // ---- chat settings sheet
   static const chatSheetTitle = 'Chat settings';
