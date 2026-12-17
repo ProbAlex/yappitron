@@ -15,6 +15,10 @@ const sizes = [
 
 test.skip(!process.env.E2E_SCREENSHOTS, 'set E2E_SCREENSHOTS=1 to save the settings screenshots');
 
+/** A section row: the page exposes it as a button named "Privacy Who can reach you, ...". */
+const sectionButton = (page: Page, section: string) =>
+  page.getByRole('button', { name: new RegExp(`^${section}\\b`) });
+
 /** Open Settings from the home menu. */
 async function openSettings(page: Page) {
   await button(page, 'Account').click();
@@ -35,14 +39,14 @@ for (const size of sizes) {
     for (const [i, section] of SECTIONS.entries()) {
       if (size.width < 600) {
         // Phone: a section opens as its own page. Go back to the list afterwards.
-        await page.getByText(section, { exact: true }).first().click();
+        await sectionButton(page, section).click();
         await page.waitForTimeout(600);
         await page.screenshot({ path: join(SHOTS, `${size.name}-${String(i + 1).padStart(2, '0')}-${section.toLowerCase()}.png`) });
         await button(page, 'Back').click();
         await page.waitForTimeout(400);
       } else {
         // Desktop: the sections sit on the left, the chosen one on the right.
-        await page.getByText(section, { exact: true }).first().click();
+        await sectionButton(page, section).click();
         await page.waitForTimeout(600);
         await page.screenshot({ path: join(SHOTS, `${size.name}-${String(i + 1).padStart(2, '0')}-${section.toLowerCase()}.png`) });
       }
