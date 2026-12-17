@@ -14,8 +14,6 @@ import 'package:yappitron/src/ui/settings/app_lock.dart';
 import 'package:yappitron/src/ui/settings/settings_screen.dart';
 import 'package:yappitron/src/ui/settings/settings_widgets.dart';
 import 'package:yappitron/src/ui/strings/settings.dart';
-import 'package:yappitron/src/ui/settings/chats_media_section.dart';
-import 'package:yappitron/src/ui/settings/appearance_section.dart';
 import 'package:yappitron/src/ui/theme/theme.dart';
 
 late YapCore core;
