@@ -4,6 +4,8 @@ import '../state/app_state.dart';
 import '../state/settings.dart';
 import 'auth_layout.dart';
 import 'auth_screen.dart';
+import 'call/calls_overlay.dart';
+import 'call/call_picker.dart';
 import 'home_screen.dart';
 import 'link_screen.dart';
 import 'receipts/receipt_lifecycle.dart';
@@ -43,11 +45,13 @@ class YapRoot extends StatelessWidget {
     return MaterialApp(
       title: 'Yappitron',
       debugShowCheckedModeBanner: false,
+      navigatorKey: yapNavigatorKey,
       themeMode: themeModeFor(app?.settings.theme ?? ThemePreference.system),
       theme: _lightTheme,
       darkTheme: _darkTheme,
       // Text size and reduced motion apply to the whole app, pushed pages included. The app's own
-      // scale multiplies the system one. The lock sits above the navigator, so it covers every page.
+      // scale multiplies the system one. The lock sits above the navigator, so it covers every page,
+      // the call layer included.
       builder: app == null
           ? null
           : (context, child) {
@@ -64,7 +68,10 @@ class YapRoot extends StatelessWidget {
                   app: app,
                   child: ReceiptLifecycle(
                     app: app,
-                    child: child ?? const SizedBox.shrink(),
+                    child: CallsOverlay(
+                      app: app,
+                      child: child ?? const SizedBox.shrink(),
+                    ),
                   ),
                 ),
               );

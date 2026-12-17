@@ -77,6 +77,17 @@
 - **The server learns** how many devices an account has, their names, and when they were
   approved (not when: no timestamps are stored).
 
+## Calls (client side)
+
+See [CALLS.md](CALLS.md) for the flow.
+
+- **Ring and join messages are ordinary encrypted messages.** A call start, end, or a joiner's device id travels through the chat log as a normal encrypted message. The server sees a message of the same size and timing as any other, and cannot tell it from chat.
+- **Device ids reach the SFU.** Each participant's LiveKit identity is its device id. A joiner also tells the chat its device id inside an encrypted message, so the other members can match it to a username. The SFU does not learn usernames.
+- **Keys change with the group.** Every membership change advances the MLS epoch, and an open call moves to the key of the new epoch (installed before the sender switches to it). A device added to the group can join calls from then on; a removed device cannot derive the new key.
+- **A removed member keeps hearing the call only until the next epoch change.** Its last key still decodes frames until the group's next commit. It has no way to get a newer key after that, and its app ends the call on that device.
+- **The SFU can see who is speaking.** Frame encryption does not cover the audio-level header extension, so the SFU sees speaking activity. This follows from the design; the browser suite does not test it.
+- **Browser state.** A call's keys live only in memory for the length of the call. Nothing about a call is written to local storage, and a ring is never stored.
+
 ## Known limits
 
 - **Web client**: the server delivers the JavaScript, so a compromised server could ship malicious code. Mitigations: strict CSP, self-hosted assets, published source.

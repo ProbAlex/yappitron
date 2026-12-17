@@ -9,9 +9,13 @@ import 'package:flutter/foundation.dart';
 
 import '../api/api_client.dart';
 import '../api/realtime.dart';
+import '../calls/call_keys.dart';
+import '../calls/call_media.dart';
+import '../calls/livekit_media.dart';
 import '../core/codec.dart';
 import '../core/yap_core.dart';
 import '../data/local_store.dart';
+import '../ui/strings/calls.dart';
 import '../ui/strings/settings.dart';
 import '../ui/strings/timer.dart';
 import 'ids.dart';
@@ -20,6 +24,7 @@ import 'links.dart';
 import 'models.dart';
 import 'receipt_policy.dart';
 import 'recovery_key.dart';
+import 'call_session.dart';
 import 'settings.dart';
 import '../ui/strings/groups.dart';
 import 'settings_device.dart';
@@ -34,6 +39,7 @@ part 'app_state_typing.dart';
 part 'app_state_control.dart';
 part 'app_state_conversations.dart';
 part 'app_state_messaging.dart';
+part 'app_state_calls.dart';
 part 'app_state_groups.dart';
 part 'app_state_settings.dart';
 part 'app_state_receipts.dart';
@@ -180,6 +186,17 @@ class YapApp extends ChangeNotifier {
   /// The person's settings (synced across their devices).
   AppSettings settings = AppSettings();
 
+  /// Calls: availability, the call in progress and the ring state (see app_state_calls.dart).
+  final CallsState calls = CallsState();
+
+  /// Tests only: use [device] as this device's MLS device, without a server session.
+  @visibleForTesting
+  void debugSetDevice(int device) => _device = device;
+
+  /// Tests only: a conversation in the list, without the server.
+  @visibleForTesting
+  void debugAddConversation(Conversation c) => _convs[c.id] = c;
+
   String get serverUrl => _serverUrl;
 
   /// This installation's device id on the server.
@@ -206,6 +223,8 @@ class YapApp extends ChangeNotifier {
   @override
   void notifyListeners() {
     if (!_disposed) super.notifyListeners();
+    // A call in progress follows the group's key schedule: rotate when the epoch moved on.
+    if (!_disposed && calls.session != null) callsOnStateChanged();
   }
 
 
@@ -226,6 +245,12 @@ class YapApp extends ChangeNotifier {
     }
     _rt?.close();
     api.close();
+    final call = calls.session;
+    if (call != null) {
+      calls.session = null;
+      call.switchTimer?.cancel();
+      unawaited(call.media.close());
+    }
     pendingPreview.dispose();
     super.dispose();
   }

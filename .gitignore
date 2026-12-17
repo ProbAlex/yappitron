@@ -14,6 +14,8 @@ secrets/
 # Flutter / Dart
 # (generated) the Rust core compiled for the browser; rebuild with `just web-core`
 app/web/yap_wasm/
+# (generated) the LiveKit E2EE worker for the web app; see app/tool/build_worker.sh
+app/web/e2ee.worker.dart.js*
 app/.dart_tool/
 app/build/
 app/.flutter-plugins*
@@ -35,5 +37,5 @@ e2e/node_modules/
 e2e/test-results/
 e2e/playwright-report/
 
-# Screen screenshots from e2e/tests/screens.spec.ts
+# Screenshots written by the E2E_SCREENSHOTS specs
 e2e/screenshots/

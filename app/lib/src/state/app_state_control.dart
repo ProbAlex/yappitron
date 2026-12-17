@@ -12,11 +12,15 @@ part of 'app_state.dart';
 extension YapAppControl on YapApp {
   /// Apply a control message received from the log or the archive, or sent by this device.
   /// Must be safe to apply twice (a message can arrive through the log and the archive).
-  void _applyControl(Conversation c, ChatMessage m) {
+  /// [live]: the message arrived while this device is connected (not while it catches up); only
+  /// live call rings are shown (see app_state_calls.dart).
+  void _applyControl(Conversation c, ChatMessage m, {bool live = false}) {
     final d = m.data ?? const <String, dynamic>{};
     switch (m.ctl) {
       case 'rcpt':
         _onReceipt(c, m.sender, d);
+      case 'call':
+        callsOnControl(c, m, live: live);
       case 'meta':
         if (m.seq > c.nameSeq && d['n'] is String) {
           final n = (d['n'] as String).trim();

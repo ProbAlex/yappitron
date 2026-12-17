@@ -168,7 +168,7 @@ extension YapAppMessaging on YapApp {
     // In a direct chat, sending clears the other person's draft; in a group others may still be typing.
     if (ctl == null && !c.isGroup) c.typers.clear();
     _advanceOwn(c);
-    if (ctl != 'rcpt') _archiveQueue.add((conv: c.id, message: m));
+    if (ctl != 'rcpt' && ctl != 'call') _archiveQueue.add((conv: c.id, message: m));
     if (ctl != null) _applyControl(c, m);
     await _saveMessages(c);
     await _saveConvs();

@@ -1,0 +1,223 @@
+// Call state with the real core and a fake media layer: key rotation order, removal, and rings.
+
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:yappitron/src/calls/call_keys.dart';
+import 'package:yappitron/src/core/backend.dart';
+import 'package:yappitron/src/core/yap_core.dart';
+import 'package:yappitron/src/data/local_store.dart';
+import 'package:yappitron/src/state/app_state.dart';
+import 'package:yappitron/src/state/ids.dart';
+import 'package:yappitron/src/state/call_session.dart';
+import 'package:yappitron/src/state/models.dart';
+
+import 'calls_fakes.dart';
+
+void main() {
+  late YapCore core;
+  setUpAll(() async {
+    core = YapCore(await openBackend());
+  });
+
+  YapApp appFor(int device) {
+    final app = YapApp(core: core, store: MemoryStore(), serverUrl: 'http://127.0.0.1:9');
+    app.debugSetDevice(device);
+    return app;
+  }
+
+  // Alice (who started the call), Bob and Carol share one group, with the call session on Alice.
+  Future<({int alice, int bob, int carol, Uint8List gid, Uint8List callId})> threeInGroup(String id) async {
+    final gid = uuidBytes(id);
+    final alice = core.deviceNew('alice/a');
+    final bob = core.deviceNew('bob/b');
+    final carol = core.deviceNew('carol/c');
+    core.convCreate(alice, gid);
+    final addBob = core.convAddMembers(alice, gid, [core.keyPackage(bob)]);
+    core.convJoin(bob, addBob.welcome);
+    final addCarol = core.convAddMembers(alice, gid, [core.keyPackage(carol)]);
+    core.convApplyCommit(bob, gid, addCarol.commit);
+    core.convJoin(carol, addCarol.welcome);
+    return (alice: alice, bob: bob, carol: carol, gid: gid, callId: Uint8List.fromList(List.generate(16, (i) => 90 + i)));
+  }
+
+  CallSession sessionFor(Uint8List gid, Uint8List callId, FakeCallMedia media, {String? id}) => CallSession(
+        conversationId: id ?? 'c1',
+        callId: encodeCallId(callId),
+        callIdBytes: callId,
+        groupId: gid,
+        startedByMe: true,
+        media: media,
+      )
+        ..state = CallState.connected
+        ..installedEpoch = 0
+        ..sendEpoch = 0;
+
+  group('key rotation', () {
+    test('a new epoch installs the new key first, then switches the sender after the grace period', () async {
+      final g = await threeInGroup('00000000-0000-4000-8000-0000000000a1');
+      final app = appFor(g.alice);
+      app.calls.keySwitchGrace = const Duration(milliseconds: 30);
+      final media = FakeCallMedia();
+      final session = sessionFor(g.gid, g.callId, media)..installedEpoch = core.convEpoch(g.alice, g.gid);
+      app.calls.session = session;
+      final before = core.convEpoch(g.alice, g.gid);
+
+      // Someone joins: Alice's group advances an epoch and her app notices on its next change.
+      final dave = core.deviceNew('dave/d');
+      final add = core.convAddMembers(g.alice, g.gid, [core.keyPackage(dave)]);
+      expect(add.commit, isNotEmpty);
+      app.notifyListeners();
+      await app.calls.keyQueue;
+
+      final epoch = before + 1;
+      expect(core.convEpoch(g.alice, g.gid), epoch);
+      expect(media.log, ['install:${callKeyIndex(epoch)}'], reason: 'installed at once, not switched yet');
+      expect(media.installed[callKeyIndex(epoch)], deriveCallKey(core, g.alice, g.gid, g.callId));
+
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(media.log, ['install:${callKeyIndex(epoch)}', 'use:${callKeyIndex(epoch)}']);
+      expect(session.sendEpoch, epoch);
+    });
+
+    test('the key a receiver installs equals the one the sender derives for the same epoch', () async {
+      final g = await threeInGroup('00000000-0000-4000-8000-0000000000a2');
+      final app = appFor(g.alice);
+      final media = FakeCallMedia();
+      app.calls.session = sessionFor(g.gid, g.callId, media)..installedEpoch = core.convEpoch(g.alice, g.gid);
+      final dave = core.deviceNew('dave/d');
+      final add = core.convAddMembers(g.alice, g.gid, [core.keyPackage(dave)]);
+      core.convApplyCommit(g.bob, g.gid, add.commit);
+      app.notifyListeners();
+      await app.calls.keyQueue;
+      final bobKey = deriveCallKey(core, g.bob, g.gid, g.callId);
+      expect(media.installed[callKeyIndex(core.convEpoch(g.alice, g.gid))], bobKey);
+    });
+
+    test('a device removed from the group ends the call for itself, with the reason', () async {
+      final g = await threeInGroup('00000000-0000-4000-8000-0000000000a3');
+      final carolApp = appFor(g.carol);
+      final media = FakeCallMedia();
+      final session = sessionFor(g.gid, g.callId, media)..installedEpoch = core.convEpoch(g.carol, g.gid);
+      carolApp.calls.session = session;
+
+      final removal = core.convRemoveMembersStaged(g.alice, g.gid, ['carol/']);
+      core.convCommitConfirm(g.alice, g.gid);
+      core.convApplyCommit(g.carol, g.gid, removal);
+      carolApp.notifyListeners();
+      await Future<void>.delayed(Duration.zero); // media is closed after the listener is cancelled
+
+      expect(carolApp.calls.session, isNull);
+      expect(carolApp.calls.failed, same(session));
+      expect(session.failure, CallFailure.removed);
+      expect(session.state, CallState.failed);
+      expect(media.log, contains('close'));
+      // Nothing was installed for the epoch carol cannot derive.
+      expect(media.log.where((l) => l.startsWith('install')), isEmpty);
+    });
+  });
+
+  group('ringing', () {
+    Conversation chat({bool muted = false, ConversationState state = ConversationState.joined}) {
+      final c = Conversation(id: 'chat-1', peer: 'bea', state: state);
+      c.chat.muted = muted;
+      return c;
+    }
+
+    ChatMessage ring({
+      String? id,
+      String e = 'start',
+      bool mine = false,
+      String sender = 'bea',
+      Duration age = Duration.zero,
+      int seq = 5,
+    }) {
+      final callId = id ?? encodeCallId(Uint8List.fromList(List.generate(16, (i) => i)));
+      return ChatMessage(
+        seq: seq,
+        mine: mine,
+        time: DateTime.now().subtract(age),
+        text: '',
+        sender: sender,
+        ctl: 'call',
+        data: {'id': callId, 'e': e},
+      );
+    }
+
+    test('a live start from someone else rings the chat', () {
+      final app = appFor(1);
+      final c = chat();
+      app.callsOnControl(c, ring(), live: true);
+      expect(c.incomingCall, isNotNull);
+      expect(c.incomingCall!.from, 'bea');
+    });
+
+    test('history never rings, and neither does a start that is a minute old, or one of mine', () {
+      final app = appFor(1);
+      final c = chat();
+      app.callsOnControl(c, ring(), live: false);
+      expect(c.incomingCall, isNull, reason: 'catching up on history');
+      app.callsOnControl(c, ring(age: const Duration(seconds: 61)), live: true);
+      expect(c.incomingCall, isNull, reason: 'stale');
+      app.callsOnControl(c, ring(mine: true), live: true);
+      expect(c.incomingCall, isNull, reason: 'my own other device');
+    });
+
+    test('a muted chat, a chat that is not accepted, or a call already in progress does not ring', () {
+      final app = appFor(1);
+      final muted = chat(muted: true);
+      app.callsOnControl(muted, ring(), live: true);
+      expect(muted.incomingCall, isNull);
+      final invited = chat(state: ConversationState.invited);
+      app.callsOnControl(invited, ring(), live: true);
+      expect(invited.incomingCall, isNull);
+      final busy = chat();
+      app.calls.session = CallSession(
+        conversationId: 'other',
+        callId: 'x',
+        callIdBytes: Uint8List(16),
+        groupId: Uint8List(16),
+        startedByMe: false,
+        media: FakeCallMedia(),
+      );
+      app.callsOnControl(busy, ring(), live: true);
+      expect(busy.incomingCall, isNull);
+    });
+
+    test('only the starter can clear a ring with end; dismissing it is local', () {
+      final app = appFor(1);
+      final c = chat();
+      app.callsOnControl(c, ring(), live: true);
+      app.callsOnControl(c, ring(e: 'end', sender: 'mallory'), live: true);
+      expect(c.incomingCall, isNotNull, reason: 'someone else cannot end it');
+      app.callsOnControl(c, ring(e: 'end'), live: true);
+      expect(c.incomingCall, isNull);
+
+      app.callsOnControl(c, ring(), live: true);
+      app.dismissIncomingCall(c);
+      expect(c.incomingCall, isNull);
+    });
+
+    test('a hello names a device for the call; a malformed one names nothing', () {
+      final app = appFor(1);
+      final c = chat();
+      final id = encodeCallId(Uint8List.fromList(List.generate(16, (i) => i)));
+      app.callsOnControl(c, ring(e: 'hello'), live: true);
+      expect(app.callNameFor(id, 'dev-1'), isNull);
+      app.callsOnControl(
+        c,
+        ChatMessage(seq: 9, mine: false, time: DateTime.now(), text: '', sender: 'bea', ctl: 'call', data: {'id': id, 'e': 'hello', 'dev': 'dev-1'}),
+        live: true,
+      );
+      expect(app.callNameFor(id, 'dev-1'), 'bea');
+      expect(app.callNameFor(id, 'unknown'), isNull);
+      // Malformed call ids are ignored entirely.
+      app.callsOnControl(
+        c,
+        ChatMessage(seq: 10, mine: false, time: DateTime.now(), text: '', sender: 'bea', ctl: 'call', data: {'id': 'bad', 'e': 'hello', 'dev': 'x'}),
+        live: true,
+      );
+      expect(app.callNameFor('bad', 'x'), isNull);
+    });
+  });
+}

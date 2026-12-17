@@ -5,6 +5,7 @@ import '../api/api_client.dart';
 import '../state/app_state.dart';
 import '../state/models.dart';
 import 'attachments.dart';
+import 'call/call_buttons.dart';
 import 'chat/timer_chip.dart';
 import 'format.dart';
 import 'groups/group_chrome.dart';
@@ -113,7 +114,10 @@ class _ChatScreenState extends State<ChatScreen> {
             title: c.isGroup
                 ? GroupAppBarTitle(app: app, conversation: c)
                 : ChatTimerTitle(name: c.peer, seconds: app.timerSecondsFor(c)),
-            actions: [ChatMenuButton(app: app, conversation: c)],
+            actions: [
+              CallHeaderActions(app: app, conversation: c),
+              ChatMenuButton(app: app, conversation: c),
+            ],
           ),
           body: Column(
             children: [

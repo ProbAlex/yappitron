@@ -47,6 +47,10 @@ dependencies:
   flutter_markdown_plus: ^1.1.0
   path_provider: ^2.1.6
   markdown: ^7.4.0
+  # Calls: pinned exactly (the spike verified E2EE with this pair; see docs/spikes/calls.md).
+  livekit_client: 2.15.0
+  flutter_webrtc: 1.7.0
+  flutter_background: ^1.1.0
 
 dev_dependencies:
   flutter_test:

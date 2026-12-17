@@ -477,6 +477,17 @@ class ApiClient {
 
   Future<void> decline(String id) => _send('POST', '/api/v1/conversations/$id/decline');
 
+  // ----- calls (only when the server runs them; see docs/API.md) -----
+
+  /// `{enabled, max_participants}`. A 404 means calls are off on this server.
+  Future<Map<String, dynamic>> callsConfig() => _send('GET', '/api/v1/calls/config');
+
+  /// A join token for one call. Everyone who uses the same [callId] is in the same room.
+  Future<({String token, String url})> callToken(String conversationId, String callId) async {
+    final j = await _send('POST', '/api/v1/conversations/$conversationId/call', {'call_id': callId});
+    return (token: j['token'] as String, url: j['url'] as String);
+  }
+
   Future<int> postMessage(String id, int kind, Uint8List data) async =>
       (await _send('POST', '/api/v1/conversations/$id/messages', {'kind': kind, 'data': b64e(data)}))['seq'] as int;
 

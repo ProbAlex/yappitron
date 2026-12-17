@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'call_session.dart';
 import 'settings.dart';
 
 /// What kind of thing an attachment is, from its MIME type (the sender's claim: never trusted
@@ -336,6 +337,9 @@ class Conversation {
 
   final List<ChatMessage> messages;
   final Set<int> _seqs = {};
+
+  /// A call started in this chat that is ringing on this device (live, never stored).
+  IncomingCall? incomingCall;
 
   /// Who is typing right now, by username (live, never stored).
   final Map<String, LiveDraft> typers = {};

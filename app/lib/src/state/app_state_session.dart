@@ -126,6 +126,7 @@ extension YapAppSession on YapApp {
     phase = Phase.signedIn;
     linkFingerprint = null;
     notifyListeners();
+    unawaited(loadCallsConfig());
     if (_rt == null) _startRealtime();
     await _ensureKeyPackages();
     await _loadPendingLinks();

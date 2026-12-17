@@ -186,6 +186,7 @@ jobs:
           wasm-bindgen --target web --no-typescript --out-dir app/web/yap_wasm target/wasm32-unknown-unknown/release/yap_wasm.wasm
           cd app
           flutter pub get
+          tool/build_worker.sh
           flutter build web --release --no-web-resources-cdn --csp
           cd ..
           scripts/fetch-web-fonts.sh
@@ -201,6 +202,62 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: playwright-results
+          path: |
+            e2e/test-results
+            e2e/playwright-report
+          if-no-files-found: ignore
+          retention-days: 14
+
+  calls:
+    # Not required: calls need a LiveKit SFU (Docker) and a headed browser on a virtual display, so
+    # this job is advisory until it has been stable for a while (see docs/CALLS.md).
+    name: calls through a real SFU (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: calls
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Read the wasm-bindgen version from Cargo.lock
+        id: wb
+        run: |
+          v=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)
+          test -n "$v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.wb.outputs.version }}
+      - name: Install the virtual display
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+      - name: Run the calls stage
+        env:
+          YAP_SLOT: "0"
+        run: |
+          cargo build -p yap-wasm --target wasm32-unknown-unknown --release
+          wasm-bindgen --target web --no-typescript --out-dir app/web/yap_wasm target/wasm32-unknown-unknown/release/yap_wasm.wasm
+          scripts/fetch-web-fonts.sh
+          scripts/check.sh calls
+      - name: Upload Playwright traces and screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: calls-results
           path: |
             e2e/test-results
             e2e/playwright-report

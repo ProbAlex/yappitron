@@ -216,7 +216,7 @@ extension YapAppSync on YapApp {
       await _fetchMissing(c);
       return;
     }
-    await _applyEntry(c, entry);
+    await _applyEntry(c, entry, live: true);
   }
 
   /// Fetch and apply everything after what we have processed, in order.
@@ -232,7 +232,7 @@ extension YapAppSync on YapApp {
     }
   }
 
-  Future<void> _applyEntry(Conversation c, LogEntryDto e) async {
+  Future<void> _applyEntry(Conversation c, LogEntryDto e, {bool live = false}) async {
     if (e.seq <= c.lastSeq || c.sentSeqs.contains(e.seq)) {
       _advanceOwn(c);
       return;
@@ -271,10 +271,10 @@ extension YapAppSync on YapApp {
           c.addMessage(m);
           if (!mine && ctl == null && openConversationId != c.id && !c.chat.muted) c.unread++;
         }
-        if (ctl != null) _applyControl(c, m);
+        if (ctl != null) _applyControl(c, m, live: live);
         if (!mine && ctl == null) _noteIncoming(c, e.seq);
-        // Receipts are never archived: they only matter while the people involved are around.
-        if (ctl != 'rcpt' && !expired) _archiveQueue.add((conv: c.id, message: m));
+        // Receipts and call signals are never archived: they only matter while the people involved are around.
+        if (ctl != 'rcpt' && ctl != 'call' && !expired) _archiveQueue.add((conv: c.id, message: m));
         if (!mine && ctl == null) c.typers.remove(who);
       } on CoreException catch (ex) {
         if (!ex.isOwnMessage) {
