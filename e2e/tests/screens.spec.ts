@@ -69,10 +69,10 @@ for (const size of sizes) {
       // The first device sees the request in its devices screen and opens the approval review.
       await page.getByRole('button', { name: 'Account' }).click();
       await page.getByRole('menuitem', { name: /^Devices/ }).click();
-      await expect(page.getByText('wants to join').first()).toBeVisible();
+      await expect(page.getByRole('group', { name: /wants to join/ })).toBeVisible();
       await shot(page, size.label, 'devices');
       await page.getByRole('button', { name: 'Review' }).first().click();
-      await expect(page.getByText('Codes match: approve').first()).toBeVisible();
+      await expect(page.getByRole('button', { name: /Codes match: approve/ })).toBeVisible();
       await shot(page, size.label, 'approval');
 
       await ctx.close();
