@@ -9,7 +9,8 @@ import '../theme/bubble_cluster.dart';
 /// Messages from one person closer together than this stay in one run of bubbles.
 const Duration bubbleRunGap = Duration(minutes: 3);
 
-bool sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
+bool sameDay(DateTime a, DateTime b) =>
+    a.year == b.year && a.month == b.month && a.day == b.day;
 
 /// A message that is shown as a bubble (not a control message, not a system line).
 bool isOrdinary(ChatMessage m) => m.ctl == null && !m.isSystem;
@@ -27,7 +28,8 @@ bool continuesRun(ChatMessage a, ChatMessage b) {
 /// Where [visible][i] sits in its run.
 BubblePosition runPosition(List<ChatMessage> visible, int i) {
   final before = i > 0 && continuesRun(visible[i - 1], visible[i]);
-  final after = i + 1 < visible.length && continuesRun(visible[i], visible[i + 1]);
+  final after =
+      i + 1 < visible.length && continuesRun(visible[i], visible[i + 1]);
   return BubbleCluster.positionFor(sameAsPrevious: before, sameAsNext: after);
 }
 
@@ -49,7 +51,10 @@ int? firstUnreadSeq(List<ChatMessage> visible, int unread) {
 
 /// The messages that are shown: ordinary messages and system lines, without the ones from people
 /// this account has blocked.
-List<ChatMessage> visibleMessages(List<ChatMessage> all, bool Function(ChatMessage) hidden) => [
+List<ChatMessage> visibleMessages(
+  List<ChatMessage> all,
+  bool Function(ChatMessage) hidden,
+) => [
   for (final m in all)
     if ((isOrdinary(m) || m.isSystem) && !hidden(m)) m,
 ];
@@ -102,7 +107,12 @@ class SystemEntry extends TimelineEntry {
 
 /// Someone else's live typing, shown before it is sent.
 class TyperEntry extends TimelineEntry {
-  const TyperEntry({required this.name, required this.text, required this.indicator, required this.showName});
+  const TyperEntry({
+    required this.name,
+    required this.text,
+    required this.indicator,
+    required this.showName,
+  });
   final String name;
 
   /// Empty when [indicator] is true.
@@ -132,8 +142,12 @@ List<TimelineEntry> buildTimeline({
   for (var i = 0; i < visible.length; i++) {
     final m = visible[i];
     final prev = i > 0 ? visible[i - 1] : null;
-    if (prev == null || !sameDay(prev.time, m.time)) out.add(DayEntry(dayLabel(m.time), m.time));
-    if (firstUnread != null && m.seq == firstUnread) out.add(UnreadEntry(unread));
+    if (prev == null || !sameDay(prev.time, m.time)) {
+      out.add(DayEntry(dayLabel(m.time), m.time));
+    }
+    if (firstUnread != null && m.seq == firstUnread) {
+      out.add(UnreadEntry(unread));
+    }
     if (m.isSystem) {
       out.add(SystemEntry(m));
       continue;
@@ -169,13 +183,27 @@ Map<String, int> reactionCounts(Map<String, String> reactions) {
 String quoteLine(ChatMessage m) {
   if (m.retracted) return ChatStrings.deleted;
   if (m.text.isNotEmpty) return m.text.replaceAll('\n', ' ');
-  if (m.attachments.isNotEmpty && m.attachments.every((a) => a.kind == AttachmentKind.image)) {
+  if (m.attachments.isNotEmpty &&
+      m.attachments.every((a) => a.kind == AttachmentKind.image)) {
     return ChatStrings.photo;
   }
   return m.summary;
 }
 
-const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const _months = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
 
 /// The day chip for [day], as seen on [now]: "Today", "Yesterday", a weekday within the last week,
 /// or the date (with the year when it is not this year).

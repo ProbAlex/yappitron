@@ -3,7 +3,7 @@
 import { test, expect, Browser, Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { PASSWORD, emailFor, enterCode, fill, button } from './helpers';
+import { PASSWORD, emailFor, enterCode, fill, button, signup } from './helpers';
 
 test.skip(!process.env.E2E_SCREENSHOTS, 'set E2E_SCREENSHOTS=1 to take the screen screenshots');
 
@@ -99,6 +99,58 @@ for (const size of sizes) {
 
       await ctx.close();
       await ctx2.close();
+    });
+
+    test('a conversation between two accounts, light and dark', async ({ browser }: { browser: Browser }) => {
+      // Two accounts sign up per scheme: allow for both.
+      test.setTimeout(900_000);
+      for (const scheme of ['light', 'dark'] as const) {
+        const suffix = scheme === 'dark' ? '-dark' : '';
+        const shotAs = async (page: Page, name: string) => {
+          await page.waitForTimeout(500);
+          await page.screenshot({ path: join(OUT, `${size.label}-${name}${suffix}.png`) });
+        };
+        const tag = Math.random().toString(36).slice(2, 8);
+        const ctxA = await browser.newContext({ viewport: size.viewport, colorScheme: scheme });
+        const ctxB = await browser.newContext({ viewport: size.viewport, colorScheme: scheme });
+        const a = await ctxA.newPage();
+        const b = await ctxB.newPage();
+        const nameA = `e2e${size.label}a${tag}`;
+        const nameB = `e2e${size.label}b${tag}`;
+        await signup(a, nameA);
+        await signup(b, nameB);
+
+        // Alice starts the chat, Bob accepts, and they talk in a short run.
+        await button(a, /New chat/).click();
+        await fill(a, 'Their username', nameB);
+        await button(a, 'Start chat').click();
+        await fill(a, `Message ${nameB}`, 'hi');
+        await a.keyboard.press('Enter');
+        await b.getByRole('button', { name: /hi/ }).first().click();
+        await button(b, 'Accept').click();
+        await expect(b.getByRole('textbox', { name: `Message ${nameA}` })).toBeEnabled();
+        await fill(b, `Message ${nameA}`, 'hello there, how are you');
+        await b.keyboard.press('Enter');
+        await fill(a, `Message ${nameB}`, 'good, just trying the new screen');
+        await a.keyboard.press('Enter');
+        await fill(a, `Message ${nameB}`, 'two of these in a row');
+        await a.keyboard.press('Enter');
+        await expect(b.getByLabel(/good, just trying the new screen/)).toBeVisible();
+
+        // Alice types without sending: Bob sees the ghost bubble.
+        await a.getByRole('textbox', { name: `Message ${nameB}` }).click();
+        await a.keyboard.type('are you the', { delay: 60 });
+        await expect(b.getByLabel(/is typing: are you the/)).toBeVisible();
+        await shotAs(b, 'chat-typing');
+        await a.keyboard.type('re?', { delay: 60 });
+        await a.keyboard.press('Enter');
+        await expect(b.getByLabel(/They said: are you there\?/)).toBeVisible();
+
+        await shotAs(a, 'chat-alice');
+        await shotAs(b, 'chat-bob');
+        await ctxA.close();
+        await ctxB.close();
+      }
     });
   });
 }

@@ -59,7 +59,8 @@ class ChatMessageList extends StatefulWidget {
 class ChatMessageListState extends State<ChatMessageList> {
   final Map<String, GlobalKey> _keys = {};
 
-  GlobalKey _keyFor(String k) => _keys.putIfAbsent(k, () => GlobalKey(debugLabel: k));
+  GlobalKey _keyFor(String k) =>
+      _keys.putIfAbsent(k, () => GlobalKey(debugLabel: k));
 
   static String keyOf(TimelineEntry e) => switch (e) {
     MessageEntry(:final message) => 'm${message.seq}',
@@ -91,14 +92,19 @@ class ChatMessageListState extends State<ChatMessageList> {
     final index = widget.entries.indexWhere((e) => keyOf(e) == k);
     if (tries > 80 || index < 0 || !scroll.hasClients) return;
     // The list is reversed: the newest row is index 0 and offsets grow towards the past.
-    final fromBottom = (widget.entries.length - 1 - index) * _estimatedRowHeight;
+    final fromBottom =
+        (widget.entries.length - 1 - index) * _estimatedRowHeight;
     final max = scroll.position.maxScrollExtent;
     final viewport = scroll.position.viewportDimension;
     final double target = tries == 0
         ? fromBottom.clamp(0.0, max)
-        : (scroll.offset + (fromBottom > scroll.offset ? 1 : -1) * viewport * 0.8).clamp(0.0, max);
+        : (scroll.offset +
+                  (fromBottom > scroll.offset ? 1 : -1) * viewport * 0.8)
+              .clamp(0.0, max);
     if (target != scroll.offset) scroll.jumpTo(target);
-    SchedulerBinding.instance.addPostFrameCallback((_) => _seek(k, tries + 1, alignment));
+    SchedulerBinding.instance.addPostFrameCallback(
+      (_) => _seek(k, tries + 1, alignment),
+    );
   }
 
   @override
@@ -108,7 +114,12 @@ class ChatMessageListState extends State<ChatMessageList> {
       builder: (context, constraints) => ListView.builder(
         controller: widget.controller,
         reverse: true,
-        padding: EdgeInsets.fromLTRB(YapSpace.md, widget.topPadding + YapSpace.sm, YapSpace.md, YapSpace.md),
+        padding: EdgeInsets.fromLTRB(
+          YapSpace.md,
+          widget.topPadding + YapSpace.sm,
+          YapSpace.md,
+          YapSpace.md,
+        ),
         itemCount: entries.length,
         itemBuilder: (context, i) {
           final e = entries[entries.length - 1 - i];
@@ -123,7 +134,11 @@ class ChatMessageListState extends State<ChatMessageList> {
             case TyperEntry t:
               return TyperRow(key: key, entry: t);
             case FailedEntry f:
-              return FailedRow(key: key, text: f.text, onRetry: () => widget.onRetry(f));
+              return FailedRow(
+                key: key,
+                text: f.text,
+                onRetry: () => widget.onRetry(f),
+              );
             case MessageEntry row:
               final m = row.message;
               final quoted = m.rp == null ? null : widget.replyTarget(m.rp!);
@@ -161,11 +176,17 @@ class _DayChip extends StatelessWidget {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(YapRadius.pill),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: YapSpace.md, vertical: YapSpace.xxs + 2),
-            color: GlassBar.blurAllowed(context) ? c.surface.withValues(alpha: 0.78) : c.surface,
+            padding: const EdgeInsets.symmetric(
+              horizontal: YapSpace.md,
+              vertical: YapSpace.xxs + 2,
+            ),
+            color: GlassBar.blurAllowed(context)
+                ? c.surface.withValues(alpha: 0.78)
+                : c.surface,
             child: Text(
               label,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(color: c.textMuted),
+              style: Theme.of(context).textTheme.labelMedium
+                  ?.copyWith(color: c.textMuted),
             ),
           ),
         ),
@@ -181,7 +202,8 @@ class _UnreadDivider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.yap;
-    final style = Theme.of(context).textTheme.labelMedium?.copyWith(color: c.accent, fontWeight: FontWeight.w600);
+    final style = Theme.of(context).textTheme.labelMedium
+        ?.copyWith(color: c.accent, fontWeight: FontWeight.w600);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: YapSpace.sm),
       child: Row(

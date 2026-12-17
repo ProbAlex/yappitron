@@ -39,9 +39,13 @@ class ChatHeader extends StatelessWidget {
     if (typers.isNotEmpty) {
       final first = typers.first;
       if (!first.indicator && first.text.isNotEmpty) return first.text;
-      return c.isGroup ? GroupStrings.indicatorTyping(first.sender) : ChatStrings.typingNow;
+      return c.isGroup
+          ? GroupStrings.indicatorTyping(first.sender)
+          : ChatStrings.typingNow;
     }
-    if (c.isGroup) return GroupStrings.membersCount(c.members.where((m) => m.active).length);
+    if (c.isGroup) {
+      return GroupStrings.membersCount(c.members.where((m) => m.active).length);
+    }
     return null;
   }
 
@@ -61,7 +65,9 @@ class ChatHeader extends StatelessWidget {
           c.title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
         ),
         Row(
           children: [
@@ -98,7 +104,12 @@ class ChatHeader extends StatelessWidget {
       child: SafeArea(
         bottom: false,
         child: Padding(
-          padding: EdgeInsets.fromLTRB(embedded ? YapSpace.lg : YapSpace.xs, YapSpace.xs, YapSpace.xs, YapSpace.xs),
+          padding: EdgeInsets.fromLTRB(
+            embedded ? YapSpace.lg : YapSpace.xs,
+            YapSpace.xs,
+            YapSpace.xs,
+            YapSpace.xs,
+          ),
           child: Row(
             children: [
               if (!embedded)
@@ -114,10 +125,20 @@ class ChatHeader extends StatelessWidget {
                         label: '${c.title}. ${GroupStrings.groupInfo}',
                         child: InkWell(
                           borderRadius: BorderRadius.circular(YapRadius.md),
-                          onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                            builder: (_) => GroupInfoScreen(app: app, conversationId: c.id),
-                          )),
-                          child: Padding(padding: const EdgeInsets.symmetric(vertical: YapSpace.xxs), child: identity),
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => GroupInfoScreen(
+                                app: app,
+                                conversationId: c.id,
+                              ),
+                            ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: YapSpace.xxs,
+                            ),
+                            child: identity,
+                          ),
                         ),
                       )
                     : identity,

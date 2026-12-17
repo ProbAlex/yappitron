@@ -42,13 +42,23 @@ class TimerChip extends StatelessWidget {
         label: TimerStrings.chip(seconds),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-          decoration: BoxDecoration(color: scheme.secondaryContainer, borderRadius: BorderRadius.circular(12)),
+          decoration: BoxDecoration(
+            color: scheme.secondaryContainer,
+            borderRadius: BorderRadius.circular(12),
+          ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.schedule, size: 14, color: scheme.onSecondaryContainer),
+              Icon(
+                Icons.schedule,
+                size: 14,
+                color: scheme.onSecondaryContainer,
+              ),
               const SizedBox(width: 4),
-              Text(TimerStrings.label(seconds), style: text?.copyWith(color: scheme.onSecondaryContainer)),
+              Text(
+                TimerStrings.label(seconds),
+                style: text?.copyWith(color: scheme.onSecondaryContainer),
+              ),
             ],
           ),
         ),

@@ -70,18 +70,25 @@ class MessageRow extends StatelessWidget {
             child: entry.showAvatar
                 ? Padding(
                     padding: const EdgeInsets.only(right: YapSpace.sm),
-                    child: ExcludeSemantics(child: YapAvatar(name: m.sender, size: YapAvatar.small)),
+                    child: ExcludeSemantics(
+                      child: YapAvatar(name: m.sender, size: YapAvatar.small),
+                    ),
                   )
                 : null,
           ),
         Expanded(
           child: Column(
-            crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+            crossAxisAlignment: mine
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
               if (entry.showName && !mine)
                 Padding(
-                  padding: const EdgeInsets.only(left: YapSpace.xs, bottom: YapSpace.xxs),
+                  padding: const EdgeInsets.only(
+                    left: YapSpace.xs,
+                    bottom: YapSpace.xxs,
+                  ),
                   child: Text(
                     m.sender,
                     style: Theme.of(context).textTheme.labelMedium?.copyWith(
@@ -105,7 +112,9 @@ class MessageRow extends StatelessWidget {
           duration: YapMotion.duration(context, YapMotion.medium),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(YapRadius.bubble),
-            color: highlighted ? c.accent.withValues(alpha: 0.14) : const Color(0x00000000),
+            color: highlighted
+                ? c.accent.withValues(alpha: 0.14)
+                : const Color(0x00000000),
           ),
           child: row,
         ),
@@ -119,7 +128,10 @@ class MessageRow extends StatelessWidget {
     final c = context.yap;
     final host = mediaHostFor(app);
     final media = mediaMaxWidth(columnWidth);
-    final maxBubble = math.min(kMaxBubbleWidth, columnWidth * kMediaColumnFraction);
+    final maxBubble = math.min(
+      kMaxBubbleWidth,
+      columnWidth * kMediaColumnFraction,
+    );
     final align = mine ? Alignment.centerRight : Alignment.centerLeft;
 
     if (m.retracted) {
@@ -132,10 +144,8 @@ class MessageRow extends StatelessWidget {
             child: ExcludeSemantics(
               child: Text(
                 ChatStrings.deleted,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontStyle: FontStyle.italic,
-                  color: c.textMuted,
-                ),
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(fontStyle: FontStyle.italic, color: c.textMuted),
               ),
             ),
           ),
@@ -147,7 +157,9 @@ class MessageRow extends StatelessWidget {
     final reactions = reactionCounts(m.reactions);
     final meta = entry.lastInRun;
     return Column(
-      crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      crossAxisAlignment: mine
+          ? CrossAxisAlignment.end
+          : CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         if (m.attachments.isNotEmpty)
@@ -155,7 +167,12 @@ class MessageRow extends StatelessWidget {
             alignment: align,
             child: Padding(
               padding: const EdgeInsets.only(bottom: YapSpace.xxs),
-              child: AttachmentGroup(host: host, attachments: m.attachments, width: media, mine: mine),
+              child: AttachmentGroup(
+                host: host,
+                attachments: m.attachments,
+                width: media,
+                mine: mine,
+              ),
             ),
           ),
         if (hasText)
@@ -164,7 +181,9 @@ class MessageRow extends StatelessWidget {
             child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: maxBubble),
               child: Semantics(
-                label: mine ? ChatStrings.saidByMe(m.text) : ChatStrings.saidByThem(m.text),
+                label: mine
+                    ? ChatStrings.saidByMe(m.text)
+                    : ChatStrings.saidByThem(m.text),
                 child: _Bubble(
                   mine: mine,
                   position: entry.position,
@@ -176,10 +195,23 @@ class MessageRow extends StatelessWidget {
                         _Quote(
                           original: replyTo,
                           mine: mine,
-                          onTap: replyTo == null ? null : () => ChatActionsScope.maybeOf(context)?.scrollToSeq(replyTo!.seq),
+                          onTap: replyTo == null
+                              ? null
+                              : () =>
+                                    ChatActionsScope.maybeOf(context)
+                                        ?.scrollToSeq(replyTo!.seq),
                         ),
-                      LinkText(m.text, confirmLinks: host.confirmLinks, onAccent: mine),
-                      if (meta) _Meta(message: m, conversation: conversation, onBubble: true),
+                      LinkText(
+                        m.text,
+                        confirmLinks: host.confirmLinks,
+                        onAccent: mine,
+                      ),
+                      if (meta)
+                        _Meta(
+                          message: m,
+                          conversation: conversation,
+                          onBubble: true,
+                        ),
                     ],
                   ),
                 ),
@@ -189,13 +221,20 @@ class MessageRow extends StatelessWidget {
         if (!hasText && meta && (mine || m.edited))
           Align(
             alignment: align,
-            child: _Meta(message: m, conversation: conversation, onBubble: false),
+            child: _Meta(
+              message: m,
+              conversation: conversation,
+              onBubble: false,
+            ),
           ),
         for (final p in m.previews)
           Align(
             alignment: align,
             child: Padding(
-              padding: const EdgeInsets.only(top: YapSpace.xs, bottom: YapSpace.xxs),
+              padding: const EdgeInsets.only(
+                top: YapSpace.xs,
+                bottom: YapSpace.xxs,
+              ),
               child: LinkCard(host: host, preview: p, width: media),
             ),
           ),
@@ -213,7 +252,9 @@ class MessageRow extends StatelessWidget {
                       message: m,
                       emoji: e.key,
                       count: e.value,
-                      mine: app.username != null && m.reactions[app.username!] == e.key,
+                      mine:
+                          app.username != null &&
+                          m.reactions[app.username!] == e.key,
                     ),
                 ],
               ),
@@ -249,7 +290,12 @@ class FailedRow extends StatelessWidget {
               child: _Bubble(
                 mine: true,
                 position: BubblePosition.single,
-                child: Text(text, style: theme.textTheme.bodyLarge?.copyWith(color: c.onBubbleMine)),
+                child: Text(
+                  text,
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    color: c.onBubbleMine,
+                  ),
+                ),
               ),
             ),
             Wrap(
@@ -258,8 +304,14 @@ class FailedRow extends StatelessWidget {
               children: [
                 Icon(Icons.error_outline, size: 16, color: c.danger),
                 const SizedBox(width: YapSpace.xs),
-                Text(ChatStrings.notSent, style: theme.textTheme.labelMedium?.copyWith(color: c.danger)),
-                TextButton(onPressed: onRetry, child: const Text(ChatStrings.retry)),
+                Text(
+                  ChatStrings.notSent,
+                  style: theme.textTheme.labelMedium?.copyWith(color: c.danger),
+                ),
+                TextButton(
+                  onPressed: onRetry,
+                  child: const Text(ChatStrings.retry),
+                ),
               ],
             ),
           ],
@@ -284,7 +336,10 @@ class _Enter extends StatefulWidget {
 
 /// Plays once, when the row is first built. Rebuilding the row does not play it again.
 class _EnterState extends State<_Enter> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: YapMotion.letter);
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: YapMotion.letter,
+  );
   bool _started = false;
 
   @override
@@ -315,10 +370,15 @@ class _EnterState extends State<_Enter> with SingleTickerProviderStateMixin {
       animation: _c,
       child: widget.child,
       builder: (context, child) {
-        final t = spring ? Curves.easeOutBack.transform(_c.value) : Curves.easeOut.transform(_c.value);
+        final t = spring
+            ? Curves.easeOutBack.transform(_c.value)
+            : Curves.easeOut.transform(_c.value);
         return Opacity(
           opacity: t.clamp(0.0, 1.0),
-          child: Transform.translate(offset: Offset(0, spring ? (1 - t) * 8 : 0), child: child),
+          child: Transform.translate(
+            offset: Offset(0, spring ? (1 - t) * 8 : 0),
+            child: child,
+          ),
         );
       },
     );
@@ -328,7 +388,11 @@ class _EnterState extends State<_Enter> with SingleTickerProviderStateMixin {
 /// The bubble itself: the gradient for my messages, the quiet surface for theirs, corners from the
 /// run.
 class _Bubble extends StatelessWidget {
-  const _Bubble({required this.mine, required this.position, required this.child});
+  const _Bubble({
+    required this.mine,
+    required this.position,
+    required this.child,
+  });
   final bool mine;
   final BubblePosition position;
   final Widget child;
@@ -353,7 +417,11 @@ class _Bubble extends StatelessWidget {
 /// The message this one replies to, shown inside the bubble: sender, one line, an accent bar. Tap
 /// jumps to the original.
 class _Quote extends StatelessWidget {
-  const _Quote({required this.original, required this.mine, required this.onTap});
+  const _Quote({
+    required this.original,
+    required this.mine,
+    required this.onTap,
+  });
   final ChatMessage? original;
   final bool mine;
   final VoidCallback? onTap;
@@ -369,7 +437,9 @@ class _Quote extends StatelessWidget {
         margin: const EdgeInsets.only(bottom: YapSpace.xs),
         padding: const EdgeInsets.only(left: YapSpace.sm),
         decoration: BoxDecoration(
-          border: Border(left: BorderSide(color: ink.withValues(alpha: 0.5), width: 3)),
+          border: Border(
+            left: BorderSide(color: ink.withValues(alpha: 0.5), width: 3),
+          ),
         ),
         child: Text(
           ChatStrings.originalGone,
@@ -391,9 +461,16 @@ class _Quote extends StatelessWidget {
           onTap: onTap,
           child: Container(
             margin: const EdgeInsets.only(bottom: YapSpace.xs),
-            padding: const EdgeInsets.fromLTRB(YapSpace.sm, YapSpace.xxs, YapSpace.xs, YapSpace.xxs),
+            padding: const EdgeInsets.fromLTRB(
+              YapSpace.sm,
+              YapSpace.xxs,
+              YapSpace.xs,
+              YapSpace.xxs,
+            ),
             decoration: BoxDecoration(
-              color: mine ? c.onBubbleMine.withValues(alpha: 0.14) : c.surface.withValues(alpha: 0.6),
+              color: mine
+                  ? c.onBubbleMine.withValues(alpha: 0.14)
+                  : c.surface.withValues(alpha: 0.6),
               borderRadius: BorderRadius.circular(YapRadius.xs),
               border: Border(left: BorderSide(color: bar, width: 3)),
             ),
@@ -406,7 +483,9 @@ class _Quote extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.labelMedium?.copyWith(
-                    color: mine ? c.onBubbleMine : (o.mine ? c.accent : memberColorFor(c, who)),
+                    color: mine
+                        ? c.onBubbleMine
+                        : (o.mine ? c.accent : memberColorFor(c, who)),
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -414,7 +493,9 @@ class _Quote extends StatelessWidget {
                   quoteLine(o),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(color: ink.withValues(alpha: 0.85)),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: ink.withValues(alpha: 0.85),
+                  ),
                 ),
               ],
             ),
@@ -427,7 +508,11 @@ class _Quote extends StatelessWidget {
 
 /// The small line at the bottom right of a bubble: "edited", the time and (for mine) the receipt.
 class _Meta extends StatelessWidget {
-  const _Meta({required this.message, required this.conversation, required this.onBubble});
+  const _Meta({
+    required this.message,
+    required this.conversation,
+    required this.onBubble,
+  });
   final ChatMessage message;
   final Conversation conversation;
   final bool onBubble;
@@ -436,7 +521,10 @@ class _Meta extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.yap;
     final ink = onBubble ? c.onBubbleMine.withValues(alpha: 0.75) : c.textMuted;
-    final style = Theme.of(context).textTheme.labelSmall?.copyWith(color: ink, fontFeatures: const [FontFeature.tabularFigures()]);
+    final style = Theme.of(context).textTheme.labelSmall?.copyWith(
+      color: ink,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
     return Padding(
       padding: const EdgeInsets.only(top: YapSpace.xxs),
       child: Row(
@@ -445,7 +533,11 @@ class _Meta extends StatelessWidget {
           if (message.edited) Text(ChatStrings.edited, style: style),
           if (message.edited) const SizedBox(width: YapSpace.xs),
           Text(shortTime(message.time), style: style),
-          ReceiptTicks(conversation: conversation, message: message, onBubble: onBubble),
+          ReceiptTicks(
+            conversation: conversation,
+            message: message,
+            onBubble: onBubble,
+          ),
         ],
       ),
     );
@@ -453,7 +545,12 @@ class _Meta extends StatelessWidget {
 }
 
 class _ReactionChip extends StatelessWidget {
-  const _ReactionChip({required this.message, required this.emoji, required this.count, required this.mine});
+  const _ReactionChip({
+    required this.message,
+    required this.emoji,
+    required this.count,
+    required this.mine,
+  });
   final ChatMessage message;
   final String emoji;
   final int count;

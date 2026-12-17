@@ -80,7 +80,9 @@ class _ChatComposerState extends State<ChatComposer> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..removeCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message), duration: const Duration(seconds: 4)));
+      ..showSnackBar(
+        SnackBar(content: Text(message), duration: const Duration(seconds: 4)),
+      );
   }
 
   /// The newest message of mine with this text: the one that was just sent.
@@ -117,7 +119,7 @@ class _ChatComposerState extends State<ChatComposer> {
       if (reply != null) widget.onCancelReply();
       final sent = _latestOwn(body);
       if (sent != null && app.canUndo(sent)) widget.onSentUndoable(sent.seq);
-    } on Exception {
+    } catch (_) {
       if (!mounted) return;
       widget.onFailed(body, reply?.seq);
     }
@@ -131,9 +133,16 @@ class _ChatComposerState extends State<ChatComposer> {
     try {
       final files = await pickOutgoingFiles(kind);
       if (files.isEmpty || !mounted) return;
-      final caption = await confirmSend(context, files, c.peer, widget.controller.text);
+      final caption = await confirmSend(
+        context,
+        files,
+        c.peer,
+        widget.controller.text,
+      );
       if (caption == null || !mounted) return;
-      if (caption.trim() == widget.controller.text.trim()) widget.controller.clear();
+      if (caption.trim() == widget.controller.text.trim()) {
+        widget.controller.clear();
+      }
       setState(() {
         _sending = [for (final f in files) f.name];
         _error = null;
@@ -148,18 +157,34 @@ class _ChatComposerState extends State<ChatComposer> {
     }
   }
 
-  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    // Enter sends and Shift+Enter adds a line, when the setting says so and on a keyboard. On phones
-    // Enter is a newline and the send button sends.
-    if (!isTouchPlatform &&
-        app.settings.enterToSend &&
-        event is KeyDownEvent &&
-        event.logicalKey == LogicalKeyboardKey.enter &&
-        !HardwareKeyboard.instance.isShiftPressed) {
-      if (widget.enabled) _send();
-      return KeyEventResult.handled;
+  @override
+  void initState() {
+    super.initState();
+    // Enter is read before the text field sees it (a hardware handler runs ahead of focus handling,
+    // which on the web does not reliably see Enter in a multi-line field).
+    HardwareKeyboard.instance.addHandler(_onHardwareKey);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onHardwareKey);
+    super.dispose();
+  }
+
+  /// Enter sends and Shift+Enter adds a line, when the setting says so and on a keyboard. On phones
+  /// Enter is a newline and the send button sends.
+  bool _onHardwareKey(KeyEvent event) {
+    if (!mounted || !widget.focus.hasFocus) return false;
+    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.enter) {
+      return false;
     }
-    return KeyEventResult.ignored;
+    if (isTouchPlatform ||
+        !app.settings.enterToSend ||
+        HardwareKeyboard.instance.isShiftPressed) {
+      return false;
+    }
+    if (widget.enabled) _send();
+    return true;
   }
 
   @override
@@ -171,7 +196,12 @@ class _ChatComposerState extends State<ChatComposer> {
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(YapSpace.md, YapSpace.xs, YapSpace.md, YapSpace.md),
+          padding: const EdgeInsets.fromLTRB(
+            YapSpace.md,
+            YapSpace.xs,
+            YapSpace.md,
+            YapSpace.md,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -187,7 +217,9 @@ class _ChatComposerState extends State<ChatComposer> {
                 ),
               if (widget.replyTo != null)
                 _Bar(
-                  label: widget.replyTo!.mine ? ChatStrings.replyingToYou : ChatStrings.replyingTo(widget.replyTo!.sender),
+                  label: widget.replyTo!.mine
+                      ? ChatStrings.replyingToYou
+                      : ChatStrings.replyingTo(widget.replyTo!.sender),
                   line: quoteLine(widget.replyTo!),
                   closeTooltip: ChatStrings.cancelReply,
                   onClose: widget.onCancelReply,
@@ -198,12 +230,17 @@ class _ChatComposerState extends State<ChatComposer> {
                   child: Wrap(
                     spacing: YapSpace.xs,
                     runSpacing: YapSpace.xs,
-                    children: [for (final name in _sending) _FileChip(name: name)],
+                    children: [
+                      for (final name in _sending) _FileChip(name: name),
+                    ],
                   ),
                 ),
               if (_error != null)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: YapSpace.xs, left: YapSpace.xs),
+                  padding: const EdgeInsets.only(
+                    bottom: YapSpace.xs,
+                    left: YapSpace.xs,
+                  ),
                   child: Semantics(
                     liveRegion: true,
                     child: Text(_error!, style: TextStyle(color: c.danger)),
@@ -215,28 +252,30 @@ class _ChatComposerState extends State<ChatComposer> {
                   _PlusButton(enabled: enabled, onSelected: _attach),
                   const SizedBox(width: YapSpace.xs),
                   Expanded(
-                    child: Focus(
-                      onKeyEvent: _onKey,
-                      child: _Field(
-                        controller: widget.controller,
-                        focus: widget.focus,
-                        enabled: enabled,
-                        hint: widget.hint,
-                        onChanged: (v) {
-                          if (widget.editing == null) widget.onChanged(v);
-                        },
-                      ),
+                    child: _Field(
+                      controller: widget.controller,
+                      focus: widget.focus,
+                      enabled: enabled,
+                      hint: widget.hint,
+                      onChanged: (v) {
+                        if (widget.editing == null) widget.onChanged(v);
+                      },
                     ),
                   ),
                   const SizedBox(width: YapSpace.xs),
                   ListenableBuilder(
                     listenable: widget.controller,
                     builder: (context, _) {
-                      final hasText = widget.controller.text.trim().isNotEmpty || widget.editing != null;
+                      final hasText =
+                          widget.controller.text.trim().isNotEmpty ||
+                          widget.editing != null;
                       if (!hasText) {
                         // Reserved for the mic, so the row does not jump when the first letter lands.
                         return widget.micSlotBuilder?.call(context) ??
-                            const SizedBox(width: YapSpace.tapTarget, height: YapSpace.tapTarget);
+                            const SizedBox(
+                              width: YapSpace.tapTarget,
+                              height: YapSpace.tapTarget,
+                            );
                       }
                       return GlowSendButton(
                         icon: Icons.arrow_upward,
@@ -289,10 +328,22 @@ class _Field extends StatelessWidget {
         floatingLabelBehavior: FloatingLabelBehavior.never,
         filled: true,
         fillColor: c.surfaceRaised,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-        border: OutlineInputBorder(borderRadius: pill, borderSide: BorderSide(color: c.border.withValues(alpha: 0.4))),
-        enabledBorder: OutlineInputBorder(borderRadius: pill, borderSide: BorderSide(color: c.border.withValues(alpha: 0.4))),
-        focusedBorder: OutlineInputBorder(borderRadius: pill, borderSide: BorderSide(color: c.accent, width: 2)),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 18,
+          vertical: 12,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: pill,
+          borderSide: BorderSide(color: c.border.withValues(alpha: 0.4)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: pill,
+          borderSide: BorderSide(color: c.border.withValues(alpha: 0.4)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: pill,
+          borderSide: BorderSide(color: c.accent, width: 2),
+        ),
       ),
     );
   }
@@ -311,15 +362,24 @@ class _PlusButton extends StatelessWidget {
       enabled: enabled,
       onSelected: onSelected,
       itemBuilder: (context) => const [
-        PopupMenuItem(value: AttachKind.photo, child: Text(MediaStrings.attachPhotoOrVideo)),
-        PopupMenuItem(value: AttachKind.file, child: Text(MediaStrings.attachFile)),
+        PopupMenuItem(
+          value: AttachKind.photo,
+          child: Text(MediaStrings.attachPhotoOrVideo),
+        ),
+        PopupMenuItem(
+          value: AttachKind.file,
+          child: Text(MediaStrings.attachFile),
+        ),
         // TODO(camera): a camera choice needs a capture picker in attachments.dart (not in this change).
       ],
       child: Container(
         width: YapSpace.tapTarget,
         height: YapSpace.tapTarget,
         alignment: Alignment.center,
-        decoration: BoxDecoration(shape: BoxShape.circle, color: c.surfaceRaised),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: c.surfaceRaised,
+        ),
         child: Icon(Icons.add, color: enabled ? c.accent : c.textMuted),
       ),
     );
@@ -327,7 +387,12 @@ class _PlusButton extends StatelessWidget {
 }
 
 class _Bar extends StatelessWidget {
-  const _Bar({required this.label, required this.line, required this.closeTooltip, required this.onClose});
+  const _Bar({
+    required this.label,
+    required this.line,
+    required this.closeTooltip,
+    required this.onClose,
+  });
   final String label;
   final String line;
   final String closeTooltip;
@@ -340,7 +405,12 @@ class _Bar extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: YapSpace.xs),
       child: Container(
-        padding: const EdgeInsets.fromLTRB(YapSpace.sm, YapSpace.xs, 0, YapSpace.xs),
+        padding: const EdgeInsets.fromLTRB(
+          YapSpace.sm,
+          YapSpace.xs,
+          0,
+          YapSpace.xs,
+        ),
         decoration: BoxDecoration(
           color: c.surface,
           borderRadius: BorderRadius.circular(YapRadius.md),
@@ -353,12 +423,29 @@ class _Bar extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelMedium?.copyWith(color: c.accent, fontWeight: FontWeight.w600)),
-                  Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: c.accent,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    line,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall,
+                  ),
                 ],
               ),
             ),
-            IconButton(tooltip: closeTooltip, icon: const Icon(Icons.close), onPressed: onClose),
+            IconButton(
+              tooltip: closeTooltip,
+              icon: const Icon(Icons.close),
+              onPressed: onClose,
+            ),
           ],
         ),
       ),
@@ -376,16 +463,30 @@ class _FileChip extends StatelessWidget {
     return Semantics(
       label: '$name. ${ChatStrings.sending}',
       child: Container(
-        padding: const EdgeInsets.fromLTRB(YapSpace.sm, YapSpace.xs, YapSpace.md, YapSpace.xs),
-        decoration: BoxDecoration(color: c.surfaceRaised, borderRadius: BorderRadius.circular(YapRadius.pill)),
+        padding: const EdgeInsets.fromLTRB(
+          YapSpace.sm,
+          YapSpace.xs,
+          YapSpace.md,
+          YapSpace.xs,
+        ),
+        decoration: BoxDecoration(
+          color: c.surfaceRaised,
+          borderRadius: BorderRadius.circular(YapRadius.pill),
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(Icons.attach_file, size: 16, color: c.textMuted),
             const SizedBox(width: YapSpace.xs),
-            Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+            Flexible(
+              child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
             const SizedBox(width: YapSpace.sm),
-            const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+            const SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
           ],
         ),
       ),
@@ -406,13 +507,26 @@ class UndoPill extends StatelessWidget {
       child: Align(
         alignment: Alignment.centerRight,
         child: Container(
-          padding: const EdgeInsets.only(left: YapSpace.md, right: YapSpace.xxs),
-          decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(YapRadius.pill), border: Border.all(color: c.divider)),
+          padding: const EdgeInsets.only(
+            left: YapSpace.md,
+            right: YapSpace.xxs,
+          ),
+          decoration: BoxDecoration(
+            color: c.surface,
+            borderRadius: BorderRadius.circular(YapRadius.pill),
+            border: Border.all(color: c.divider),
+          ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(ChatStrings.sentToast, style: Theme.of(context).textTheme.labelLarge),
-              TextButton(onPressed: onUndo, child: const Text(ChatStrings.undo)),
+              Text(
+                ChatStrings.sentToast,
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
+              TextButton(
+                onPressed: onUndo,
+                child: const Text(ChatStrings.undo),
+              ),
             ],
           ),
         ),

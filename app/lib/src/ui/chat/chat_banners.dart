@@ -21,7 +21,12 @@ class _Strip extends StatelessWidget {
     final c = context.yap;
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.fromLTRB(YapSpace.md, YapSpace.xs, YapSpace.md, 0),
+      margin: const EdgeInsets.fromLTRB(
+        YapSpace.md,
+        YapSpace.xs,
+        YapSpace.md,
+        0,
+      ),
       padding: const EdgeInsets.all(YapSpace.md),
       decoration: BoxDecoration(
         color: c.surface,
@@ -39,11 +44,16 @@ class RequestBar extends StatelessWidget {
   final YapApp app;
   final Conversation conversation;
 
-  Future<void> _run(BuildContext context, Future<void> Function() action) async {
+  Future<void> _run(
+    BuildContext context,
+    Future<void> Function() action,
+  ) async {
     try {
       await action();
     } on ApiException catch (e) {
-      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      }
     }
   }
 
@@ -55,8 +65,14 @@ class RequestBar extends StatelessWidget {
         title: Text(ChatStrings.blockTitle(peer)),
         content: const Text(ChatStrings.blockBody),
         actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text(ChatStrings.cancel)),
-          FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text(ChatStrings.block)),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text(ChatStrings.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text(ChatStrings.block),
+          ),
         ],
       ),
     );
@@ -72,9 +88,17 @@ class RequestBar extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(ChatStrings.requestSummary(conversation.peer), style: theme.textTheme.titleSmall),
+          Text(
+            ChatStrings.requestSummary(conversation.peer),
+            style: theme.textTheme.titleSmall,
+          ),
           const SizedBox(height: YapSpace.xxs),
-          Text(ChatStrings.requestHelp, style: theme.textTheme.bodySmall?.copyWith(color: context.yap.textMuted)),
+          Text(
+            ChatStrings.requestHelp,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: context.yap.textMuted,
+            ),
+          ),
           const SizedBox(height: YapSpace.sm),
           Wrap(
             alignment: WrapAlignment.end,
@@ -122,7 +146,9 @@ class StaleBar extends StatelessWidget {
                 try {
                   await app.startConversation(conversation.peer);
                 } on ApiException catch (e) {
-                  if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+                  }
                 }
               },
               child: const Text(ChatStrings.startNewChat),
@@ -159,8 +185,14 @@ class ChatSkeleton extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(bottom: YapSpace.md),
               child: Align(
-                alignment: i.isEven ? Alignment.centerLeft : Alignment.centerRight,
-                child: YapSkeleton(width: widths[i], height: 44, radius: BorderRadius.circular(YapRadius.bubble)),
+                alignment: i.isEven
+                    ? Alignment.centerLeft
+                    : Alignment.centerRight,
+                child: YapSkeleton(
+                  width: widths[i],
+                  height: 44,
+                  radius: BorderRadius.circular(YapRadius.bubble),
+                ),
               ),
             ),
         ],

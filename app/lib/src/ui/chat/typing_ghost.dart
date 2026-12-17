@@ -35,7 +35,10 @@ class TyperRow extends StatelessWidget {
         children: [
           if (entry.showName)
             Padding(
-              padding: const EdgeInsets.only(left: YapSpace.xs, bottom: YapSpace.xxs),
+              padding: const EdgeInsets.only(
+                left: YapSpace.xs,
+                bottom: YapSpace.xxs,
+              ),
               child: Text(
                 name,
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(

@@ -22,7 +22,11 @@ abstract class ChatActions {
 
 /// Provides [ChatActions] to everything under a chat screen.
 class ChatActionsScope extends InheritedWidget {
-  const ChatActionsScope({super.key, required this.actions, required super.child});
+  const ChatActionsScope({
+    super.key,
+    required this.actions,
+    required super.child,
+  });
 
   final ChatActions actions;
 
@@ -31,7 +35,8 @@ class ChatActionsScope extends InheritedWidget {
       context.dependOnInheritedWidgetOfExactType<ChatActionsScope>()?.actions;
 
   @override
-  bool updateShouldNotify(ChatActionsScope oldWidget) => actions != oldWidget.actions;
+  bool updateShouldNotify(ChatActionsScope oldWidget) =>
+      actions != oldWidget.actions;
 }
 
 /// The reaction to send when [emoji] is tapped on a message: null removes my reaction when it is
