@@ -167,7 +167,7 @@ class AttachmentChip extends StatelessWidget {
     final p = progress;
     return Semantics(
       container: true,
-      label: MediaStrings.fileLabel(file.name, formatBytes(file.bytes.length)),
+      label: MediaStrings.attachmentLabel(file.name, formatBytes(file.bytes.length)),
       child: Container(
         width: 220,
         padding: const EdgeInsets.fromLTRB(6, 6, 2, 6),

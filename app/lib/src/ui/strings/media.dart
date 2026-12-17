@@ -78,6 +78,7 @@ abstract final class MediaStrings {
 
   // Files
   static String fileLabel(String name, String size) => 'File $name, $size. Save';
+  static String attachmentLabel(String name, String size) => '$name, $size';
   static String fileDownloading(String size) => 'Downloading $size…';
   static const saveFile = 'Save file';
   static const couldNotSave = 'Could not save the file';
