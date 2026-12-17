@@ -128,6 +128,7 @@ class CallController extends ChangeNotifier {
           'source': pub.source.name,
           'sid': pub.sid,
           'subscribed': pub.subscribed,
+          'muted': pub.muted,
           'e2ee': e2eeState['${p.identity}/${pub.sid}'],
         };
         if (t is RemoteVideoTrack) {
