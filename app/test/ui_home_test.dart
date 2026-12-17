@@ -17,6 +17,7 @@ import 'package:yappitron/src/ui/home_screen.dart';
 import 'package:yappitron/src/ui/strings/chat.dart';
 import 'package:yappitron/src/ui/strings/chat_actions.dart';
 import 'package:yappitron/src/ui/strings/home.dart';
+import 'package:yappitron/src/ui/strings/new_message.dart';
 import 'package:yappitron/src/ui/theme/ghost_bubble.dart';
 import 'package:yappitron/src/ui/theme/skeleton.dart';
 import 'package:yappitron/src/ui/theme/widgets.dart';
@@ -434,25 +435,18 @@ void main() {
       },
     );
 
-    testWidgets('the compose menu offers new message and new group', (
+    testWidgets('the compose button opens the new message sheet', (
       tester,
     ) async {
       final app = appWith(sample());
       await pumpHome(tester, app, phone);
       await tester.tap(find.byTooltip(HomeStrings.composeTooltip));
       await tester.pumpAndSettle();
-      expect(find.text(HomeStrings.menuNewMessage), findsOneWidget);
-      expect(find.text(HomeStrings.menuNewGroup), findsOneWidget);
-      await tester.tap(find.text(HomeStrings.menuNewMessage));
+      expect(find.text(NewMessageStrings.title), findsOneWidget);
+      expect(find.text(NewMessageStrings.toPrefix), findsOneWidget);
+      await tester.tap(find.text(NewMessageStrings.cancel));
       await tester.pumpAndSettle();
-      expect(
-        find.text(HomeStrings.newChatTitle),
-        findsOneWidget,
-        reason: 'the existing new-chat dialog',
-      );
-      await tester.tap(find.text(HomeStrings.cancel));
-      await tester.pumpAndSettle();
-      expect(find.text(HomeStrings.newChatTitle), findsNothing);
+      expect(find.text(NewMessageStrings.title), findsNothing);
     });
 
     testWidgets('filters: unread, groups and requests; requests show a count', (

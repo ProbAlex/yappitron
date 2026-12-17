@@ -166,12 +166,14 @@ test.describe('calls', () => {
       const title = 'Trio';
       await openNewGroup(a.page);
       for (const other of [b, c]) {
-        await fill(a.page, 'Add a username', other.name);
+        await fill(a.page, 'Their username', other.name);
         await a.page.keyboard.press('Enter');
       }
-      await expect(a.page.getByText('2 people chosen.')).toBeVisible();
+      await expect(a.page.getByText('3 of 10')).toBeVisible();
       await fill(a.page, 'Group name (optional)', title);
-      await button(a.page, 'Create group').click();
+      // The first message creates the group.
+      await fill(a.page, 'Message the group', 'hi all');
+      await a.page.keyboard.press('Enter');
       await expect(a.page.getByRole('textbox', { name: 'Message the group' })).toBeVisible();
       for (const p of [b, c]) {
         await button(p.page, `Accept ${title}`).click();

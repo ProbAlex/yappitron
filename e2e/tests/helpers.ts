@@ -68,16 +68,25 @@ export async function fill(page: Page, name: string | RegExp, text: string) {
 export const button = (page: Page, name: string | RegExp) =>
   page.getByRole('button', { name, exact: typeof name === 'string' });
 
-/** Opens the compose menu in the Chats header and picks "New message" (starts a chat). */
+/**
+ * Opens the "New message" sheet from the compose button in the Chats header. Nothing is created
+ * until the first message is sent from the sheet.
+ */
 export async function openNewChat(page: Page) {
   await button(page, 'New message').click();
-  await page.getByRole('menuitem', { name: 'New message', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Their username', exact: true })).toBeVisible();
 }
 
-/** Opens the compose menu in the Chats header and picks "New group". */
+/** The same sheet, for a group: add two or more people, a name if wanted, then send the first message. */
 export async function openNewGroup(page: Page) {
-  await button(page, 'New message').click();
-  await page.getByRole('menuitem', { name: 'New group', exact: true }).click();
+  await openNewChat(page);
+}
+
+/** Adds one person to the open sheet with Enter. The composer then reads "Message <name>". */
+export async function addPerson(page: Page, name: string) {
+  await fill(page, 'Their username', name);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('textbox', { name: `Message ${name}`, exact: true })).toBeVisible();
 }
 
 /**

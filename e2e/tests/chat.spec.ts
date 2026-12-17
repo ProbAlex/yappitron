@@ -1,6 +1,6 @@
 import { test, expect, Browser, BrowserContext, Page } from '@playwright/test';
 
-import { MAIL_FILE, RESEND_KEY, PASSWORD, emailFor, codeFor, fill, button, openNewChat, signup } from './helpers';
+import { MAIL_FILE, RESEND_KEY, PASSWORD, emailFor, codeFor, fill, button, openNewChat, addPerson, signup } from './helpers';
 
 /** Any request to a host other than the app's own: there must never be one. */
 const foreignRequests: string[] = [];
@@ -46,20 +46,16 @@ test('two people chat end to end, with live typing', async ({ browser }) => {
   const alice = await newUser(browser, 'alice');
   const bob = await newUser(browser, 'bob');
 
-  // Alice starts a chat with Bob.
+  // Alice starts a chat with Bob. Nothing exists until she sends the first message.
   await openNewChat(alice.page);
-  await fill(alice.page, 'Their username', bob.name);
-  await button(alice.page, 'Start chat').click();
-  await expect(alice.page.getByRole('textbox', { name: `Message ${bob.name}` })).toBeVisible();
+  await addPerson(alice.page, bob.name);
 
-  // Bob sees a message request, not an open chat.
-  await expect(bob.page.getByText('Message requests')).toBeVisible();
-  await expect(bob.page.getByRole('button', { name: new RegExp(`${alice.name} wants to chat with you`) })).toBeVisible();
-
-  // Alice sends a first message while it is still a request.
+  // Her first message creates the chat. Bob sees a message request, not an open chat.
   await fill(alice.page, `Message ${bob.name}`, 'hello bob, it is alice');
   await alice.page.keyboard.press('Enter');
   await expect(alice.page.getByLabel('You said: hello bob, it is alice')).toBeVisible();
+  await expect(bob.page.getByText('Message requests')).toBeVisible();
+  await expect(bob.page.getByRole('button', { name: new RegExp(`${alice.name} wants to chat with you`) })).toBeVisible();
   await expect(bob.page.getByRole('button', { name: /hello bob, it is alice/ })).toBeVisible();
 
   // Bob opens the request and accepts.
@@ -162,8 +158,7 @@ test('a photo and a file are sent through the browser, shown inline / downloadab
 
   // An accepted conversation (same steps as the chat test).
   await openNewChat(alice.page);
-  await fill(alice.page, 'Their username', bob.name);
-  await button(alice.page, 'Start chat').click();
+  await addPerson(alice.page, bob.name);
   await fill(alice.page, `Message ${bob.name}`, 'hi');
   await alice.page.keyboard.press('Enter');
   await bob.page.getByRole('button', { name: /hi/ }).first().click();

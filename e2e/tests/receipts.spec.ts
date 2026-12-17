@@ -1,7 +1,7 @@
 import { test, expect, Browser, BrowserContext, Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { fill, button, openNewChat, signup } from './helpers';
+import { fill, button, openNewChat, addPerson, signup } from './helpers';
 
 // Read and delivered receipts in the browser: two people, each in their own browser context.
 // Ticks are checked through their accessible labels ("Sent", "Delivered", "Read"). Screenshots of
@@ -75,8 +75,7 @@ test.describe('phone width', () => {
 
     // Alice starts a chat and sends while it is still a request: one tick, nothing back yet.
     await openNewChat(alice.page);
-    await fill(alice.page, 'Their username', bob.name);
-    await button(alice.page, 'Start chat').click();
+    await addPerson(alice.page, bob.name);
     await fill(alice.page, `Message ${bob.name}`, text);
     await alice.page.keyboard.press('Enter');
     await expect(bubble(alice.page, text)).toBeVisible();
@@ -122,8 +121,7 @@ test.describe('desktop width', () => {
     const text = 'can you see this';
 
     await openNewChat(alice.page);
-    await fill(alice.page, 'Their username', bob.name);
-    await button(alice.page, 'Start chat').click();
+    await addPerson(alice.page, bob.name);
     await fill(alice.page, `Message ${bob.name}`, text);
     await alice.page.keyboard.press('Enter');
     await expect(tick(alice.page, 'Sent')).toBeVisible();

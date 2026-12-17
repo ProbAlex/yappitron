@@ -19,8 +19,6 @@ abstract final class HomeStrings {
 
   // ----- compose -----
   static const composeTooltip = 'New message';
-  static const menuNewMessage = 'New message';
-  static const menuNewGroup = 'New group';
   static const startAChat = 'Start a chat';
 
   // ----- search and filters -----
@@ -88,8 +86,6 @@ abstract final class HomeStrings {
   ];
 
   // ----- new message and new group flows (until the new-message sheet replaces them) -----
-  static const newChatTitle = 'New chat';
-  static const usernameLabel = 'Their username';
   static const startChat = 'Start chat';
 
   // ----- a device waiting to join -----
