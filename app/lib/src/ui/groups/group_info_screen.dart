@@ -27,7 +27,7 @@ class GroupInfoScreen extends StatelessWidget {
       builder: (context, _) {
         final c = app.conversation(conversationId);
         if (c == null) {
-          return Scaffold(appBar: AppBar(), body: const Center(child: Text('This group is no longer here')));
+          return Scaffold(appBar: AppBar(), body: const Center(child: Text(GroupStrings.groupGone)));
         }
         return _GroupInfoBody(app: app, conversation: c, onChatSettings: onChatSettings);
       },

@@ -16,6 +16,8 @@ import 'media/image_tile.dart';
 import 'media/media_host.dart';
 import 'media/video_card.dart';
 import 'strings/media.dart';
+import 'strings/chat.dart';
+import 'theme/theme.dart';
 
 /// Images up to this size are read to find their dimensions when they are chosen.
 const _measureImageBytes = 10 * 1024 * 1024;
@@ -50,7 +52,7 @@ Future<String?> confirmSend(BuildContext context, List<OutgoingFile> files, Stri
   return showDialog<String>(
     context: context,
     builder: (context) => AlertDialog(
-      title: Text('Send to $peer'),
+      title: Text(ChatStrings.sendTo(peer)),
       content: SizedBox(
         width: 420,
         child: Column(
@@ -65,11 +67,11 @@ Future<String?> confirmSend(BuildContext context, List<OutgoingFile> files, Stri
                 title: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text(formatBytes(f.bytes.length)),
               ),
-            if (files.length > 6) Text('and ${files.length - 6} more'),
-            const SizedBox(height: 8),
+            if (files.length > 6) Text(ChatStrings.moreFiles(files.length - 6)),
+            const SizedBox(height: YapSpace.sm),
             TextField(
               controller: caption,
-              decoration: const InputDecoration(labelText: 'Caption (optional)'),
+              decoration: const InputDecoration(labelText: ChatStrings.captionLabel),
               maxLines: 3,
               minLines: 1,
             ),
@@ -77,8 +79,8 @@ Future<String?> confirmSend(BuildContext context, List<OutgoingFile> files, Stri
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(context, caption.text), child: const Text('Send')),
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text(ChatStrings.cancel)),
+        FilledButton(onPressed: () => Navigator.pop(context, caption.text), child: const Text(ChatStrings.send)),
       ],
     ),
   );

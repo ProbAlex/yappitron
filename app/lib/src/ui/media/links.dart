@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../state/links.dart';
 import '../../state/models.dart';
 import '../strings/media.dart';
+import '../theme/theme.dart';
 import 'image_tile.dart';
 import 'layout.dart';
 import 'media_host.dart';
@@ -51,8 +52,11 @@ Future<void> openLink(BuildContext context, Uri url, {bool confirm = true}) asyn
 /// Message text with its links made tappable. The domain of each link is bold, so a long path
 /// does not hide where it goes.
 class LinkText extends StatefulWidget {
-  const LinkText(this.text, {super.key, this.confirmLinks = true});
+  const LinkText(this.text, {super.key, this.confirmLinks = true, this.onAccent = false});
   final String text;
+
+  /// On one of my own bubbles (deep accent): links take the bubble's text colour, underlined.
+  final bool onAccent;
 
   /// Off: a tapped link opens without the confirmation.
   final bool confirmLinks;
@@ -82,7 +86,7 @@ class _LinkTextState extends State<LinkText> {
     _disposeRecognizers();
     final parts = splitLinks(widget.text);
     if (parts.every((p) => !p.isLink)) return SelectableText(widget.text);
-    final linkColor = Theme.of(context).colorScheme.primary;
+    final linkColor = widget.onAccent ? context.yap.onBubbleMine : Theme.of(context).colorScheme.primary;
     final linkStyle = TextStyle(color: linkColor, decoration: TextDecoration.underline, decorationColor: linkColor);
     return SelectableText.rich(
       TextSpan(

@@ -6,9 +6,12 @@ import '../../api/api_client.dart';
 import '../../state/app_state.dart';
 import '../../state/models.dart';
 import '../format.dart';
+import '../home/chat_row.dart';
 import '../strings/groups.dart';
+import '../theme/theme.dart';
 import 'group_avatar.dart';
 import 'group_text.dart';
+import '../strings/home.dart';
 
 /// Everyone in the group except me, in the order the server lists them.
 List<String> _others(Conversation c, String? me) =>
@@ -25,27 +28,16 @@ class GroupChatTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = conversation;
     final typing = typingSummary(c.typingNames);
-    final scheme = Theme.of(context).colorScheme;
     final last = c.last;
     final line = lastLine(last: last, senderName: last?.sender);
-    return ListTile(
+    return ChatRow(
       selected: selected,
       leading: GroupAvatar(names: _others(c, app.username)),
-      title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        typing ?? (c.stale ? GroupStrings.removedLine : line),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: typing == null ? null : TextStyle(color: scheme.primary, fontStyle: FontStyle.italic),
-      ),
-      trailing: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          if (last != null) Text(shortTime(last.time), style: Theme.of(context).textTheme.labelSmall),
-          if (c.unread > 0) Badge(label: Text('${c.unread}'), backgroundColor: scheme.primary),
-        ],
-      ),
+      title: c.title,
+      preview: typing ?? (c.stale ? GroupStrings.removedLine : line),
+      previewIsTyping: typing != null,
+      time: last == null ? null : shortTime(last.time),
+      unread: c.unread,
       onTap: onTap,
     );
   }
@@ -63,27 +55,22 @@ class GroupInviteTile extends StatelessWidget {
     final c = conversation;
     final who = _others(c, app.username);
     final creator = c.creator ?? (who.isEmpty ? GroupStrings.groupFallback : who.first);
-    return ListTile(
+    return ChatRow(
       leading: GroupAvatar(names: who),
-      title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        '${GroupStrings.invitedYou(creator, c.title)}\n${GroupStrings.withPeople(who.join(', '))}',
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-      ),
-      isThreeLine: false,
+      title: c.title,
+      preview: '${GroupStrings.invitedYou(creator, c.title)}\n${GroupStrings.withPeople(who.join(', '))}',
       onTap: onOpen,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           IconButton(
-            tooltip: 'Decline ${c.title}',
+            tooltip: HomeStrings.declineTooltip(c.title),
             icon: const Icon(Icons.close),
             onPressed: () => _run(context, () => app.decline(c)),
           ),
           IconButton(
-            tooltip: 'Accept ${c.title}',
-            icon: Icon(Icons.check, color: Theme.of(context).colorScheme.primary),
+            tooltip: HomeStrings.acceptTooltip(c.title),
+            icon: Icon(Icons.check, color: context.yap.accent),
             onPressed: () => _run(context, () => app.accept(c)),
           ),
         ],

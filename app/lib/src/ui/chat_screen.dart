@@ -9,7 +9,6 @@ import 'call/call_buttons.dart';
 import 'chat/timer_chip.dart';
 import 'format.dart';
 import 'groups/group_chrome.dart';
-import 'strings/groups.dart';
 import 'groups/group_messages.dart';
 import 'groups/group_text.dart';
 import 'home_screen.dart' show isTouchPlatform;
@@ -17,6 +16,10 @@ import 'media/layout.dart';
 import 'media/links.dart';
 import 'receipts/receipt_ticks.dart';
 import 'receipts/seen_by.dart';
+import 'strings/chat.dart';
+import 'strings/groups.dart';
+import 'theme/theme.dart';
+import 'theme/widgets.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -88,7 +91,7 @@ class _ChatScreenState extends State<ChatScreen> {
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (_) {
-      if (mounted) setState(() => _error = 'Could not send the file');
+      if (mounted) setState(() => _error = ChatStrings.couldNotSendFile);
     }
   }
 
@@ -100,8 +103,10 @@ class _ChatScreenState extends State<ChatScreen> {
         final c = app.conversation(widget.conversationId);
         if (c == null) {
           return const Scaffold(
-            body: Center(
-              child: Text('This conversation is no longer available'),
+            body: YapEmptyState(
+              icon: Icons.chat_bubble_outline,
+              title: ChatStrings.gone,
+              message: '',
             ),
           );
         }
@@ -119,58 +124,72 @@ class _ChatScreenState extends State<ChatScreen> {
               ChatMenuButton(app: app, conversation: c),
             ],
           ),
-          body: Column(
-            children: [
-              if (c.state == ConversationState.invited)
-                c.isGroup ? GroupInviteBanner(app: app, conversation: c) : _RequestBanner(app: app, conversation: c),
-              if (c.stale) c.isGroup ? const GroupRemovedBanner() : _StaleBanner(app: app, conversation: c),
-              if (c.state == ConversationState.declined)
-                const MaterialBanner(
-                  content: Text('This person declined your message request.'),
-                  actions: [SizedBox.shrink()],
-                ),
-              Expanded(
-                child: _Messages(app: app, conversation: c, scroll: _scroll),
+          body: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: YapLayout.maxChatWidth,
               ),
-              if (app.busy.contains(c.id)) const LinearProgressIndicator(),
-              ValueListenableBuilder<PendingPreview?>(
-                valueListenable: app.pendingPreview,
-                builder: (context, pending, _) => pending == null
-                    ? const SizedBox.shrink()
-                    : PreviewBuildingChip(pending: pending),
-              ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 4,
-                  ),
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      _error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
+              child: Column(
+                children: [
+                  if (c.state == ConversationState.invited)
+                    c.isGroup
+                        ? GroupInviteBanner(app: app, conversation: c)
+                        : _RequestBanner(app: app, conversation: c),
+                  if (c.stale)
+                    c.isGroup
+                        ? const GroupRemovedBanner()
+                        : _StaleBanner(app: app, conversation: c),
+                  if (c.state == ConversationState.declined)
+                    const MaterialBanner(
+                      content: Text(ChatStrings.declinedBanner),
+                      actions: [SizedBox.shrink()],
+                    ),
+                  Expanded(
+                    child: _Messages(
+                      app: app,
+                      conversation: c,
+                      scroll: _scroll,
                     ),
                   ),
-                ),
-              _Composer(
-                controller: _text,
-                focus: _focus,
-                enabled: c.state == ConversationState.joined && !c.stale,
-                hint: c.stale
-                    ? 'Read-only'
-                    : c.state == ConversationState.invited
-                        ? 'Accept the request to reply'
+                  if (app.busy.contains(c.id)) const LinearProgressIndicator(),
+                  ValueListenableBuilder<PendingPreview?>(
+                    valueListenable: app.pendingPreview,
+                    builder: (context, pending, _) => pending == null
+                        ? const SizedBox.shrink()
+                        : PreviewBuildingChip(pending: pending),
+                  ),
+                  if (_error != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: YapSpace.lg,
+                        vertical: YapSpace.xs,
+                      ),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          _error!,
+                          style: TextStyle(color: context.yap.danger),
+                        ),
+                      ),
+                    ),
+                  _Composer(
+                    controller: _text,
+                    focus: _focus,
+                    enabled: c.state == ConversationState.joined && !c.stale,
+                    hint: c.stale
+                        ? ChatStrings.readOnlyHint
+                        : c.state == ConversationState.invited
+                        ? ChatStrings.acceptToReply
                         : c.isGroup
-                            ? GroupStrings.composerHint
-                            : 'Message ${c.peer}',
-                onChanged: (v) => app.onDraftChanged(c, v),
-                onSend: () => _send(c),
-                onAttach: () => _attach(c),
+                        ? GroupStrings.composerHint
+                        : ChatStrings.messageHint(c.peer),
+                    onChanged: (v) => app.onDraftChanged(c, v),
+                    onSend: () => _send(c),
+                    onAttach: () => _attach(c),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         );
       },
@@ -186,10 +205,7 @@ class _StaleBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialBanner(
-    content: Text(
-      'Your encryption keys were reset, so this chat is read-only here. '
-      'Start a new chat with ${conversation.peer} to talk again.',
-    ),
+    content: Text(ChatStrings.staleBanner(conversation.peer)),
     actions: [
       FilledButton(
         onPressed: () async {
@@ -202,7 +218,7 @@ class _StaleBanner extends StatelessWidget {
             }
           }
         },
-        child: const Text('Start a new chat'),
+        child: const Text(ChatStrings.startNewChat),
       ),
     ],
   );
@@ -215,17 +231,15 @@ class _RequestBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialBanner(
-    content: Text(
-      '${conversation.peer} wants to chat. They cannot see when you read this, and live typing is off until you accept.',
-    ),
+    content: Text(ChatStrings.requestBanner(conversation.peer)),
     actions: [
       TextButton(
         onPressed: () => app.decline(conversation),
-        child: const Text('Decline'),
+        child: const Text(ChatStrings.decline),
       ),
       FilledButton(
         onPressed: () => app.accept(conversation),
-        child: const Text('Accept'),
+        child: const Text(ChatStrings.accept),
       ),
     ],
   );
@@ -253,7 +267,7 @@ class _Messages extends StatelessWidget {
       builder: (context, constraints) => ListView.builder(
         controller: scroll,
         reverse: true,
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(YapSpace.md),
         itemCount: msgs.length + extra,
         itemBuilder: (context, i) {
           if (i < extra) {
@@ -272,8 +286,11 @@ class _Messages extends StatelessWidget {
             app: app,
             conversation: c,
             message: m,
-            showTime: prev == null || m.time.difference(prev.time).inMinutes >= 5,
-            columnWidth: constraints.maxWidth - (c.isGroup && !m.mine ? groupAvatarSlot : 0),
+            showTime:
+                prev == null || m.time.difference(prev.time).inMinutes >= 5,
+            columnWidth:
+                constraints.maxWidth -
+                (c.isGroup && !m.mine ? groupAvatarSlot : 0),
           );
           if (!c.isGroup) return bubble;
           final edges = runEdges(msgs, idx);
@@ -310,7 +327,6 @@ class _Bubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final mine = message.mine;
     final align = mine ? Alignment.centerRight : Alignment.centerLeft;
     final media = mediaMaxWidth(columnWidth);
@@ -320,11 +336,12 @@ class _Bubble extends StatelessWidget {
       children: [
         if (showTime)
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
+            padding: const EdgeInsets.symmetric(vertical: YapSpace.sm),
             child: Text(
               shortTime(message.time),
               textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.labelSmall,
+              style: Theme.of(context).textTheme.labelSmall
+                  ?.copyWith(color: context.yap.textMuted),
             ),
           ),
         if (message.attachments.isNotEmpty)
@@ -341,34 +358,40 @@ class _Bubble extends StatelessWidget {
           Align(
             alignment: align,
             child: Semantics(
-              label: '${mine ? 'You' : 'They'} said: ${message.text}',
-              child: Container(
-                margin: const EdgeInsets.symmetric(vertical: 2),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 9,
-                ),
-                constraints: BoxConstraints(
-                  maxWidth: columnWidth * kMediaColumnFraction,
-                ),
-                decoration: BoxDecoration(
-                  color: mine
-                      ? scheme.primaryContainer
-                      : scheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.only(
-                    topLeft: const Radius.circular(18),
-                    topRight: const Radius.circular(18),
-                    bottomLeft: Radius.circular(mine ? 18 : 4),
-                    bottomRight: Radius.circular(mine ? 4 : 18),
+              label: mine
+                  ? ChatStrings.saidByMe(message.text)
+                  : ChatStrings.saidByThem(message.text),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: YapSpace.xxs),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: columnWidth * kMediaColumnFraction,
                   ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Flexible(child: LinkText(message.text, confirmLinks: host.confirmLinks)),
-                    ReceiptTicks(conversation: conversation, message: message),
-                  ],
+                  child: YapBubble(
+                    mine: mine,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 9,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Flexible(
+                          child: LinkText(
+                            message.text,
+                            confirmLinks: host.confirmLinks,
+                            onAccent: mine,
+                          ),
+                        ),
+                        ReceiptTicks(
+                          conversation: conversation,
+                          message: message,
+                          onBubble: true,
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -377,7 +400,10 @@ class _Bubble extends StatelessWidget {
           Align(
             alignment: align,
             child: Padding(
-              padding: const EdgeInsets.only(top: 4, bottom: 2),
+              padding: const EdgeInsets.only(
+                top: YapSpace.xs,
+                bottom: YapSpace.xxs,
+              ),
               child: LinkCard(host: host, preview: p, width: media),
             ),
           ),
@@ -415,12 +441,17 @@ class _Composer extends StatelessWidget {
   Widget build(BuildContext context) {
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+        padding: const EdgeInsets.fromLTRB(
+          YapSpace.md,
+          YapSpace.xs,
+          YapSpace.md,
+          YapSpace.md,
+        ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             IconButton(
-              tooltip: 'Attach a photo, video or file',
+              tooltip: ChatStrings.attachTooltip,
               onPressed: enabled ? onAttach : null,
               icon: const Icon(Icons.attach_file),
             ),
@@ -449,19 +480,21 @@ class _Composer extends StatelessWidget {
                   decoration: InputDecoration(
                     labelText: hint,
                     border: const OutlineInputBorder(
-                      borderRadius: BorderRadius.all(Radius.circular(24)),
+                      borderRadius: BorderRadius.all(
+                        Radius.circular(YapRadius.pill),
+                      ),
                     ),
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 18,
-                      vertical: 12,
+                      vertical: YapSpace.md,
                     ),
                   ),
                 ),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: YapSpace.sm),
             IconButton.filled(
-              tooltip: 'Send',
+              tooltip: ChatStrings.sendTooltip,
               onPressed: enabled ? onSend : null,
               icon: const Icon(Icons.send),
             ),

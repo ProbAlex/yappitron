@@ -13,10 +13,14 @@ class ReceiptTicks extends StatelessWidget {
     super.key,
     required this.conversation,
     required this.message,
+    this.onBubble = false,
   });
 
   final Conversation conversation;
   final ChatMessage message;
+
+  /// Drawn on one of my own bubbles (deep accent): ticks use the bubble's own text colour.
+  final bool onBubble;
 
   @override
   Widget build(BuildContext context) {
@@ -25,22 +29,12 @@ class ReceiptTicks extends StatelessWidget {
     }
     final colors = context.yap;
     final status = receiptOf(conversation, message);
+    final dim = onBubble ? colors.onBubbleMine.withValues(alpha: 0.7) : colors.textMuted;
+    final seen = onBubble ? colors.onBubbleMine : colors.accent;
     final (icon, label, color) = switch (status) {
-      MessageReceipt.sent => (
-        Icons.done,
-        ReceiptStrings.sent,
-        colors.textMuted,
-      ),
-      MessageReceipt.delivered => (
-        Icons.done_all,
-        ReceiptStrings.delivered,
-        colors.textMuted,
-      ),
-      MessageReceipt.read => (
-        Icons.done_all,
-        ReceiptStrings.read,
-        colors.accent,
-      ),
+      MessageReceipt.sent => (Icons.done, ReceiptStrings.sent, dim),
+      MessageReceipt.delivered => (Icons.done_all, ReceiptStrings.delivered, dim),
+      MessageReceipt.read => (Icons.done_all, ReceiptStrings.read, seen),
     };
     return Semantics(
       label: label,

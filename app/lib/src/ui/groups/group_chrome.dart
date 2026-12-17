@@ -11,6 +11,7 @@ import '../chat/timer_chip.dart';
 import '../settings/chat_settings_sheet.dart';
 import '../strings/groups.dart';
 import 'group_info_screen.dart';
+import '../strings/chat.dart';
 
 /// The title of a group's chat: its name, and how many people are in it. Tapping it opens the
 /// group's info.
@@ -55,7 +56,7 @@ class ChatMenuButton extends StatelessWidget {
     final c = conversation;
     final sharing = app.typingModeFor(c) == TypingMode.preview;
     return PopupMenuButton<String>(
-      tooltip: 'Chat menu',
+      tooltip: ChatStrings.chatMenuTooltip,
       icon: const Icon(Icons.more_vert),
       onSelected: (v) {
         if (v == 'typing') {
@@ -105,8 +106,8 @@ class GroupInviteBanner extends StatelessWidget {
     return MaterialBanner(
       content: Text(GroupStrings.inviteBanner(creator, c.title)),
       actions: [
-        TextButton(onPressed: () => _run(context, () => app.decline(c)), child: const Text('Decline')),
-        FilledButton(onPressed: () => _run(context, () => app.accept(c)), child: const Text('Accept')),
+        TextButton(onPressed: () => _run(context, () => app.decline(c)), child: const Text(ChatStrings.decline)),
+        FilledButton(onPressed: () => _run(context, () => app.accept(c)), child: const Text(ChatStrings.accept)),
       ],
     );
   }
