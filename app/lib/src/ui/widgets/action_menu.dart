@@ -194,6 +194,13 @@ class _YapMenuTargetState extends State<YapMenuTarget> {
   bool _hovered = false;
   bool _moreFocused = false;
 
+  @override
+  void dispose() {
+    // A target that goes away while the pointer is on it gets no exit event: give the browser its menu back.
+    if (_hovered && kIsWeb) BrowserContextMenu.enableContextMenu();
+    super.dispose();
+  }
+
   /// The rows a screen reader can use without a long-press.
   List<YapMenuAction> get _actions => [
     for (final e in _flatten(widget.entries))
@@ -605,19 +612,20 @@ class _MenuPanelState extends State<_MenuPanel> {
           onKeyEvent: _onKey,
           child: FocusTraversalGroup(
             policy: ReadingOrderTraversalPolicy(),
-            child: Material(
-              color: c.surfaceRaised,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
+            // The shadow sits outside the clipped surface, so it is not cut off by it.
+            child: DecoratedBox(
+              decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(YapRadius.lg),
-                side: BorderSide(color: c.border),
+                boxShadow: YapElevation.layered(c.brightness),
               ),
-              clipBehavior: Clip.antiAlias,
-              child: Container(
-                decoration: BoxDecoration(
+              child: Material(
+                color: c.surfaceRaised,
+                shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(YapRadius.lg),
-                  boxShadow: YapElevation.layered(c.brightness),
+                  // A hairline: width 0 is one device pixel.
+                  side: BorderSide(color: c.border, width: 0),
                 ),
+                clipBehavior: Clip.antiAlias,
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.symmetric(vertical: YapSpace.xs),
                   child: Column(
@@ -683,7 +691,7 @@ class _Row extends StatelessWidget {
                     label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 15, color: ink),
+                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(fontSize: 15, color: ink),
                   ),
                 ),
                 if (trailingIcon != null) Icon(trailingIcon, size: 20, color: c.textMuted),

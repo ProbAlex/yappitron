@@ -8,6 +8,7 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yappitron/src/ui/strings/menu.dart';
 import 'package:yappitron/src/ui/theme/theme.dart';
 import 'package:yappitron/src/ui/widgets/action_menu.dart';
 
@@ -149,6 +150,41 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Mute'), findsNothing);
       expect(log.taken, isEmpty);
+    });
+  });
+
+  group('submenus', () {
+    testWidgets('a submenu opens its rows in the same menu, and Back returns to the top list', (tester) async {
+      final log = _Log();
+      await pumpAt(
+        tester,
+        desktop,
+        Scaffold(
+          body: YapMenuTarget(
+            entries: [
+              YapMenuSubmenu(
+                label: 'Send to',
+                icon: Icons.forward,
+                entries: [YapMenuAction(label: 'Ana', icon: Icons.person, onTap: () => log.taken.add('ana'))],
+              ),
+            ],
+            child: const SizedBox(height: 72, child: Center(child: Text('Bea'))),
+          ),
+        ),
+      );
+      await _secondaryTap(tester, find.text('Bea'));
+      await tester.tap(find.text('Send to'));
+      await tester.pumpAndSettle();
+      expect(find.text('Send to'), findsNothing, reason: 'the top list is replaced');
+      expect(find.text(MenuStrings.back), findsOneWidget);
+      await tester.tap(find.text(MenuStrings.back));
+      await tester.pumpAndSettle();
+      expect(find.text('Send to'), findsOneWidget);
+      await tester.tap(find.text('Send to'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Ana'));
+      await tester.pumpAndSettle();
+      expect(log.taken, ['ana']);
     });
   });
 
