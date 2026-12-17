@@ -6,6 +6,10 @@ import '../state/app_state.dart';
 import '../state/models.dart';
 import 'attachments.dart';
 import 'format.dart';
+import 'groups/group_chrome.dart';
+import 'strings/groups.dart';
+import 'groups/group_messages.dart';
+import 'groups/group_text.dart';
 import 'home_screen.dart' show isTouchPlatform;
 
 class ChatScreen extends StatefulWidget {
@@ -90,25 +94,14 @@ class _ChatScreenState extends State<ChatScreen> {
         return Scaffold(
           appBar: AppBar(
             automaticallyImplyLeading: !widget.embedded,
-            title: Text(c.peer),
-            actions: [
-              Tooltip(
-                message: c.liveTyping
-                    ? 'Live typing is on: ${c.peer} sees your draft as you type'
-                    : 'Live typing is off: ${c.peer} only sees sent messages',
-                child: Row(
-                  children: [
-                    const Icon(Icons.keyboard_alt_outlined, size: 18),
-                    Switch(value: c.liveTyping, onChanged: (v) => app.setLiveTyping(c, v)),
-                  ],
-                ),
-              ),
-            ],
+            title: c.isGroup ? GroupAppBarTitle(app: app, conversation: c) : Text(c.peer),
+            actions: [ChatMenuButton(app: app, conversation: c)],
           ),
           body: Column(
             children: [
-              if (c.state == ConversationState.invited) _RequestBanner(app: app, conversation: c),
-              if (c.stale) _StaleBanner(app: app, conversation: c),
+              if (c.state == ConversationState.invited)
+                c.isGroup ? GroupInviteBanner(app: app, conversation: c) : _RequestBanner(app: app, conversation: c),
+              if (c.stale) c.isGroup ? const GroupRemovedBanner() : _StaleBanner(app: app, conversation: c),
               if (c.state == ConversationState.declined)
                 const MaterialBanner(
                   content: Text('This person declined your message request.'),
@@ -129,7 +122,9 @@ class _ChatScreenState extends State<ChatScreen> {
                     ? 'Read-only'
                     : c.state == ConversationState.invited
                         ? 'Accept the request to reply'
-                        : 'Message ${c.peer}',
+                        : c.isGroup
+                            ? GroupStrings.composerHint
+                            : 'Message ${c.peer}',
                 onChanged: (v) => app.onDraftChanged(c, v),
                 onSend: () => _send(c),
                 onAttach: () => _attach(c),
@@ -191,20 +186,35 @@ class _Messages extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = conversation;
-    final draft = c.liveDraft;
+    final typers = c.typers.values.toList();
     final msgs = c.messages;
-    // Newest at the bottom: the list is reversed so the viewport stays anchored there.
-    final extra = draft == null ? 0 : 1;
+    // Newest at the bottom: the list is reversed so the viewport stays anchored there. Who is
+    // typing sits below the newest message, one row per person.
+    final extra = typers.length;
     return ListView.builder(
       controller: scroll,
       reverse: true,
       padding: const EdgeInsets.all(12),
       itemCount: msgs.length + extra,
       itemBuilder: (context, i) {
-        if (draft != null && i == 0) return _LiveDraft(peer: c.peer, text: draft);
-        final m = msgs[msgs.length - 1 - (i - extra)];
-        final prev = (msgs.length - 2 - (i - extra)) >= 0 ? msgs[msgs.length - 2 - (i - extra)] : null;
-        return _Bubble(app: app, message: m, showTime: prev == null || m.time.difference(prev.time).inMinutes >= 5);
+        if (i < extra) {
+          final t = typers[i];
+          return TypingRow(name: t.sender, draft: t, showName: c.isGroup);
+        }
+        final idx = msgs.length - 1 - (i - extra);
+        final m = msgs[idx];
+        if (m.isSystem) return SystemLine(text: m.text);
+        final prev = idx > 0 ? msgs[idx - 1] : null;
+        final bubble = _Bubble(app: app, message: m, showTime: prev == null || m.time.difference(prev.time).inMinutes >= 5);
+        if (!c.isGroup) return bubble;
+        final edges = runEdges(msgs, idx);
+        return GroupMessageFrame(
+          sender: m.sender,
+          mine: m.mine,
+          showName: edges.showName,
+          showAvatar: edges.showAvatar,
+          child: bubble,
+        );
       },
     );
   }
@@ -259,54 +269,6 @@ class _Bubble extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// What the other person is typing right now. It appears as they type and vanishes when they
-/// send, clear it, or stop for a few seconds. It is never saved.
-class _LiveDraft extends StatelessWidget {
-  const _LiveDraft({required this.peer, required this.text});
-  final String peer;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Semantics(
-        label: '$peer is typing: $text',
-        liveRegion: true,
-        child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 2),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-          constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.75),
-          decoration: BoxDecoration(
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(18),
-              topRight: Radius.circular(18),
-              bottomRight: Radius.circular(18),
-              bottomLeft: Radius.circular(4),
-            ),
-            border: Border.all(color: scheme.primary.withValues(alpha: 0.6)),
-          ),
-          // The cursor is drawn, not a glyph: a special character would make the web build
-          // fetch a fallback font (from a third party) just to render it.
-          child: Text.rich(TextSpan(children: [
-            TextSpan(text: text, style: TextStyle(color: scheme.onSurface.withValues(alpha: 0.75))),
-            WidgetSpan(
-              alignment: PlaceholderAlignment.middle,
-              child: Container(
-                margin: const EdgeInsets.only(left: 3),
-                width: 2,
-                height: 16,
-                color: scheme.primary,
-              ),
-            ),
-          ])),
-        ),
-      ),
     );
   }
 }

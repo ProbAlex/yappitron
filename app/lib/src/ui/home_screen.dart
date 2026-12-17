@@ -6,9 +6,12 @@ import '../api/realtime.dart';
 import '../state/app_state.dart';
 import '../state/models.dart';
 import 'chat_screen.dart';
+import 'strings/groups.dart';
 import 'devices_screen.dart';
 import 'link_screen.dart';
 import 'format.dart';
+import 'groups/group_tiles.dart';
+import 'groups/new_group_screen.dart';
 
 const _wideBreakpoint = 820.0;
 
@@ -46,6 +49,7 @@ class _HomeScreenState extends State<HomeScreen> {
           selectedId: wide ? _selected : null,
           onOpen: (c) => _open(c, wide),
           onNew: _newChat,
+          onNewGroup: _newGroup,
         );
         if (!wide) return list;
         final selected = _selected == null ? null : app.conversation(_selected!);
@@ -74,6 +78,13 @@ class _HomeScreenState extends State<HomeScreen> {
         builder: (_) => ChatScreen(app: app, conversationId: c.id),
       ));
     }
+  }
+
+  Future<void> _newGroup() async {
+    final id = await Navigator.of(context).push<String>(MaterialPageRoute<String>(builder: (_) => NewGroupScreen(app: app)));
+    if (id == null || !mounted) return;
+    final c = app.conversation(id);
+    if (c != null) _open(c, MediaQuery.sizeOf(context).width >= _wideBreakpoint);
   }
 
   Future<void> _newChat() async {
@@ -107,11 +118,18 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 class _ConversationList extends StatelessWidget {
-  const _ConversationList({required this.app, required this.selectedId, required this.onOpen, required this.onNew});
+  const _ConversationList({
+    required this.app,
+    required this.selectedId,
+    required this.onOpen,
+    required this.onNew,
+    required this.onNewGroup,
+  });
   final YapApp app;
   final String? selectedId;
   final ValueChanged<Conversation> onOpen;
   final VoidCallback onNew;
+  final VoidCallback onNewGroup;
 
   @override
   Widget build(BuildContext context) {
@@ -144,10 +162,24 @@ class _ConversationList extends StatelessWidget {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: onNew,
-        icon: const Icon(Icons.add_comment_outlined),
-        label: const Text('New chat'),
+      floatingActionButton: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          FloatingActionButton.small(
+            heroTag: 'newGroup',
+            tooltip: GroupStrings.newGroupTooltip,
+            onPressed: onNewGroup,
+            child: const Icon(Icons.groups_outlined),
+          ),
+          const SizedBox(height: 12),
+          FloatingActionButton.extended(
+            heroTag: 'newChat',
+            onPressed: onNew,
+            icon: const Icon(Icons.add_comment_outlined),
+            label: const Text('New chat'),
+          ),
+        ],
       ),
       body: items.isEmpty
           ? ListView(children: [
@@ -161,11 +193,16 @@ class _ConversationList extends StatelessWidget {
                 for (final l in app.pendingLinks) _NewDeviceBanner(app: app, link: l),
                 if (requests.isNotEmpty) ...[
                   const _SectionHeader('Message requests'),
-                  for (final c in requests) _RequestTile(app: app, conversation: c, onOpen: () => onOpen(c)),
+                  for (final c in requests)
+                    c.isGroup
+                        ? GroupInviteTile(app: app, conversation: c, onOpen: () => onOpen(c))
+                        : _RequestTile(app: app, conversation: c, onOpen: () => onOpen(c)),
                   const Divider(),
                 ],
                 for (final c in chats)
-                  _ChatTile(conversation: c, selected: c.id == selectedId, onTap: () => onOpen(c)),
+                  c.isGroup
+                      ? GroupChatTile(app: app, conversation: c, selected: c.id == selectedId, onTap: () => onOpen(c))
+                      : _ChatTile(conversation: c, selected: c.id == selectedId, onTap: () => onOpen(c)),
               ],
             ),
     );
