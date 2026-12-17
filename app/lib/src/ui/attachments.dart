@@ -165,49 +165,45 @@ class AttachmentChip extends StatelessWidget {
           )
         : badge;
     final p = progress;
-    return Semantics(
-      container: true,
-      label: MediaStrings.attachmentLabel(file.name, formatBytes(file.bytes.length)),
-      child: Container(
-        width: 220,
-        padding: const EdgeInsets.fromLTRB(6, 6, 2, 6),
-        decoration: BoxDecoration(color: c.surfaceRaised, borderRadius: BorderRadius.circular(14)),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                thumb,
-                const SizedBox(width: YapSpace.sm),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.labelLarge),
-                      Text(formatBytes(file.bytes.length), style: text.labelSmall?.copyWith(color: c.textMuted)),
-                    ],
-                  ),
-                ),
-                if (onRemove != null)
-                  IconButton(
-                    tooltip: MediaStrings.removeAttachment,
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.close, size: 18),
-                    onPressed: onRemove,
-                  ),
-              ],
-            ),
-            if (p != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 6, 6, 0),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(3),
-                  child: LinearProgressIndicator(value: p.clamp(0, 1), minHeight: 3, color: c.accent),
+    return Container(
+      width: 220,
+      padding: const EdgeInsets.fromLTRB(6, 6, 2, 6),
+      decoration: BoxDecoration(color: c.surfaceRaised, borderRadius: BorderRadius.circular(14)),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              thumb,
+              const SizedBox(width: YapSpace.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.labelLarge),
+                    Text(formatBytes(file.bytes.length), style: text.labelSmall?.copyWith(color: c.textMuted)),
+                  ],
                 ),
               ),
-          ],
-        ),
+              if (onRemove != null)
+                IconButton(
+                  tooltip: MediaStrings.removeAttachment,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: onRemove,
+                ),
+            ],
+          ),
+          if (p != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 6, 6, 0),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: LinearProgressIndicator(value: p.clamp(0, 1), minHeight: 3, color: c.accent),
+              ),
+            ),
+        ],
       ),
     );
   }

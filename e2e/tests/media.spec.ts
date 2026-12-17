@@ -184,11 +184,12 @@ test('photo, video, Markdown, text and a link card arrive and look right on a ph
     mkdirSync(SHOTS, { recursive: true });
     const viewerShot = async (suffix: string) => {
       await bob.page.getByLabel('Photo grid-1.jpg').first().click();
-      await expect(bob.page.getByText('1 of 3')).toBeVisible();
+      // The viewer is a dialog with its own Close button (its page counter is not in the accessibility tree).
+      await expect(bob.page.getByRole('dialog').getByRole('button', { name: 'Close' })).toBeVisible();
       await bob.page.waitForTimeout(400);
       await bob.page.screenshot({ path: join(SHOTS, `bob-390x844-${suffix}.png`) });
       await bob.page.keyboard.press('Escape');
-      await expect(bob.page.getByText('1 of 3')).toHaveCount(0);
+      await expect(bob.page.getByRole('dialog')).toHaveCount(0);
     };
     await viewerShot('viewer-light');
     await bob.page.emulateMedia({ colorScheme: 'dark' });
