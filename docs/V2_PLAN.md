@@ -27,7 +27,7 @@ main  <-  preproduction  <-  feature/<name>   (one branch per feature, forked fr
 | `feature/settings` | privacy policy, blocks, synced settings blob, account deletion, settings UI | merged (server + client); some toggles are stored but not yet wired (see below) |
 | `feature/receipts` | delivered + read receipts, ticks, "seen by" in groups | merged |
 | `feature/media` | link cards, responsive images, inline video, markdown/text preview | merged |
-| `feature/redesign` | every screen on the design system | auth, link, devices merged; chat, home, attachments after groups and media land |
+| `feature/redesign` | every screen on the design system | merged (every screen on the design system) |
 | `feature/wiring` | stored settings made real: disappearing messages, auto-download, metadata stripping, switches, PIN hash | merged |
 | `feature/calls` | LiveKit SFU, E2EE calls (DM + group), camera, screen share | merged (server + client; browser calls verified against a real SFU; native platforms unverified, see docs/CALLS.md) |
 
