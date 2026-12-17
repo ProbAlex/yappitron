@@ -141,7 +141,8 @@ test('desktop browser: subscribe, show sender, and a push while the page is clos
     auth: Buffer.from(keys.auth, 'base64').toString('base64url'),
     show_sender: false,
   });
-  await expect(alice.page.getByText('On', { exact: true })).toBeVisible();
+  // The switch's accessible name carries its status line: "Notifications on this device On".
+  await expect(alice.page.getByRole('switch', { name: /Notifications on this device On$/ })).toBeVisible();
 
   // Show the sender: the subscription is sent again with show_sender true.
   const again = alice.page.waitForRequest(isPut('/api/v1/push/subscription'));
