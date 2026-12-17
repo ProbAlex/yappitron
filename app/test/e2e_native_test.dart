@@ -703,9 +703,7 @@ void main() {
         alice.dispose();
         bob.dispose();
       }),
-      // The server accepts these flags but does not check them when a request is made yet
-      // (docs/API.md says so). Remove the skip once it does.
-      skip: skip ?? 'the server does not enforce allow_requests yet',
+      skip: skip,
       timeout: const Timeout(Duration(seconds: 90)));
 
   test('blocking declines a waiting request, and unblocking clears the list', () => diagnosing(() async {

@@ -68,15 +68,29 @@ export async function fill(page: Page, name: string | RegExp, text: string) {
 export const button = (page: Page, name: string | RegExp) =>
   page.getByRole('button', { name, exact: typeof name === 'string' });
 
-export async function signup(page: Page, username: string) {
-  const email = emailFor(username);
+export async function signup(page: Page, username_: string) {
+  const email = emailFor(username_);
   await page.goto('/');
   await button(page, 'Create an account').click();
   await fill(page, 'Email address', email);
   await button(page, 'Send me a code').click();
-  await fill(page, 'Verification code', await codeFor(email));
-  await button(page, 'Verify').click();
-  await fill(page, 'Username', username);
+  const code = await codeFor(email);
+  // Flutter web re-attaches a freshly shown field to its own (empty) state a moment after the
+  // field gets focus. A code typed in that window reads back correctly from the DOM and is then
+  // wiped, so the server sees an empty code. The page shows the refusal: type the code again
+  // (a code survives 5 attempts).
+  const username = page.getByRole('textbox', { name: 'Username', exact: true });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await fill(page, 'Verification code', code);
+    await button(page, 'Verify').click();
+    try {
+      await username.waitFor({ timeout: 6000 });
+      break;
+    } catch {
+      // refused: try again
+    }
+  }
+  await fill(page, 'Username', username_);
   await fill(page, 'Password', PASSWORD);
   await fill(page, 'Repeat password', PASSWORD);
   await button(page, 'Create account').click();
