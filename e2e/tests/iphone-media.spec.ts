@@ -1,7 +1,7 @@
 import { test, expect, Browser, BrowserContext, Page, FileChooser } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fill, button, signup } from './helpers';
+import { fill, button, openNewChat, signup } from './helpers';
 
 // Photos and a video as an iPhone sends them, checked on the other side. Each photo arrives shown
 // and saves as the bytes that were sent or the re-encoded copy: a JPEG with location data arrives
@@ -39,7 +39,7 @@ async function newUser(browser: Browser, label: string, viewport?: { width: numb
 async function acceptedChat(browser: Browser): Promise<{ alice: Awaited<ReturnType<typeof newUser>>; bob: Awaited<ReturnType<typeof newUser>> }> {
   const alice = await newUser(browser, 'alice');
   const bob = await newUser(browser, 'bob', PHONE);
-  await button(alice.page, /New chat/).click();
+  await openNewChat(alice.page);
   await fill(alice.page, 'Their username', bob.name);
   await button(alice.page, 'Start chat').click();
   await fill(alice.page, `Message ${bob.name}`, 'hi');

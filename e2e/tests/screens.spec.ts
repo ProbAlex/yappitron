@@ -153,6 +153,14 @@ test.describe('chat list with chats', () => {
       await a.reload();
       await expect(a.getByText('Message requests')).toBeVisible();
       await shot(a, 'desktop', 'chats');
+
+      // The same list in dark mode, at phone width (one run takes both schemes).
+      await a.setViewportSize(sizes[0].viewport);
+      await a.emulateMedia({ colorScheme: 'dark' });
+      await a.reload();
+      await expect(a.getByText('Message requests')).toBeVisible();
+      await a.waitForTimeout(500);
+      await a.screenshot({ path: join(OUT, 'phone-chats-dark.png') });
     } finally {
       for (const p of [alice, bob, cy, dee, eve]) await p.ctx.close();
     }
