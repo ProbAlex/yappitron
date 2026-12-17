@@ -46,6 +46,8 @@ void main() {
         await eventually(() => bob.conversation(id) != null, what: 'Bob to get the invitation');
         await eventually(() => carol.conversation(id) != null, what: 'Carol to get the invitation');
         for (final app in [bob, carol]) {
+          // The name travels as its own message just after the invitation, so it may land a moment later.
+          await eventually(() => convOf(app, id).title == 'Trio', what: 'the group name to arrive');
           expect(convOf(app, id).state, ConversationState.invited);
           expect(convOf(app, id).isGroup, isTrue);
           expect(convOf(app, id).creator, aliceName);
