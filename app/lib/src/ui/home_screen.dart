@@ -6,16 +6,19 @@ import '../api/realtime.dart';
 import '../state/app_state.dart';
 import '../state/models.dart';
 import 'chat_screen.dart';
-import 'strings/groups.dart';
 import 'devices_screen.dart';
-import 'link_screen.dart';
-import 'settings/settings_screen.dart';
-import 'strings/settings.dart';
 import 'format.dart';
 import 'groups/group_tiles.dart';
 import 'groups/new_group_screen.dart';
+import 'home/chat_row.dart';
+import 'link_screen.dart';
+import 'settings/settings_screen.dart';
+import 'strings/groups.dart';
+import 'strings/home.dart';
+import 'strings/settings.dart';
+import 'theme/theme.dart';
+import 'theme/widgets.dart';
 
-const _wideBreakpoint = 820.0;
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.app});
@@ -31,6 +34,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   YapApp get app => widget.app;
 
+  bool _isWide(BuildContext context) => ScreenClass.of(context) == ScreenClass.expanded;
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -45,7 +50,7 @@ class _HomeScreenState extends State<HomeScreen> {
             _recoveryDialogOpen = false;
           });
         }
-        final wide = MediaQuery.sizeOf(context).width >= _wideBreakpoint;
+        final wide = _isWide(context);
         final list = _ConversationList(
           app: app,
           selectedId: wide ? _selected : null,
@@ -58,11 +63,15 @@ class _HomeScreenState extends State<HomeScreen> {
         return Scaffold(
           body: Row(
             children: [
-              SizedBox(width: 360, child: list),
+              SizedBox(width: YapLayout.listPaneWidth, child: list),
               const VerticalDivider(width: 1),
               Expanded(
                 child: selected == null
-                    ? const Center(child: Text('Select a conversation or start a new one'))
+                    ? const YapEmptyState(
+                        icon: Icons.forum_outlined,
+                        title: HomeStrings.emptyTitle,
+                        message: HomeStrings.pickAChat,
+                      )
                     : ChatScreen(key: ValueKey(selected.id), app: app, conversationId: selected.id, embedded: true),
               ),
             ],
@@ -86,7 +95,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final id = await Navigator.of(context).push<String>(MaterialPageRoute<String>(builder: (_) => NewGroupScreen(app: app)));
     if (id == null || !mounted) return;
     final c = app.conversation(id);
-    if (c != null) _open(c, MediaQuery.sizeOf(context).width >= _wideBreakpoint);
+    if (c != null) _open(c, _isWide(context));
   }
 
   Future<void> _newChat() async {
@@ -94,17 +103,17 @@ class _HomeScreenState extends State<HomeScreen> {
     final peer = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('New chat'),
+        title: const Text(HomeStrings.newChatTitle),
         content: TextField(
           controller: controller,
           autofocus: true,
           autocorrect: false,
-          decoration: const InputDecoration(labelText: 'Their username'),
+          decoration: const InputDecoration(labelText: HomeStrings.usernameLabel),
           onSubmitted: (v) => Navigator.pop(context, v),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, controller.text), child: const Text('Start chat')),
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text(HomeStrings.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, controller.text), child: const Text(HomeStrings.startChat)),
         ],
       ),
     );
@@ -112,7 +121,7 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final id = await app.startConversation(peer);
       if (!mounted) return;
-      _open(app.conversation(id)!, MediaQuery.sizeOf(context).width >= _wideBreakpoint);
+      _open(app.conversation(id)!, _isWide(context));
     } on ApiException catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     }
@@ -140,11 +149,11 @@ class _ConversationList extends StatelessWidget {
     final chats = items.where((c) => c.state != ConversationState.invited).toList();
     return Scaffold(
       appBar: AppBar(
-        title: Text(app.username ?? 'Yappitron'),
+        title: Text(app.username ?? HomeStrings.appName),
         actions: [
           _LinkDot(status: app.link),
           PopupMenuButton<String>(
-            tooltip: 'Account',
+            tooltip: HomeStrings.accountTooltip,
             icon: Badge(isLabelVisible: app.pendingLinks.isNotEmpty, child: const Icon(Icons.more_vert)),
             onSelected: (v) {
               if (v == 'logout') app.logout();
@@ -160,10 +169,10 @@ class _ConversationList extends StatelessWidget {
               const PopupMenuItem(value: 'settings', child: Text(SettingsStrings.menuEntry)),
               PopupMenuItem(
                 value: 'devices',
-                child: Text(app.pendingLinks.isEmpty ? 'Devices' : 'Devices (${app.pendingLinks.length} waiting)'),
+                child: Text(app.pendingLinks.isEmpty ? HomeStrings.menuDevices : HomeStrings.menuDevicesWaiting(app.pendingLinks.length)),
               ),
-              PopupMenuItem(value: 'previews', child: Text(app.linkPreviews ? 'Link previews: on' : 'Link previews: off')),
-              const PopupMenuItem(value: 'logout', child: Text('Log out')),
+              PopupMenuItem(value: 'previews', child: Text(app.linkPreviews ? HomeStrings.menuPreviewsOn : HomeStrings.menuPreviewsOff)),
+              const PopupMenuItem(value: 'logout', child: Text(HomeStrings.menuLogOut)),
             ],
           ),
         ],
@@ -178,27 +187,31 @@ class _ConversationList extends StatelessWidget {
             onPressed: onNewGroup,
             child: const Icon(Icons.groups_outlined),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: YapSpace.md),
           FloatingActionButton.extended(
             heroTag: 'newChat',
             onPressed: onNew,
             icon: const Icon(Icons.add_comment_outlined),
-            label: const Text('New chat'),
+            label: const Text(HomeStrings.newChat),
           ),
         ],
       ),
       body: items.isEmpty
           ? ListView(children: [
               for (final l in app.pendingLinks) _NewDeviceBanner(app: app, link: l),
-              const SizedBox(height: 40),
-              const _EmptyState(),
+              const SizedBox(height: YapSpace.xxxl),
+              const YapEmptyState(
+                icon: Icons.forum_outlined,
+                title: HomeStrings.emptyTitle,
+                message: HomeStrings.emptyMessage,
+              ),
             ])
           : ListView(
-              padding: const EdgeInsets.only(bottom: 88),
+              padding: const EdgeInsets.only(bottom: 96),
               children: [
                 for (final l in app.pendingLinks) _NewDeviceBanner(app: app, link: l),
                 if (requests.isNotEmpty) ...[
-                  const _SectionHeader('Message requests'),
+                  const YapSectionHeader(title: HomeStrings.messageRequests),
                   for (final c in requests)
                     c.isGroup
                         ? GroupInviteTile(app: app, conversation: c, onOpen: () => onOpen(c))
@@ -222,59 +235,24 @@ class _NewDeviceBanner extends StatelessWidget {
   final PendingLink link;
 
   @override
-  Widget build(BuildContext context) => Card(
-        margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-        color: Theme.of(context).colorScheme.primaryContainer,
+  Widget build(BuildContext context) {
+    final colors = context.yap;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(YapSpace.md, YapSpace.sm, YapSpace.md, 0),
+      child: Card(
+        color: colors.accentSoft,
         child: ListTile(
-          leading: const Icon(Icons.devices_other),
-          title: Text('New device: "${link.name}"'),
-          subtitle: const Text('Wants to join your account'),
-          trailing: FilledButton(onPressed: () => showApprovalDialog(context, app, link), child: const Text('Review')),
-        ),
-      );
-}
-
-class _EmptyState extends StatelessWidget {
-  const _EmptyState();
-
-  @override
-  Widget build(BuildContext context) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.forum_outlined, size: 64, color: Theme.of(context).colorScheme.outline),
-              const SizedBox(height: 16),
-              Text('No conversations yet', style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 8),
-              const Text('Start one with a friend\'s username. Everything is end-to-end encrypted.',
-                  textAlign: TextAlign.center),
-            ],
+          leading: Icon(Icons.devices_other, color: colors.onAccentSoft),
+          title: Text(HomeStrings.newDevice(link.name), style: TextStyle(color: colors.onAccentSoft)),
+          subtitle: Text(HomeStrings.newDeviceSubtitle, style: TextStyle(color: colors.onAccentSoft)),
+          trailing: FilledButton(
+            onPressed: () => showApprovalDialog(context, app, link),
+            child: const Text(HomeStrings.review),
           ),
         ),
-      );
-}
-
-class _SectionHeader extends StatelessWidget {
-  const _SectionHeader(this.text);
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-        child: Text(text, style: Theme.of(context).textTheme.labelLarge?.copyWith(color: Theme.of(context).colorScheme.primary)),
-      );
-}
-
-class _Avatar extends StatelessWidget {
-  const _Avatar(this.name);
-  final String name;
-
-  @override
-  Widget build(BuildContext context) => CircleAvatar(
-        child: Text(name.isEmpty ? '?' : name.characters.first.toUpperCase()),
-      );
+      ),
+    );
+  }
 }
 
 class _ChatTile extends StatelessWidget {
@@ -288,27 +266,22 @@ class _ChatTile extends StatelessWidget {
     final c = conversation;
     final typing = c.liveDraft != null;
     final preview = typing
-        ? 'typing: ${c.liveDraft}'
+        ? HomeStrings.typingDraft(c.liveDraft!)
         : c.state == ConversationState.declined
-            ? 'Declined'
+            ? HomeStrings.declined
             : c.stale && c.last == null
-                ? 'Read-only'
-                : (c.last == null ? 'No messages yet' : '${c.last!.mine ? 'You: ' : ''}${c.last!.summary}');
-    return ListTile(
+                ? HomeStrings.readOnly
+                : (c.last == null
+                    ? HomeStrings.noMessagesYet
+                    : '${c.last!.mine ? HomeStrings.you : ''}${c.last!.summary}');
+    return ChatRow(
       selected: selected,
-      leading: _Avatar(c.peer),
-      title: Text(c.peer),
-      subtitle: Text(preview, maxLines: 1, overflow: TextOverflow.ellipsis,
-          style: typing ? TextStyle(color: Theme.of(context).colorScheme.primary, fontStyle: FontStyle.italic) : null),
-      trailing: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          if (c.last != null) Text(shortTime(c.last!.time), style: Theme.of(context).textTheme.labelSmall),
-          if (c.unread > 0)
-            Badge(label: Text('${c.unread}'), backgroundColor: Theme.of(context).colorScheme.primary),
-        ],
-      ),
+      leading: YapAvatar(name: c.peer),
+      title: c.peer,
+      preview: preview,
+      previewIsTyping: typing,
+      time: c.last == null ? null : shortTime(c.last!.time),
+      unread: c.unread,
       onTap: onTap,
     );
   }
@@ -323,22 +296,22 @@ class _RequestTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = conversation;
-    return ListTile(
-      leading: _Avatar(c.peer),
-      title: Text(c.peer),
-      subtitle: Text(c.last?.summary ?? 'wants to chat with you', maxLines: 1, overflow: TextOverflow.ellipsis),
+    return ChatRow(
+      leading: YapAvatar(name: c.peer),
+      title: c.peer,
+      preview: c.last?.summary ?? HomeStrings.wantsToChat,
       onTap: onOpen,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           IconButton(
-            tooltip: 'Decline ${c.peer}',
+            tooltip: HomeStrings.declineTooltip(c.peer),
             icon: const Icon(Icons.close),
             onPressed: () => _run(context, () => app.decline(c)),
           ),
           IconButton(
-            tooltip: 'Accept ${c.peer}',
-            icon: Icon(Icons.check, color: Theme.of(context).colorScheme.primary),
+            tooltip: HomeStrings.acceptTooltip(c.peer),
+            icon: Icon(Icons.check, color: context.yap.accent),
             onPressed: () => _run(context, () => app.accept(c)),
           ),
         ],
@@ -361,17 +334,18 @@ class _LinkDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.yap;
     final (color, label) = switch (status) {
-      RealtimeStatus.online => (Colors.green, 'Connected'),
-      RealtimeStatus.connecting => (Colors.amber, 'Connecting'),
-      RealtimeStatus.offline => (Colors.red, 'Offline'),
+      RealtimeStatus.online => (colors.success, HomeStrings.online),
+      RealtimeStatus.connecting => (colors.warning, HomeStrings.connecting),
+      RealtimeStatus.offline => (colors.danger, HomeStrings.offline),
     };
     return Semantics(
       label: label,
       child: Tooltip(
         message: label,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          padding: const EdgeInsets.symmetric(horizontal: YapSpace.sm),
           child: Icon(Icons.circle, size: 12, color: color),
         ),
       ),
@@ -392,18 +366,11 @@ Future<void> _toggleLinkPreviews(BuildContext context, YapApp app) async {
   final ok = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('Show link previews?'),
-      content: const Text(
-        'When you send a link, your app asks the Yappitron server to load that page so a preview '
-        'card (title, summary, picture) can be added to your message.\n\n'
-        '• The server sees the link you are previewing, but not who you send it to. It stores nothing.\n'
-        '• The card is end-to-end encrypted like the rest of the message.\n'
-        '• The person you send it to never contacts the website, so it cannot see their address.\n\n'
-        'If you leave this off, links are still tappable and nothing about them reaches the server.',
-      ),
+      title: const Text(HomeStrings.previewsTitle),
+      content: const Text(HomeStrings.previewsBody),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep off')),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Turn on')),
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text(HomeStrings.previewsKeepOff)),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text(HomeStrings.previewsTurnOn)),
       ],
     ),
   );
