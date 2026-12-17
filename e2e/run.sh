@@ -4,6 +4,7 @@
 # Needs: Docker, a built web app (`just web-app`), and Playwright's Chromium
 # (`cd e2e && npm install && npx playwright install chromium`).
 # YAP_E2E_CALLS=1 also starts a loopback LiveKit SFU (yap-livekit-e2e-<slot>) and turns calls on.
+# YAP_E2E_WEBKIT=1 runs the web tests in WebKit (Playwright's Docker image, iPhone 14 profile).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -101,7 +102,19 @@ STATUS=0
 set +e
 if [ "${E2E_ONLY:-all}" != native ]; then
   start_gateway
-  (cd e2e && E2E_URL="http://127.0.0.1:$PORT" E2E_MAIL_FILE="$MAIL" npx playwright test "$@") || STATUS=1
+  if [ "${YAP_E2E_WEBKIT:-0}" = 1 ]; then
+    # WebKit (the iPhone 14 profile, see playwright.webkit.config.ts) in Playwright's own image for
+    # the version in e2e/package.json. Host network, so the browser reaches this gateway; the e2e
+    # folder and the mail file are mounted at the same paths. Runs as this user, so no files change owner.
+    PW_VERSION=$(sed -n 's/.*"version": "\([^"]*\)".*/\1/p' e2e/node_modules/@playwright/test/package.json | head -1)
+    docker run --rm --network host --ipc=host --user "$(id -u):$(id -g)" -e HOME=/tmp \
+      -e E2E_URL="http://127.0.0.1:$PORT" -e E2E_MAIL_FILE="$MAIL" \
+      -v "$ROOT/e2e:$ROOT/e2e:Z" -v "$WORK:$WORK:Z" -w "$ROOT/e2e" \
+      "mcr.microsoft.com/playwright:v$PW_VERSION-noble" \
+      npx playwright test --config playwright.webkit.config.ts "$@" || STATUS=1
+  else
+    (cd e2e && E2E_URL="http://127.0.0.1:$PORT" E2E_MAIL_FILE="$MAIL" npx playwright test "$@") || STATUS=1
+  fi
   stop_gateway
 fi
 if [ "${E2E_ONLY:-all}" != web ]; then

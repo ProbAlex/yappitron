@@ -17,11 +17,17 @@ bool get inlineVideoSupported =>
     defaultTargetPlatform == TargetPlatform.iOS ||
     defaultTargetPlatform == TargetPlatform.macOS;
 
+/// Whether the platform's player can play this type. The native player plays what it is given.
+bool canPlayVideo(String mime) => true;
+
 /// A decrypted video on disk, with the controller that plays it.
 class StagedVideo {
   StagedVideo._(this.controller, this._folder);
   final VideoPlayerController controller;
   final Directory _folder;
+
+  /// Nothing to set on the native player (the web sets attributes on its <video> element).
+  void prepareElement() {}
 
   /// Stops playback and deletes the temporary copy.
   Future<void> release() async {

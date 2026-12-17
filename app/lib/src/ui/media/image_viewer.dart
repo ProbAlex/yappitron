@@ -4,9 +4,12 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../state/diagnostics.dart';
 import '../../state/models.dart';
 import '../strings/media.dart';
 import 'media_host.dart';
+import 'photo_errors.dart';
+import 'photo_html.dart';
 
 const _doubleTapZoom = 2.5;
 const _maxZoom = 5.0;
@@ -140,7 +143,10 @@ class _ImageViewerState extends State<_ImageViewer> {
                 if (count > 1)
                   Padding(
                     padding: const EdgeInsets.only(left: 8),
-                    child: Text(MediaStrings.photoCount(_page + 1, count), style: TextStyle(color: scheme.onInverseSurface)),
+                    child: Text(
+                      MediaStrings.photoCount(_page + 1, count),
+                      style: TextStyle(color: scheme.onInverseSurface),
+                    ),
                   ),
                 const Spacer(),
                 IconButton(
@@ -214,8 +220,12 @@ class _Page extends StatelessWidget {
         final data = snap.data;
         if (data == null) {
           if (snap.hasError) {
+            diagnostics.record('photo', photoLoadCode(snap.error!), 'A photo could not be loaded');
             return Center(
-              child: Text(MediaStrings.couldNotLoadPhoto, style: TextStyle(color: Theme.of(context).colorScheme.onInverseSurface)),
+              child: Text(
+                photoLoadMessage(snap.error!),
+                style: TextStyle(color: Theme.of(context).colorScheme.onInverseSurface),
+              ),
             );
           }
           return const Center(child: CircularProgressIndicator());
@@ -231,7 +241,27 @@ class _Page extends StatelessWidget {
               child: Semantics(
                 image: true,
                 label: label,
-                child: Image.memory(data, fit: BoxFit.contain, cacheWidth: decodeWidth, gaplessPlayback: true),
+                child: Image.memory(
+                  data,
+                  fit: BoxFit.contain,
+                  cacheWidth: decodeWidth,
+                  gaplessPlayback: true,
+                  // The browser's own image element may still show what the renderer could not.
+                  errorBuilder: (context, _, _) =>
+                      htmlPhotoFallback(
+                        bytes: data,
+                        cover: false,
+                        onFailed: () => diagnostics.record(
+                          'photo',
+                          'photo.viewer.failed',
+                          'A photo format could not be shown here',
+                        ),
+                      ) ??
+                      Text(
+                        MediaStrings.photoFormatNotShown,
+                        style: TextStyle(color: Theme.of(context).colorScheme.onInverseSurface),
+                      ),
+                ),
               ),
             ),
           ),

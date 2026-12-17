@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { signup, button } from './helpers';
 
 const SHOTS = join(__dirname, '..', 'screenshots');
+const DARK = process.env.E2E_SCHEME === 'dark' ? '-dark' : '';
 const SECTIONS = ['Privacy', 'Chats', 'Media', 'Appearance', 'Security', 'Calls', 'Account', 'About'];
 const sizes = [
   { name: 'phone', width: 390, height: 844 },
@@ -29,12 +30,15 @@ async function openSettings(page: Page) {
 for (const size of sizes) {
   test(`settings screens at ${size.name} size`, async ({ browser }) => {
     mkdirSync(SHOTS, { recursive: true });
-    const ctx = await browser.newContext({ viewport: { width: size.width, height: size.height } });
+    const ctx = await browser.newContext({
+      viewport: { width: size.width, height: size.height },
+      colorScheme: process.env.E2E_SCHEME === 'dark' ? 'dark' : 'light',
+    });
     const page = await ctx.newPage();
     const name = `e2eshots${Math.random().toString(36).slice(2, 8)}`;
     await signup(page, name);
     await openSettings(page);
-    await page.screenshot({ path: join(SHOTS, `${size.name}-00-list.png`) });
+    await page.screenshot({ path: join(SHOTS, `${size.name}${DARK}-00-list.png`) });
 
     for (const [i, section] of SECTIONS.entries()) {
       if (size.width < 600) {
@@ -43,7 +47,7 @@ for (const size of sizes) {
         // Playwright's hit test; a real pointer reaches the row.
         await sectionButton(page, section).click({ force: true });
         await page.waitForTimeout(600);
-        await page.screenshot({ path: join(SHOTS, `${size.name}-${String(i + 1).padStart(2, '0')}-${section.toLowerCase()}.png`) });
+        await page.screenshot({ path: join(SHOTS, `${size.name}${DARK}-${String(i + 1).padStart(2, '0')}-${section.toLowerCase()}.png`) });
         await button(page, 'Back').click({ force: true });
         await page.waitForTimeout(400);
       } else {
@@ -52,7 +56,7 @@ for (const size of sizes) {
         // Playwright's hit test; a real pointer reaches the row.
         await sectionButton(page, section).click({ force: true });
         await page.waitForTimeout(600);
-        await page.screenshot({ path: join(SHOTS, `${size.name}-${String(i + 1).padStart(2, '0')}-${section.toLowerCase()}.png`) });
+        await page.screenshot({ path: join(SHOTS, `${size.name}${DARK}-${String(i + 1).padStart(2, '0')}-${section.toLowerCase()}.png`) });
       }
     }
     await ctx.close();

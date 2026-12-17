@@ -14,6 +14,7 @@ import 'groups/group_text.dart';
 import 'home_screen.dart' show isTouchPlatform;
 import 'media/layout.dart';
 import 'media/links.dart';
+import 'strings/media.dart';
 import 'receipts/receipt_ticks.dart';
 import 'receipts/seen_by.dart';
 import 'strings/chat.dart';
@@ -79,9 +80,9 @@ class _ChatScreenState extends State<ChatScreen> {
     _focus.requestFocus();
   }
 
-  Future<void> _attach(Conversation c) async {
+  Future<void> _attach(Conversation c, AttachKind kind) async {
     try {
-      final files = await pickOutgoingFiles();
+      final files = await pickOutgoingFiles(kind);
       if (files.isEmpty || !mounted) return;
       final caption = await confirmSend(context, files, c.peer, _text.text);
       if (caption == null) return;
@@ -185,7 +186,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         : ChatStrings.messageHint(c.peer),
                     onChanged: (v) => app.onDraftChanged(c, v),
                     onSend: () => _send(c),
-                    onAttach: () => _attach(c),
+                    onAttach: (kind) => _attach(c, kind),
                   ),
                 ],
               ),
@@ -435,7 +436,7 @@ class _Composer extends StatelessWidget {
   final String hint;
   final ValueChanged<String> onChanged;
   final VoidCallback onSend;
-  final VoidCallback onAttach;
+  final ValueChanged<AttachKind> onAttach;
 
   @override
   Widget build(BuildContext context) {
@@ -450,10 +451,15 @@ class _Composer extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            IconButton(
+            PopupMenuButton<AttachKind>(
               tooltip: ChatStrings.attachTooltip,
-              onPressed: enabled ? onAttach : null,
+              enabled: enabled,
               icon: const Icon(Icons.attach_file),
+              onSelected: onAttach,
+              itemBuilder: (context) => const [
+                PopupMenuItem(value: AttachKind.photo, child: Text(MediaStrings.attachPhotoOrVideo)),
+                PopupMenuItem(value: AttachKind.file, child: Text(MediaStrings.attachFile)),
+              ],
             ),
             Expanded(
               child: Focus(

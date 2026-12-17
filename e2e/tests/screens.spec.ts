@@ -86,6 +86,13 @@ for (const size of sizes) {
         await page.getByRole('menuitem', { name: 'Settings' }).click();
         await expect(page.getByText('Appearance').first()).toBeVisible({ timeout: 15_000 });
         await shot(page, size.label, 'settings');
+        await page.getByRole('button', { name: /^Appearance\b/ }).click({ force: true });
+        await expect(page.getByText('Accent colour').first()).toBeVisible({ timeout: 15_000 });
+        await shot(page, size.label, 'appearance');
+        if (size.label === 'phone') await button(page, 'Back').click({ force: true });
+        await page.getByRole('button', { name: /^Media\b/ }).click({ force: true });
+        await expect(page.getByText('Photo quality').first()).toBeVisible({ timeout: 15_000 });
+        await shot(page, size.label, 'chats-media');
       } catch (err) {
         console.warn('settings screenshot skipped:', err);
       }
