@@ -50,8 +50,8 @@ Deployed on 2026-12-17 from `main` (c7dbf86), with calls **off**.
   `e2e*` suites against a local gateway.
 - Rolling back: retag the `pre-v2` image as `local`, restore the compose and env copies, restore the
   web copy. The migration only adds columns and tables, so the old gateway runs on the new schema.
-- Calls stay off until the home server runs LiveKit and the VPS forwards its ports (see
-  [CALLS.md](CALLS.md)).
+- Calls stay off until the VPS forwards the media ports. The SFU itself is already running on the
+  home server and the gateway is configured for it (see "Production state" in [CALLS.md](CALLS.md)).
 
 Wired on `feature/wiring`: disappearing messages (timer control message, `ex`, local expiry, `/prune`),
 auto-download rules (device-local), photo metadata stripping, markdown and link-confirm switches, PIN hash

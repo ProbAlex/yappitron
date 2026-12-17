@@ -89,6 +89,39 @@ Device ids are stable, so the same device is recognisable across calls. See
   `YAP_LIVEKIT_KEY`, `YAP_LIVEKIT_SECRET`). Its config is `deploy/home/livekit/livekit.yaml`
   (`log_level: warn`, `room.max_participants: 10`). See [deploy/home/README.md](../deploy/home/README.md).
 
+### Production state (2026-12-17)
+
+Calls are **staged but off** on the production home server. The SFU runs and the gateway is
+configured for it, but the media ports are not reachable from the internet yet, so turning the
+switch on now would show a call button that cannot connect.
+
+Done on the home server, in the same compose file as the gateway:
+
+- A `yappitron-livekit` service (`livekit/livekit-server:v1.14.0`, config from `deploy/home/livekit/livekit.yaml`).
+  Its signalling port is only on the compose network. Its media ports, 7881/tcp and 7882/udp, are
+  published on loopback only, for a tunnel client on the same host to reach.
+- The SFU reads its own env file with just its key pair and `NODE_IP` (the VPS address). It does not
+  get the gateway's env file, so it never sees the server secret, SMTP or database settings.
+- The key pair is also in the gateway's env file, with `YAP_CALLS=off` and `YAP_LIVEKIT_INTERNAL`.
+- Rehearsed on a throwaway gateway and database: with `YAP_CALLS=on` the gateway starts and joins
+  the SFU's network, and a secret under 32 characters is refused at startup.
+- Caddy in front of the gateway forwards the whole host, so `/rtc` needs no change there.
+
+What is left, and cannot be done from the home server:
+
+1. **VPS:** let the frp server expose remote ports 7881 (tcp) and 7882 (udp), and open both in the
+   VPS firewall and in any cloud-level ingress rules.
+2. **Tunnel client on the home server:** a frp client with the two proxies from the example above,
+   pointing at `127.0.0.1:7881` and `127.0.0.1:7882`. Either add them to the existing client or run a
+   separate one for this stack.
+3. **Check from outside:** `7881/tcp` on the VPS should accept a connection, and a test call between
+   two accounts on different networks should show video both ways.
+4. **Switch on:** set `YAP_CALLS=on` in the gateway's env file and recreate only the gateway
+   (`docker compose up -d --no-deps yappitron-gateway`). Switching off again is the same edit.
+
+To undo the staging: restore the compose and env copies named `*.pre-calls-<timestamp>` next to the
+originals, remove the `yappitron-livekit` container and its env file.
+
 ## Building
 
 - The web build needs `app/web/e2ee.worker.dart.js`, compiled from the same livekit_client as the
