@@ -593,5 +593,18 @@ class ApiClient {
   Future<void> deleteArchive(String conversation, List<int> seqs) =>
       _send('DELETE', '/api/v1/archive/$conversation', {'seqs': seqs});
 
+  // ----- push notifications (docs/PUSH.md; the server side is crates/yap-server/src/push) -----
+
+  /// The public VAPID key (web) and whether native push is on: `{web: {vapid_public}|null, fcm: bool}`.
+  Future<Map<String, dynamic>> pushConfig() => _send('GET', '/api/v1/push/config');
+
+  /// This device's subscription, replacing any earlier one. [body] is built by pushSubscriptionBody.
+  Future<void> putPushSubscription(Map<String, Object?> body) => _send('PUT', '/api/v1/push/subscription', body);
+
+  Future<void> deletePushSubscription() => _send('DELETE', '/api/v1/push/subscription');
+
+  /// This device's muted chats: conversation id to the mute's end (epoch ms), or -1 for until off.
+  Future<void> putPushMuted(Map<String, int> muted) => _send('PUT', '/api/v1/push/muted', {'muted': muted});
+
   void close() => _http.close();
 }

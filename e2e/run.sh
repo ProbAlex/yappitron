@@ -47,6 +47,7 @@ start_gateway() {
   YAP_CODE_LIMIT_PER_IP=1000 \
   YAP_BLOB_DIR="$WORK/blobs" \
   YAP_DEV_LINK_PREVIEW_PRIVATE=1 \
+  YAP_DEV_PUSH_ALLOW_HTTP=1 \
   YAP_WEB_DIR="$ROOT/app/build/web" \
   RUST_LOG=warn \
     ./target/debug/yap-server >"$WORK/gateway.log" 2>&1 &

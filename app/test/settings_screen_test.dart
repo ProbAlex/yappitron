@@ -64,7 +64,7 @@ void main() {
         final app = makeApp();
         await pumpApp(tester, SettingsScreen(app: app));
         expectNoErrors(tester, 'building the section list');
-        for (final s in SettingsSection.values) {
+        for (final s in sectionsFor(app)) {
           expect(find.byKey(ValueKey('settings-${s.name}')), findsOneWidget, reason: s.name);
         }
         app.dispose();
@@ -74,7 +74,7 @@ void main() {
         for (final scale in const [1.0, 1.6]) {
           await useSize(tester, size);
           final app = makeApp();
-          for (final s in SettingsSection.values) {
+          for (final s in sectionsFor(app)) {
             await pumpApp(
               tester,
               Scaffold(appBar: AppBar(title: Text(s.name)), body: sectionBody(app, s)),

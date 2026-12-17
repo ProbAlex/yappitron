@@ -92,6 +92,7 @@ extension YapAppSession on YapApp {
   }
 
   Future<void> logout() async {
+    await pushOnSignOut();
     await _teardownSession();
     final user = username;
     if (user != null) await store.deleteSecret('session.$user');
@@ -130,6 +131,7 @@ extension YapAppSession on YapApp {
     notifyListeners();
     unawaited(loadCallsConfig());
     if (_rt == null) _startRealtime();
+    unawaited(pushOnSignedIn());
     await _ensureKeyPackages();
     await _loadPendingLinks();
     final sync = _enqueue(_refresh);

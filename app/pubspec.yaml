@@ -51,6 +51,8 @@ dependencies:
   livekit_client: 2.15.0
   flutter_webrtc: 1.7.0
   flutter_background: ^1.1.0
+  firebase_core: ^5.3.0
+  firebase_messaging: ^17.2.0
 
 dev_dependencies:
   flutter_test:

@@ -72,6 +72,28 @@ FCM passes the notification on to Apple (APNs). Everything below is done once, b
 
    Without these values the app shows no push setting and does nothing with FCM.
 
+### App-side steps (iOS and Android)
+
+These are done once in the Xcode and Android projects, after the steps above:
+
+- **iOS capability.** Open `app/ios/Runner.xcworkspace` in Xcode, select the Runner target, and under
+  Signing & Capabilities add **Push Notifications**. Add **Background Modes** and tick **Remote
+  notifications** (the app's `Info.plist` already lists it). Xcode writes the `aps-environment`
+  entitlement into `Runner/Runner.entitlements`, which already holds the app group and is set to
+  `production`. Without this step the target does not sign with push, and no token is issued.
+- **iOS deployment target.** Use the minimum that the Firebase iOS SDK in use requires (see the
+  `firebase_messaging` package's README for the current number). A lower target fails at build time.
+- **Android.** `POST_NOTIFICATIONS` is in the manifest. Android 13 and later asks for it the first time
+  the switch is turned on. The manifest names a default channel `messages`; the app does not create it,
+  so Android shows background pushes in its fallback channel. The Google services Gradle plugin is not
+  applied: Firebase starts from the `--dart-define` values, so no `google-services.json` is needed.
+- **Test a build.** Install a build that has the four `--dart-define` values, sign in, turn the switch on
+  under Settings, Notifications, then send a message from a second account with the app closed.
+
+Builds for the desktop platforms (Windows and macOS) include the Firebase plugins as well, because the
+plugin registrants are generated from the same `pubspec.yaml`. Native desktop apps are not supported, and
+the Firebase code does nothing there, but those builds now depend on the Firebase native SDKs.
+
 ### Checking it works
 
 - `GET /api/v1/push/config` returns `"fcm": true` once the gateway has the service account.

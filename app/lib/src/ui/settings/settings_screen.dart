@@ -4,6 +4,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/app_state.dart';
+import '../strings/notifications.dart';
 import '../strings/settings.dart';
 import '../theme/theme.dart';
 import '../theme/widgets.dart';
@@ -11,10 +12,17 @@ import 'about_section.dart';
 import 'account_section.dart';
 import 'appearance_section.dart';
 import 'chats_media_section.dart';
+import 'notifications_section.dart';
 import 'privacy_section.dart';
 import 'security_section.dart';
 
-enum SettingsSection { privacy, chats, media, appearance, security, calls, account, about }
+enum SettingsSection { privacy, chats, media, appearance, security, calls, notifications, account, about }
+
+/// The sections this device offers: Notifications only where pushes can work here.
+List<SettingsSection> sectionsFor(YapApp app) => [
+  for (final s in SettingsSection.values)
+    if (s != SettingsSection.notifications || app.pushSupportedHere) s,
+];
 
 extension _SectionInfo on SettingsSection {
   String get title => switch (this) {
@@ -24,6 +32,7 @@ extension _SectionInfo on SettingsSection {
         SettingsSection.appearance => SettingsStrings.appearance,
         SettingsSection.security => SettingsStrings.security,
         SettingsSection.calls => SettingsStrings.calls,
+        SettingsSection.notifications => NotificationsStrings.navTitle,
         SettingsSection.account => SettingsStrings.account,
         SettingsSection.about => SettingsStrings.about,
       };
@@ -35,6 +44,7 @@ extension _SectionInfo on SettingsSection {
         SettingsSection.appearance => SettingsStrings.appearanceNav,
         SettingsSection.security => SettingsStrings.securityNav,
         SettingsSection.calls => SettingsStrings.callsNav,
+        SettingsSection.notifications => NotificationsStrings.navHelp,
         SettingsSection.account => SettingsStrings.accountNav,
         SettingsSection.about => SettingsStrings.aboutNav,
       };
@@ -46,6 +56,7 @@ extension _SectionInfo on SettingsSection {
         SettingsSection.appearance => Icons.palette_outlined,
         SettingsSection.security => Icons.lock_outline,
         SettingsSection.calls => Icons.call_outlined,
+        SettingsSection.notifications => Icons.notifications_outlined,
         SettingsSection.account => Icons.person_outline,
         SettingsSection.about => Icons.info_outline,
       };
@@ -59,6 +70,7 @@ Widget sectionBody(YapApp app, SettingsSection section) => switch (section) {
       SettingsSection.appearance => AppearanceSection(app: app),
       SettingsSection.security => SecuritySection(app: app),
       SettingsSection.calls => CallsSection(app: app),
+      SettingsSection.notifications => NotificationsSection(app: app),
       SettingsSection.account => AccountSection(app: app),
       SettingsSection.about => AboutSection(app: app),
     };
@@ -85,7 +97,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return Adaptive(
-      compact: (_) => _PhoneList(onOpen: _openPage),
+      compact: (_) => _PhoneList(app: app, onOpen: _openPage),
       medium: (_) => _TwoPane(app: app, selected: _selected, onSelect: (s) => setState(() => _selected = s)),
       expanded: (_) => _TwoPane(app: app, selected: _selected, onSelect: (s) => setState(() => _selected = s)),
     );
@@ -93,7 +105,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 }
 
 class _PhoneList extends StatelessWidget {
-  const _PhoneList({required this.onOpen});
+  const _PhoneList({required this.app, required this.onOpen});
+  final YapApp app;
   final ValueChanged<SettingsSection> onOpen;
 
   @override
@@ -103,7 +116,7 @@ class _PhoneList extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.only(bottom: YapSpace.xxl),
         children: [
-          for (final s in SettingsSection.values)
+          for (final s in sectionsFor(app))
             YapSettingsTile(
               key: ValueKey('settings-${s.name}'),
               title: s.title,
@@ -135,7 +148,7 @@ class _TwoPane extends StatelessWidget {
             child: ListView(
               padding: const EdgeInsets.symmetric(vertical: YapSpace.sm),
               children: [
-                for (final s in SettingsSection.values)
+                for (final s in sectionsFor(app))
                   ListTile(
                     key: ValueKey('settings-${s.name}'),
                     selected: s == selected,
