@@ -85,12 +85,14 @@ class _CallButton extends StatelessWidget {
     final colors = context.yap;
     final background = danger ? colors.danger : (active ? colors.accent : colors.surfaceRaised);
     final foreground = danger ? colors.onDanger : (active ? colors.onAccent : colors.text);
+    // One accessible name: the tooltip is for the mouse only (excluded from semantics).
     return Semantics(
       button: true,
       toggled: danger ? null : active,
       label: label,
       child: Tooltip(
         message: label,
+        excludeFromSemantics: true,
         child: SizedBox(
           width: YapSpace.tapTarget,
           height: YapSpace.tapTarget,

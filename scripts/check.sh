@@ -4,7 +4,9 @@
 #   scripts/check.sh              everything
 #   scripts/check.sh rust app     only those stages
 #
-# Stages: lint rust server wasm app web e2e
+# Stages: lint rust server wasm app web e2e calls
+# `calls` (not in the default list) runs the call specs against a real LiveKit SFU with headed Chromium
+# on a virtual X display, so it needs Docker and Xvfb (see docs/CALLS.md).
 # YAP_SLOT=n gives this checkout its own Postgres containers and ports, so several checkouts
 # can run the suite at the same time.
 set -euo pipefail
@@ -45,5 +47,18 @@ if want e2e; then
   step "browser + native end-to-end"
   [ -d e2e/node_modules ] || (cd e2e && npm ci && npx playwright install chromium)
   e2e/run.sh
+fi
+if want calls; then
+  step "calls: browser calls through a real LiveKit SFU"
+  command -v Xvfb >/dev/null || { echo "stage calls needs Xvfb (apt install xvfb)" >&2; exit 1; }
+  [ -f app/build/web/e2ee.worker.dart.js ] && [ -f app/build/web/index.html ] || (cd app && flutter pub get >/dev/null && tool/build_worker.sh && flutter build web --release --no-web-resources-cdn --csp)
+  [ -d e2e/node_modules ] || (cd e2e && npm ci && npx playwright install chromium)
+  # A display of its own per slot, so checkouts do not share one. Wayland is kept out of the browser.
+  DISPLAY_NUM=$((100 + ${YAP_SLOT:-0}))
+  Xvfb ":$DISPLAY_NUM" -screen 0 2560x1000x24 -nolisten tcp >/dev/null 2>&1 &
+  XVFB_PID=$!
+  trap 'kill $XVFB_PID 2>/dev/null || true' EXIT
+  sleep 1
+  env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE DISPLAY=":$DISPLAY_NUM" YAP_E2E_CALLS=1 E2E_ONLY=web e2e/run.sh tests/calls.spec.ts
 fi
 printf '\nall selected stages passed: %s\n' "${stages[*]}"

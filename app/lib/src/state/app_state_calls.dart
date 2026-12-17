@@ -69,10 +69,10 @@ extension YapAppCalls on YapApp {
         notifyListeners();
         return;
       }
-      throw ApiException(0, 'You are already in a call. Leave it first.');
+      throw ApiException(0, CallText.errAlreadyIn);
     }
     final callIdBytes = decodeCallId(callId);
-    if (callIdBytes == null) throw ApiException(0, 'This call link is damaged.');
+    if (callIdBytes == null) throw ApiException(0, CallText.errBrokenLink);
     final gid = uuidBytes(c.id);
     final device = _device!;
 
@@ -80,11 +80,11 @@ extension YapAppCalls on YapApp {
     final int epoch;
     final Uint8List key;
     try {
-      if (!core.convIsActive(device, gid)) throw ApiException(403, 'You are no longer in this chat.');
+      if (!core.convIsActive(device, gid)) throw ApiException(403, CallText.errRemoved);
       epoch = core.convEpoch(device, gid);
       key = deriveCallKey(core, device, gid, callIdBytes);
     } on CoreException {
-      throw ApiException(403, 'You are no longer in this chat.');
+      throw ApiException(403, CallText.errRemoved);
     }
 
     final media = (calls.mediaFactory ?? () => LiveKitCallMedia())();
@@ -109,7 +109,7 @@ extension YapAppCalls on YapApp {
       await _disposeMedia(session);
       if (e.status == 404) calls.enabled = false;
       notifyListeners();
-      throw ApiException(e.status, e.status == 404 ? 'Calls are not available on this server.' : e.message);
+      throw ApiException(e.status, e.status == 404 ? CallText.errDisabled : e.message);
     }
     try {
       await media.connect(
@@ -126,7 +126,7 @@ extension YapAppCalls on YapApp {
       calls.failed = session;
       await _disposeMedia(session);
       notifyListeners();
-      throw ApiException(0, 'Could not connect the call.', cause: e);
+      throw ApiException(0, CallText.errConnect, cause: e);
     }
     session
       ..installedEpoch = epoch
@@ -166,12 +166,12 @@ extension YapAppCalls on YapApp {
 
   /// Calls are only for a chat this device can send in, with the other person's acceptance.
   void _checkCallable(Conversation c) {
-    if (!callsEnabled) throw ApiException(0, 'Calls are not available on this server.');
+    if (!callsEnabled) throw ApiException(0, CallText.errDisabled);
     if (c.stale || c.state != ConversationState.joined) {
-      throw ApiException(403, 'You can start a call once the chat is accepted.');
+      throw ApiException(403, CallText.errNotAccepted);
     }
     if (calls.session != null && calls.session!.conversationId != c.id) {
-      throw ApiException(0, 'You are already in a call. Leave it first.');
+      throw ApiException(0, CallText.errAlreadyIn);
     }
   }
 
@@ -255,8 +255,7 @@ extension YapAppCalls on YapApp {
     final s = calls.session;
     if (s == null || !s.live) return;
     try {
-      await s.media.setScreenShare(!s.screen, pickScreen: pickScreen);
-      s.screen = !s.screen;
+      s.screen = await s.media.setScreenShare(!s.screen, pickScreen: pickScreen);
     } catch (_) {
       s.notice = CallFailure.unknown;
     }

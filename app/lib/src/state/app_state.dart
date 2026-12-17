@@ -158,6 +158,14 @@ class YapApp extends ChangeNotifier {
   /// Calls: availability, the call in progress and the ring state (see app_state_calls.dart).
   final CallsState calls = CallsState();
 
+  /// Tests only: use [device] as this device's MLS device, without a server session.
+  @visibleForTesting
+  void debugSetDevice(int device) => _device = device;
+
+  /// Tests only: a conversation in the list, without the server.
+  @visibleForTesting
+  void debugAddConversation(Conversation c) => _convs[c.id] = c;
+
   String get serverUrl => _serverUrl;
 
   /// This installation's device id on the server.

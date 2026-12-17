@@ -11,7 +11,11 @@ import '../theme/widgets.dart';
 import 'call_actions.dart';
 
 class IncomingCallBanner extends StatelessWidget {
-  const IncomingCallBanner({super.key, required this.app, required this.conversation});
+  const IncomingCallBanner({
+    super.key,
+    required this.app,
+    required this.conversation,
+  });
 
   final YapApp app;
   final Conversation conversation;
@@ -22,41 +26,45 @@ class IncomingCallBanner extends StatelessWidget {
     final ring = c.incomingCall!;
     final colors = context.yap;
     final who = ring.from.isEmpty ? CallText.someone : ring.from;
-    return Semantics(
-      container: true,
-      liveRegion: true,
-      label: '$who ${CallText.ringingTitle}',
-      child: Material(
-        color: colors.surface,
-        elevation: YapElevation.overlay,
-        borderRadius: YapRadius.cardRadius,
-        child: Padding(
-          padding: const EdgeInsets.all(YapSpace.md),
-          child: Row(
-            children: [
-              YapAvatar(name: c.title, size: YapAvatar.medium),
-              const SizedBox(width: YapSpace.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text('$who ${CallText.ringingTitle}', style: Theme.of(context).textTheme.titleSmall, overflow: TextOverflow.ellipsis),
-                    Text(c.title, style: TextStyle(color: colors.textMuted), overflow: TextOverflow.ellipsis),
-                  ],
-                ),
+    return Material(
+      color: colors.surface,
+      elevation: YapElevation.overlay,
+      borderRadius: YapRadius.cardRadius,
+      child: Padding(
+        padding: const EdgeInsets.all(YapSpace.md),
+        child: Row(
+          children: [
+            YapAvatar(name: c.title, size: YapAvatar.medium),
+            const SizedBox(width: YapSpace.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '$who ${CallText.ringingTitle}',
+                    style: Theme.of(context).textTheme.titleSmall,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    c.title,
+                    style: TextStyle(color: colors.textMuted),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
               ),
-              TextButton(
-                onPressed: () => app.dismissIncomingCall(c),
-                child: const Text(CallText.decline),
-              ),
-              const SizedBox(width: YapSpace.xs),
-              FilledButton(
-                onPressed: () => joinRingingCallFromUi(context, app, c, video: false),
-                child: const Text(CallText.join),
-              ),
-            ],
-          ),
+            ),
+            TextButton(
+              onPressed: () => app.dismissIncomingCall(c),
+              child: const Text(CallText.decline),
+            ),
+            const SizedBox(width: YapSpace.xs),
+            FilledButton(
+              onPressed: () =>
+                  joinRingingCallFromUi(context, app, c, video: false),
+              child: const Text(CallText.join),
+            ),
+          ],
         ),
       ),
     );

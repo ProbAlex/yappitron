@@ -62,6 +62,10 @@ abstract final class CallText {
   static const errFailedTitle = "The call ended";
   static const errBrokenLink = 'This call link is damaged.';
   static const errNoScreen = 'There is no screen to share.';
+
+  /// Android: the notification shown while the screen is shared (required by the system).
+  static const androidShareTitle = 'Screen sharing';
+  static const androidShareText = 'Yappitron is sharing your screen.';
 }
 
 /// What the call screen says for a failure (plain words, never a code).

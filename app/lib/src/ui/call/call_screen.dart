@@ -16,7 +16,12 @@ import 'call_picker.dart';
 import 'participant_tile.dart';
 
 class CallScreen extends StatelessWidget {
-  const CallScreen({super.key, required this.app, required this.session, required this.title});
+  const CallScreen({
+    super.key,
+    required this.app,
+    required this.session,
+    required this.title,
+  });
 
   final YapApp app;
   final CallSession session;
@@ -30,44 +35,84 @@ class CallScreen extends StatelessWidget {
     final media = session.media;
     final peers = media.peers;
     final local = peers.where((p) => p.isLocal).firstOrNull;
-    final remote = [for (final p in peers) if (!p.isLocal) p];
-    final sharing = [for (final p in remote) if (p.screen != null) p].firstOrNull ??
+    final remote = [
+      for (final p in peers)
+        if (!p.isLocal) p,
+    ];
+    final sharing =
+        [
+          for (final p in remote)
+            if (p.screen != null) p,
+        ].firstOrNull ??
         (local?.screen != null ? local : null);
 
-    final stage = _stage(context, local: local, remote: remote, sharing: sharing, all: peers);
+    final stage = _stage(
+      context,
+      local: local,
+      remote: remote,
+      sharing: sharing,
+      all: peers,
+    );
 
     return Material(
       color: colors.canvas,
       child: SafeArea(
         child: Column(
           children: [
-            _Header(app: app, session: session, title: title, remoteCount: remote.length),
+            _Header(
+              app: app,
+              session: session,
+              title: title,
+              remoteCount: remote.length,
+            ),
             if (session.reconnecting)
               Semantics(
                 liveRegion: true,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: YapSpace.xs),
-                  child: Text(CallText.reconnecting, style: TextStyle(color: colors.warning)),
+                  child: Text(
+                    CallText.reconnecting,
+                    style: TextStyle(color: colors.warning),
+                  ),
                 ),
               ),
             if (session.notice != null)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: YapSpace.lg, vertical: YapSpace.xs),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: YapSpace.lg,
+                  vertical: YapSpace.xs,
+                ),
                 child: Semantics(
                   liveRegion: true,
-                  child: Text(callFailureText(session.notice!), style: TextStyle(color: colors.warning), textAlign: TextAlign.center),
+                  child: Text(
+                    callFailureText(session.notice!),
+                    style: TextStyle(color: colors.warning),
+                    textAlign: TextAlign.center,
+                  ),
                 ),
               ),
-            Expanded(child: Padding(padding: const EdgeInsets.all(YapSpace.sm), child: stage)),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(YapSpace.sm),
+                child: stage,
+              ),
+            ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(YapSpace.lg, YapSpace.sm, YapSpace.lg, YapSpace.lg),
+              padding: const EdgeInsets.fromLTRB(
+                YapSpace.lg,
+                YapSpace.sm,
+                YapSpace.lg,
+                YapSpace.lg,
+              ),
               child: CallControls(
                 micOn: session.mic,
                 cameraOn: session.camera,
                 screenOn: session.screen,
                 onMic: () => app.toggleMic(),
                 onCamera: () => app.toggleCamera(),
-                onScreen: () => app.toggleScreenShare(pickScreen: kIsWeb ? null : pickScreenDialog),
+                onScreen: () => app.toggleScreenShare(
+                  pickScreen: kIsWeb ? null : pickScreenDialog,
+                ),
                 onLeave: () => app.leaveCall(),
               ),
             ),
@@ -77,10 +122,19 @@ class CallScreen extends StatelessWidget {
     );
   }
 
-  Widget _stage(BuildContext context, {required CallPeer? local, required List<CallPeer> remote, required CallPeer? sharing, required List<CallPeer> all}) {
+  Widget _stage(
+    BuildContext context, {
+    required CallPeer? local,
+    required List<CallPeer> remote,
+    required CallPeer? sharing,
+    required List<CallPeer> all,
+  }) {
     if (sharing != null) {
       final screenTrack = sharing.screen!;
-      final others = [for (final p in all) if (p != sharing) p];
+      final others = [
+        for (final p in all)
+          if (p != sharing) p,
+      ];
       return Column(
         children: [
           Expanded(
@@ -99,12 +153,16 @@ class CallScreen extends StatelessWidget {
       );
     }
     if (remote.isEmpty) {
-      // Alone in the call: the self view fills the stage, with a line saying why.
+      // Alone in the call (or still connecting): the self view fills the stage, with a line saying why.
       return Column(
         children: [
-          Expanded(child: _tile(local!)),
+          if (local != null) Expanded(child: _tile(local)) else const Spacer(),
           const SizedBox(height: YapSpace.sm),
-          Text(CallText.waitingForOthers, style: TextStyle(color: context.yap.textMuted), textAlign: TextAlign.center),
+          Text(
+            CallText.waitingForOthers,
+            style: TextStyle(color: context.yap.textMuted),
+            textAlign: TextAlign.center,
+          ),
         ],
       );
     }
@@ -128,25 +186,25 @@ class CallScreen extends StatelessWidget {
   }
 
   Widget _tile(CallPeer p) => ParticipantTile(
-        name: p.isLocal ? CallText.youLabel : _nameOf(p),
-        video: p.camera,
-        isLocal: p.isLocal,
-        micOn: p.micOn,
-        speaking: p.speaking,
-        decryptFailed: p.decryptFailed,
-      );
+    name: p.isLocal ? CallText.youLabel : _nameOf(p),
+    video: p.camera,
+    isLocal: p.isLocal,
+    micOn: p.micOn,
+    speaking: p.speaking,
+    decryptFailed: p.decryptFailed,
+  );
 
   Widget _strip(List<CallPeer> peers) => Row(
-        children: [
-          for (final p in peers)
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: YapSpace.xxs),
-                child: _tile(p),
-              ),
-            ),
-        ],
-      );
+    children: [
+      for (final p in peers)
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: YapSpace.xxs),
+            child: _tile(p),
+          ),
+        ),
+    ],
+  );
 
   Widget _grid(BuildContext context, List<CallPeer> peers) {
     final width = MediaQuery.sizeOf(context).width;
@@ -155,28 +213,36 @@ class CallScreen extends StatelessWidget {
     final rows = <Widget>[];
     for (var i = 0; i < peers.length; i += cols) {
       final chunk = peers.sublist(i, math.min(i + cols, peers.length));
-      rows.add(Expanded(
-        child: Row(
-          children: [
-            for (final p in chunk)
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.all(YapSpace.xxs),
-                  child: _tile(p),
+      rows.add(
+        Expanded(
+          child: Row(
+            children: [
+              for (final p in chunk)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.all(YapSpace.xxs),
+                    child: _tile(p),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
-      ));
+      );
     }
     return Column(children: rows);
   }
 
-  String _nameOf(CallPeer p) => app.callNameFor(session.callId, p.identity) ?? CallText.participant;
+  String _nameOf(CallPeer p) =>
+      app.callNameFor(session.callId, p.identity) ?? CallText.participant;
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.app, required this.session, required this.title, required this.remoteCount});
+  const _Header({
+    required this.app,
+    required this.session,
+    required this.title,
+    required this.remoteCount,
+  });
 
   final YapApp app;
   final CallSession session;
@@ -188,30 +254,37 @@ class _Header extends StatelessWidget {
     final colors = context.yap;
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(YapSpace.xs, YapSpace.xs, YapSpace.lg, 0),
+      padding: const EdgeInsets.fromLTRB(
+        YapSpace.xs,
+        YapSpace.xs,
+        YapSpace.lg,
+        0,
+      ),
       child: Row(
         children: [
-          Tooltip(
-            message: CallText.minimise,
-            child: IconButton(
-              tooltip: CallText.minimise,
-              icon: const Icon(Icons.keyboard_arrow_down),
-              onPressed: () => app.setCallScreenOpen(false),
-            ),
+          IconButton(
+            tooltip: CallText.minimise,
+            icon: const Icon(Icons.keyboard_arrow_down),
+            onPressed: () => app.setCallScreenOpen(false),
           ),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleMedium),
+                Text(
+                  title,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium,
+                ),
                 Row(
                   children: [
                     Icon(Icons.lock_outline, size: 14, color: colors.success),
                     const SizedBox(width: YapSpace.xxs),
                     Flexible(
-                      child: Semantics(
-                        label: CallText.encrypted,
-                        child: Text(CallText.encrypted, overflow: TextOverflow.ellipsis, style: TextStyle(color: colors.success, fontSize: 12)),
+                      child: Text(
+                        CallText.encrypted,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: colors.success, fontSize: 12),
                       ),
                     ),
                   ],

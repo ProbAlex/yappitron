@@ -8,9 +8,11 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_background/flutter_background.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 import 'package:livekit_client/livekit_client.dart' as lk;
 
+import '../ui/strings/calls.dart';
 import 'call_media.dart';
 
 class LiveKitCallMedia implements CallMedia {
@@ -122,15 +124,33 @@ class LiveKitCallMedia implements CallMedia {
   }
 
   @override
-  Future<void> setScreenShare(bool on, {Future<String?> Function(List<({String id, String name})> sources)? pickScreen}) async {
+  Future<bool> setScreenShare(bool on, {Future<String?> Function(List<({String id, String name})> sources)? pickScreen}) async {
     final local = _room?.localParticipant;
-    if (local == null) return;
+    if (local == null) return false;
     if (!on) {
       await local.setScreenShareEnabled(false);
+      if (defaultTargetPlatform == TargetPlatform.android && FlutterBackground.isBackgroundExecutionEnabled) {
+        await FlutterBackground.disableBackgroundExecution();
+      }
       _notify();
-      return;
+      return false;
     }
     lk.ScreenShareCaptureOptions? options;
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      // Android: the user consents to MediaProjection first, then a mediaProjection foreground
+      // service starts, and only then is the screen track published (see android/ in docs/CALLS.md).
+      if (!await rtc.Helper.requestCapturePermission()) return false;
+      const config = FlutterBackgroundAndroidConfig(
+        notificationTitle: CallText.androidShareTitle,
+        notificationText: CallText.androidShareText,
+        notificationImportance: AndroidNotificationImportance.normal,
+        notificationIcon: AndroidResource(name: 'ic_launcher', defType: 'mipmap'),
+      );
+      if (!await FlutterBackground.initialize(androidConfig: config)) return false;
+      if (!FlutterBackground.isBackgroundExecutionEnabled) {
+        await FlutterBackground.enableBackgroundExecution();
+      }
+    }
     if (!kIsWeb) {
       // Desktop: libwebrtc needs the source picked explicitly (the browser shows its own picker).
       final sources = await rtc.desktopCapturer.getSources(types: [rtc.SourceType.Screen]);
@@ -138,12 +158,13 @@ class LiveKitCallMedia implements CallMedia {
       String? id = sources.first.id;
       if (sources.length > 1 && pickScreen != null) {
         id = await pickScreen([for (final s in sources) (id: s.id, name: s.name)]);
-        if (id == null) return;
+        if (id == null) return false;
       }
       options = lk.ScreenShareCaptureOptions(sourceId: id, maxFrameRate: 15);
     }
     await local.setScreenShareEnabled(true, screenShareCaptureOptions: options);
     _notify();
+    return true;
   }
 
   @override

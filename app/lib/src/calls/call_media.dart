@@ -54,8 +54,8 @@ abstract interface class CallMedia {
   Future<void> setCamera(bool on);
 
   /// [pickScreen] is asked on desktop when more than one screen can be shared; it returns the
-  /// chosen source id, or null to cancel.
-  Future<void> setScreenShare(bool on, {Future<String?> Function(List<({String id, String name})> sources)? pickScreen});
+  /// chosen source id, or null to cancel. Resolves to whether the screen is shared afterwards.
+  Future<bool> setScreenShare(bool on, {Future<String?> Function(List<({String id, String name})> sources)? pickScreen});
 
   /// Everyone in the call, this device first.
   List<CallPeer> get peers;
