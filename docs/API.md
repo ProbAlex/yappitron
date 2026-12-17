@@ -281,7 +281,8 @@ behaviour: [spikes/calls.md](spikes/calls.md).
     with an 11th join.
 - `GET /rtc` and `GET /rtc/v1` (WebSocket), `GET /rtc/validate` and `GET /rtc/v1/validate`: the
   SFU's signalling, relayed to the same path upstream with the query string unchanged. The
-  gateway does not read the token. A rejected upgrade or validation keeps the SFU's status and
+  gateway does not read the token: web clients send it in the `access_token` query parameter,
+  native clients as `Authorization: Bearer <token>`, and both are forwarded unchanged. A rejected upgrade or validation keeps the SFU's status and
   body (for example 401 or 403). Messages and frames are capped at 1 MiB. 404 when calls are off.
   `/rtc/v1` is the path the v1 SDK tries first.
 - Nothing about calls is persisted. The token counters are in memory.

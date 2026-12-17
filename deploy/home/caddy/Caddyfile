@@ -41,7 +41,8 @@
 	}
 
 	# Call signalling for the SFU (the gateway proxies it; the SFU itself is never reached directly).
-	handle /rtc /rtc/* {
+	@rtc path /rtc /rtc/*
+	handle @rtc {
 		reverse_proxy gateway:8080
 	}
 

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::extract::RawQuery;
 use axum::extract::ws::{Message as AxMessage, WebSocket, WebSocketUpgrade};
-use axum::http::{Method, StatusCode, header};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use base64::Engine as _;
@@ -45,22 +45,22 @@ async fn fake_sfu() -> (String, Seen) {
     };
     let ws_handler = {
         let record = record.clone();
-        move |RawQuery(q): RawQuery, ws: WebSocketUpgrade| {
+        move |RawQuery(q): RawQuery, headers: HeaderMap, ws: WebSocketUpgrade| {
             let record = record.clone();
             async move {
                 record(q.clone());
-                if !q.unwrap_or_default().contains("access_token=good") {
+                if !accepted(&q, &headers) {
                     return StatusCode::UNAUTHORIZED.into_response();
                 }
                 ws.protocols(["livekit"]).on_upgrade(echo).into_response()
             }
         }
     };
-    let validate_handler = move |RawQuery(q): RawQuery| {
+    let validate_handler = move |RawQuery(q): RawQuery, headers: HeaderMap| {
         let record = record.clone();
         async move {
             record(q.clone());
-            if q.unwrap_or_default().contains("access_token=good") {
+            if accepted(&q, &headers) {
                 (StatusCode::OK, "success").into_response()
             } else {
                 (StatusCode::FORBIDDEN, "invalid token").into_response()
@@ -78,6 +78,16 @@ async fn fake_sfu() -> (String, Seen) {
         axum::serve(listener, app).await.unwrap();
     });
     (format!("http://{addr}"), seen)
+}
+
+/// Web clients send the token in the query, native clients in `Authorization: Bearer`.
+fn accepted(query: &Option<String>, headers: &HeaderMap) -> bool {
+    let by_query = query.as_deref().unwrap_or("").contains("access_token=good");
+    let by_header = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        == Some("Bearer good");
+    by_query || by_header
 }
 
 async fn echo(mut socket: WebSocket) {
@@ -366,6 +376,50 @@ async fn rtc_relays_websocket_frames_and_the_query() {
 }
 
 #[tokio::test]
+async fn native_clients_send_the_token_in_the_authorization_header() {
+    let (upstream, seen) = fake_sfu().await;
+    let Some(h) = calls_harness(&upstream).await else {
+        return;
+    };
+    let addr = h.serve().await;
+
+    // The validate request carries no query token at all.
+    let http = reqwest::Client::new();
+    let ok = http
+        .get(format!("http://{addr}/rtc/validate"))
+        .header("authorization", "Bearer good")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), 200);
+    assert_eq!(ok.text().await.unwrap(), "success");
+
+    // So does the WebSocket: no query token, the bearer header only.
+    let mut request = format!("ws://{addr}/rtc?auto_subscribe=1")
+        .into_client_request()
+        .unwrap();
+    request
+        .headers_mut()
+        .insert(header::AUTHORIZATION, "Bearer good".parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    ws.send(Message::Text("native".into())).await.unwrap();
+    assert_eq!(next_text(&mut ws).await, "native");
+    assert_eq!(seen.last(), "auto_subscribe=1");
+
+    // A wrong bearer is refused by the SFU, with its status.
+    let mut request = format!("ws://{addr}/rtc").into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert(header::AUTHORIZATION, "Bearer nope".parse().unwrap());
+    match tokio_tungstenite::connect_async(request).await.unwrap_err() {
+        tokio_tungstenite::tungstenite::Error::Http(resp) => {
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        }
+        other => panic!("expected the upstream status, got {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn rtc_reports_the_upstream_rejection() {
     let (upstream, _) = fake_sfu().await;
     let Some(h) = calls_harness(&upstream).await else {
@@ -472,6 +526,15 @@ async fn real_sfu_accepts_the_issued_token() {
         .unwrap();
     assert_eq!(ok.status(), 200, "the SFU must accept the token");
     assert_eq!(ok.text().await.unwrap(), "success");
+    // Native clients send the same token as a bearer header instead of the query. (The v1 validate
+    // also needs the SDK's join_request parameter, so this uses the v0 path.)
+    let native = http
+        .get(format!("http://{addr}/rtc/validate"))
+        .header("authorization", format!("Bearer {token}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(native.status(), 200, "the header path must be accepted too");
 
     // The signalling socket through the gateway: the SFU answers a valid join with binary frames.
     let request = format!("ws://{addr}/rtc?access_token={token}&auto_subscribe=1&protocol=9")

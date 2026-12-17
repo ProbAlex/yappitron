@@ -220,12 +220,16 @@ pub async fn rtc_v1(
 }
 
 /// `GET /rtc/validate` and `/rtc/v1/validate`: the SDK's pre-connect check, forwarded as is.
-pub async fn rtc_validate(state: State<AppState>, query: RawQuery) -> Response {
-    validate(state, "/rtc/validate", query).await
+pub async fn rtc_validate(state: State<AppState>, query: RawQuery, headers: HeaderMap) -> Response {
+    validate(state, "/rtc/validate", query, headers).await
 }
 
-pub async fn rtc_v1_validate(state: State<AppState>, query: RawQuery) -> Response {
-    validate(state, "/rtc/v1/validate", query).await
+pub async fn rtc_v1_validate(
+    state: State<AppState>,
+    query: RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    validate(state, "/rtc/v1/validate", query, headers).await
 }
 
 async fn relay_ws(
@@ -248,10 +252,12 @@ async fn relay_ws(
     let Ok(mut request) = url.as_str().into_client_request() else {
         return StatusCode::BAD_GATEWAY.into_response();
     };
-    if let Some(protocol) = headers.get(header::SEC_WEBSOCKET_PROTOCOL) {
-        request
-            .headers_mut()
-            .insert(header::SEC_WEBSOCKET_PROTOCOL, protocol.clone());
+    // Native clients send the token as `Authorization: Bearer`; web clients put it in the query.
+    // Both are forwarded unchanged and only ever sent to the SFU.
+    for name in [header::SEC_WEBSOCKET_PROTOCOL, header::AUTHORIZATION] {
+        if let Some(value) = headers.get(&name) {
+            request.headers_mut().insert(name, value.clone());
+        }
     }
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_RELAY_BYTES))
@@ -314,12 +320,17 @@ async fn validate(
     State(st): State<AppState>,
     path: &'static str,
     RawQuery(query): RawQuery,
+    headers: HeaderMap,
 ) -> Response {
     let Some(calls) = st.calls.clone() else {
         return disabled().into_response();
     };
     let url = Calls::at(&calls.http_base, path, query.as_deref());
-    let Ok(resp) = calls.client.get(url).send().await else {
+    let mut request = calls.client.get(url);
+    if let Some(auth) = headers.get(header::AUTHORIZATION) {
+        request = request.header(header::AUTHORIZATION, auth.clone());
+    }
+    let Ok(resp) = request.send().await else {
         return StatusCode::BAD_GATEWAY.into_response();
     };
     let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
