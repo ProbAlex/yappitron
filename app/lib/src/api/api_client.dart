@@ -488,8 +488,13 @@ class ApiClient {
     return (token: j['token'] as String, url: j['url'] as String);
   }
 
-  Future<int> postMessage(String id, int kind, Uint8List data) async =>
-      (await _send('POST', '/api/v1/conversations/$id/messages', {'kind': kind, 'data': b64e(data)}))['seq'] as int;
+  /// [notify]: the server may push to the other people's devices. Only ordinary messages set it.
+  Future<int> postMessage(String id, int kind, Uint8List data, {bool notify = false}) async =>
+      (await _send('POST', '/api/v1/conversations/$id/messages', {
+        'kind': kind,
+        'data': b64e(data),
+        if (notify) 'notify': true,
+      }))['seq'] as int;
 
   Future<List<LogEntryDto>> messages(String id, int after) async {
     final r = await _send('GET', '/api/v1/conversations/$id/messages?after=$after&limit=200');

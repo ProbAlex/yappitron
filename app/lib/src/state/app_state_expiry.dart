@@ -131,6 +131,10 @@ extension YapAppExpiry on YapApp {
       }
     }
     c.messages.removeWhere((m) => seqs.contains(m.seq));
+    // Their message controls (retract, edit, react) go too: an expired seq is never shown again.
+    for (final s in seqs) {
+      c.targetControls.remove(s);
+    }
     if (unreadGone > 0) c.unread = (c.unread - unreadGone).clamp(0, 1 << 30);
     _archiveQueue.removeWhere((e) => e.conv == c.id && seqs.contains(e.message.seq));
     notifyListeners();

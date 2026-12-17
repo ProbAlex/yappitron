@@ -60,10 +60,5 @@ extension YapAppConversations on YapApp {
     notifyListeners();
   }
 
-  Future<void> send(Conversation c, String text) async {
-    final body = text.trim();
-    if (body.isEmpty) return;
-    _checkCanSend(c);
-    await _post(c, body, const [], await _previewsFor(c, body));
-  }
+  Future<void> send(Conversation c, String text) => sendMessage(c, text);
 }
