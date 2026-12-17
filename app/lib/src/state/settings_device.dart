@@ -3,10 +3,13 @@
 // protection on Android.
 //
 // The PIN is NOT encryption. It keeps a casual person who picks up an unlocked device out of the
-// chats. Its hash is a fast derivation (HKDF over the PIN and a random salt), so someone who can
-// read this device's storage can try PINs offline. docs/THREAT_MODEL.md says so.
+// chats. Its hash is Argon2id (memory-hard, see `KDF_SLOW` in docs/CORE_API.md) over the PIN and a
+// random salt, so guessing PINs offline from this device's storage costs real time per guess.
+// Hashes made before that (HKDF, no version tag) still open the lock and are upgraded at the next
+// correct unlock. docs/THREAT_MODEL.md says so.
 
 import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -56,35 +59,51 @@ class PinCheck {
 /// A 4 to 12 digit PIN: a random salt and a hash, compared in constant time, with exponential
 /// delays after wrong guesses. The delays are stored, so restarting the app does not reset them.
 class PinGuard {
-  PinGuard({required this.store, required this.derive, DateTime Function()? clock})
-      : _clock = clock ?? DateTime.now;
+  PinGuard({required this.store, required this.derive, required this.slowDerive, DateTime Function()? clock})
+    : _clock = clock ?? DateTime.now;
 
   final LocalStore store;
 
-  /// The key derivation (in the app: `YapCore.deriveKey`).
+  /// The old fast derivation (HKDF, `YapCore.deriveKey`). Only used to check hashes made before
+  /// the slow one existed.
   final Uint8List Function(Uint8List secret, String label) derive;
+
+  /// The memory-hard derivation (`YapCore.kdfSlow`): secret, salt. Used for every new hash.
+  final Uint8List Function(Uint8List secret, Uint8List salt) slowDerive;
   final DateTime Function() _clock;
 
   static const hashLabel = 'yappitron applock v1';
+
+  /// Stored with the hash when it was made by [slowDerive]. Missing means the old HKDF hash.
+  static const kdfTag = 'argon2id-19m-2';
+  static const _kdfKey = 'lock.kdf';
   static final _pinFormat = RegExp(r'^\d{4,12}$');
 
   static bool isValidPin(String pin) => _pinFormat.hasMatch(pin);
 
   Future<bool> get isSet async => await store.getString('lock.hash') != null;
 
-  Uint8List _hash(String pin, Uint8List salt) =>
+  Uint8List _hashSlow(String pin, Uint8List salt) => slowDerive(Uint8List.fromList(utf8.encode(pin)), salt);
+
+  Uint8List _hashLegacy(String pin, Uint8List salt) =>
       derive(Uint8List.fromList([...utf8.encode(pin), ...salt]), hashLabel);
+
+  /// Store a new salt and a slow hash of [pin].
+  Future<void> _storeHash(String pin) async {
+    final salt = randomBytes(16);
+    await store.putString('lock.salt', base64Encode(salt));
+    await store.putString('lock.hash', base64Encode(_hashSlow(pin, salt)));
+    await store.putString(_kdfKey, kdfTag);
+  }
 
   Future<void> setPin(String pin) async {
     if (!isValidPin(pin)) throw ArgumentError('A PIN is 4 to 12 digits.');
-    final salt = randomBytes(16);
-    await store.putString('lock.salt', base64Encode(salt));
-    await store.putString('lock.hash', base64Encode(_hash(pin, salt)));
+    await _storeHash(pin);
     await _resetThrottle();
   }
 
   Future<void> clear() async {
-    for (final k in ['lock.salt', 'lock.hash', 'lock.fails', 'lock.until']) {
+    for (final k in ['lock.salt', 'lock.hash', _kdfKey, 'lock.fails', 'lock.until']) {
       await store.delete(k);
     }
   }
@@ -103,7 +122,11 @@ class PinGuard {
     final salt = base64Decode(await store.getString('lock.salt') ?? '');
     final expected = base64Decode(await store.getString('lock.hash') ?? '');
     if (salt.isEmpty || expected.isEmpty) throw StateError('No PIN is set.');
-    if (isValidPin(pin) && constantTimeEquals(_hash(pin, salt), expected)) {
+    final legacy = await store.getString(_kdfKey) != kdfTag;
+    final computed = isValidPin(pin) ? (legacy ? _hashLegacy(pin, salt) : _hashSlow(pin, salt)) : null;
+    if (computed != null && constantTimeEquals(computed, expected)) {
+      // An old fast hash is replaced by the slow one, under a fresh salt, now that the PIN is known.
+      if (legacy) await _storeHash(pin);
       await _resetThrottle();
       return const PinCheck(PinResult.correct, Duration.zero);
     }
@@ -136,9 +159,12 @@ Future<void> applyScreenPrivacy(bool on) async {
 
 /// The device-local settings. Load once at start ([load]); changes are saved at once.
 class DeviceSettings extends ChangeNotifier {
-  DeviceSettings({required LocalStore store, required Uint8List Function(Uint8List, String) derive})
-      : _store = store,
-        pinGuard = PinGuard(store: store, derive: derive);
+  DeviceSettings({
+    required LocalStore store,
+    required Uint8List Function(Uint8List, String) derive,
+    required Uint8List Function(Uint8List, Uint8List) kdfSlow,
+  }) : _store = store,
+       pinGuard = PinGuard(store: store, derive: derive, slowDerive: kdfSlow);
 
   final LocalStore _store;
   final PinGuard pinGuard;

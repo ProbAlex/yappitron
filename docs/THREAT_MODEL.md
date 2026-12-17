@@ -35,6 +35,12 @@
   CSP blocks everything else, and the end-to-end tests assert no third-party request is made.
   Native apps use the system fonts.
 
+- **App lock PIN**: a casual lock, not encryption. Its hash is Argon2id (19 MiB, 2 passes, `KDF_SLOW`
+  in [CORE_API.md](CORE_API.md)) over the PIN and a random salt, so each offline guess by someone
+  who copies this device's storage costs time. A 4 to 6 digit PIN still has little entropy: the
+  Argon2 cost slows guessing, it does not make a short PIN strong. Hashes from the earlier build
+  (HKDF) still open the lock and are replaced on the next correct unlock.
+
 ## Multiple devices
 
 - **Who can add a device.** Only an already-approved device of the same account can add a new

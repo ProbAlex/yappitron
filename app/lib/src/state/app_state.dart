@@ -151,7 +151,7 @@ class YapApp extends ChangeNotifier {
   bool get linkPreviews => settings.linkPreviews;
 
   /// Settings that stay on this device (app lock, screen privacy). Never synced.
-  late final DeviceSettings device = DeviceSettings(store: store, derive: core.deriveKey);
+  late final DeviceSettings device = DeviceSettings(store: store, derive: core.deriveKey, kdfSlow: core.kdfSlow);
 
   /// Sync bookkeeping for the synced settings copy (see app_state_settings.dart).
   final _SettingsSync _sync = _SettingsSync();

@@ -117,6 +117,15 @@ void main() {
       expect(core.deriveKey(secret, 'a'), isNot(core.deriveKey(secret, 'b')));
     });
 
+    test('the slow PIN key is 32 bytes, deterministic, and depends on the salt', () {
+      final pin = Uint8List.fromList('2468'.codeUnits);
+      final salt = Uint8List.fromList(List.filled(16, 7));
+      final key = core.kdfSlow(pin, salt);
+      expect(key.length, 32);
+      expect(core.kdfSlow(pin, salt), key);
+      expect(core.kdfSlow(pin, Uint8List.fromList(List.filled(16, 8))), isNot(key));
+    });
+
     test('live typing frames carry the draft, in order, with unicode', () {
       final p = pair();
       final frame = core.typingSeal(p.alice, gid, 4294967297, 'héllo wörld 👋');

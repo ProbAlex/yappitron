@@ -62,6 +62,7 @@ Devices and in-progress OPAQUE exchanges live inside the core and are named by `
 | 46 | `DERIVE_KEY` | secret, label | 32-byte key (HKDF-SHA256; unrelated per label) |
 | 50 | `BLOB_SEAL` | key32, file bytes | sealed file (chunked ChaCha20-Poly1305; see [MEDIA.md](MEDIA.md)) |
 | 51 | `BLOB_OPEN` | key32, sealed file | file bytes; error if the key is wrong or the data was changed |
+| 52 | `KDF_SLOW` | secret, salt (at least 8 bytes) | 32 bytes: Argon2id, 19 MiB, 2 passes, 1 lane (for the app lock PIN; slow on purpose) |
 
 ## Persistence
 

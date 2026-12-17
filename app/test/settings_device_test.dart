@@ -19,6 +19,11 @@ Uint8List fakeDerive(Uint8List secret, String label) {
   return out;
 }
 
+/// A stand-in for the slow derivation: a different function from [fakeDerive], so a hash made
+/// by one can never be mistaken for the other.
+Uint8List fakeSlow(Uint8List secret, Uint8List salt) =>
+    fakeDerive(Uint8List.fromList([...secret, 0xff, ...salt]), 'slow');
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -59,7 +64,7 @@ void main() {
     setUp(() {
       store = MemoryStore();
       now = DateTime(2026, 1, 1, 12);
-      guard = PinGuard(store: store, derive: fakeDerive, clock: () => now);
+      guard = PinGuard(store: store, derive: fakeDerive, slowDerive: fakeSlow, clock: () => now);
     });
 
     test('only 4 to 12 digits are PINs', () {
@@ -88,6 +93,49 @@ void main() {
       final raw = [await store.getString('lock.hash'), await store.getString('lock.salt')].join();
       expect(raw.contains('2468'), isFalse);
       expect(base64Decode(await store.getString('lock.hash') ?? '').length, 32);
+    });
+
+    test('a new hash is marked as the slow kind, and a PIN is never stored in plain form', () async {
+      await guard.setPin('2468');
+      expect(await store.getString('lock.kdf'), PinGuard.kdfTag);
+      final salt = base64Decode(await store.getString('lock.salt') ?? '');
+      expect(
+        base64Decode(await store.getString('lock.hash') ?? ''),
+        fakeSlow(Uint8List.fromList(utf8.encode('2468')), salt),
+      );
+    });
+
+    test('an old fast hash still opens the lock, and is upgraded to the slow one', () async {
+      // A hash written by the previous build: HKDF over PIN and salt, no version tag.
+      final salt = randomBytes(16);
+      await store.putString('lock.salt', base64Encode(salt));
+      await store.putString(
+        'lock.hash',
+        base64Encode(fakeDerive(Uint8List.fromList([...utf8.encode('2468'), ...salt]), PinGuard.hashLabel)),
+      );
+      expect(await store.getString('lock.kdf'), isNull);
+
+      expect((await guard.enter('2469')).result, PinResult.wrong);
+      expect((await guard.enter('2468')).result, PinResult.correct);
+      expect(await store.getString('lock.kdf'), PinGuard.kdfTag, reason: 'upgraded on the successful unlock');
+
+      final upgradedSalt = base64Decode(await store.getString('lock.salt') ?? '');
+      expect(upgradedSalt, isNot(salt));
+      final again = PinGuard(store: store, derive: fakeDerive, slowDerive: fakeSlow, clock: () => now);
+      expect((await again.enter('2468')).result, PinResult.correct, reason: 'the upgraded hash verifies');
+      expect((await again.enter('2460')).result, PinResult.wrong);
+    });
+
+    test('a wrong PIN never upgrades an old hash', () async {
+      final salt = randomBytes(16);
+      await store.putString('lock.salt', base64Encode(salt));
+      await store.putString(
+        'lock.hash',
+        base64Encode(fakeDerive(Uint8List.fromList([...utf8.encode('2468'), ...salt]), PinGuard.hashLabel)),
+      );
+      await guard.enter('0000');
+      expect(await store.getString('lock.kdf'), isNull);
+      expect(await store.getString('lock.salt'), base64Encode(salt));
     });
 
     test('two PINs with the same digits in different salts give different hashes', () async {
@@ -119,7 +167,7 @@ void main() {
       for (var i = 0; i < 5; i++) {
         await guard.enter('0000');
       }
-      final restarted = PinGuard(store: store, derive: fakeDerive, clock: () => now);
+      final restarted = PinGuard(store: store, derive: fakeDerive, slowDerive: fakeSlow, clock: () => now);
       expect(await restarted.waiting(), const Duration(seconds: 30));
       expect((await restarted.enter('2468')).result, PinResult.waiting);
     });
@@ -149,7 +197,7 @@ void main() {
   group('DeviceSettings', () {
     test('defaults, then changes survive a reload', () async {
       final store = MemoryStore();
-      final d = DeviceSettings(store: store, derive: fakeDerive);
+      final d = DeviceSettings(store: store, derive: fakeDerive, kdfSlow: fakeSlow);
       await d.load();
       expect(d.hasPin, isFalse);
       expect(d.lockTimeout, LockTimeout.immediately);
@@ -161,7 +209,7 @@ void main() {
       await d.setBlockScreenshots(true);
       await d.setPin('1357');
 
-      final again = DeviceSettings(store: store, derive: fakeDerive);
+      final again = DeviceSettings(store: store, derive: fakeDerive, kdfSlow: fakeSlow);
       await again.load();
       expect(again.lockTimeout, LockTimeout.fiveMinutes);
       expect(again.hideInSwitcher, isFalse);
@@ -172,7 +220,7 @@ void main() {
     test('an unknown stored timeout falls back to immediately', () async {
       final store = MemoryStore();
       await store.putString('device.lockTimeout', 'forever');
-      final d = DeviceSettings(store: store, derive: fakeDerive);
+      final d = DeviceSettings(store: store, derive: fakeDerive, kdfSlow: fakeSlow);
       await d.load();
       expect(d.lockTimeout, LockTimeout.immediately);
     });
