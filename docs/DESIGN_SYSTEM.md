@@ -471,7 +471,12 @@ Content-Security-Policy forbids inline scripts). It removes the splash when Flut
 `<meta name="theme-color">` is set for both schemes, and `manifest.json` uses off-white as the
 background and the Tidepool accent as the theme colour.
 
-Screenshots of the result are in `docs/img/design-v3/`.
+Phone screenshots from the end-to-end run (`e2e/tests/screens.spec.ts`), taken with the palette
+set to Tidepool. The chat screen is not in these; the screenshot run has no conversation to open.
+
+| Sign in (light) | Chats (light) | Chats (dark) | Settings (dark) |
+|:---:|:---:|:---:|:---:|
+| ![Sign in, light](img/design-v3/sign-in-light.png) | ![Chats, light](img/design-v3/chat-list-light.png) | ![Chats, dark](img/design-v3/chat-list-dark.png) | ![Settings, dark](img/design-v3/settings-dark.png) |
 
 ## 11. Theme builder and tokens (code map)
 
