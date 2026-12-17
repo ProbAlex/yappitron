@@ -473,10 +473,17 @@ async fn web_ping_is_encrypted_and_carries_only_the_chat_id() {
     let req = &got[0];
     assert_eq!(req.headers["ttl"], "3600");
     assert_eq!(req.headers["urgency"], "normal");
-    assert_eq!(
-        req.headers["topic"],
-        conv.simple().to_string(),
-        "Topic: 32 characters, no dashes"
+    let topic = &req.headers["topic"];
+    assert_eq!(topic.len(), 32, "Topic: 32 characters");
+    assert!(
+        !topic.contains(&conv.simple().to_string()[..8]),
+        "Topic is a hash, not the chat id"
+    );
+    assert!(
+        topic
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+        "Topic: URL-safe characters only"
     );
     assert_eq!(req.headers["content-encoding"], "aes128gcm");
 

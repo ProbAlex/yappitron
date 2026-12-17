@@ -108,9 +108,9 @@ carries text, a group name or a message id, and the default banner does not name
 **A browser's push service learns** (Mozilla, Google or Apple, depending on the browser):
 
 - That a ping went to one browser, when, and how big it was.
-- The `Topic` header, which is the first 32 characters of the chat's id, and the `Urgency` header
-  (high for a call). Those two headers are not encrypted. The push service can therefore group pings
-  by chat, but it cannot tell who is in the chat, and the id means nothing without the server's data.
+- The `Topic` header, which is a hash of the chat's id (so the id itself never leaves the gateway),
+  and the `Urgency` header (high for a call). Those two headers are not encrypted. The push service
+  can therefore group pings by chat, but it cannot tell who is in the chat or which chat it is.
 - Nothing else. The body is encrypted for the browser (RFC 8291); the push service cannot read the
   sender's name even when the user turned it on.
 

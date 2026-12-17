@@ -499,13 +499,7 @@ async fn send_web(push: &Push, job: &Job) -> Outcome {
     let Ok(body) = webpush::encrypt(payload.to_string().as_bytes(), p256dh, auth) else {
         return Outcome::Failed;
     };
-    let topic: String = job
-        .conversation
-        .simple()
-        .to_string()
-        .chars()
-        .take(32)
-        .collect();
+    let topic = topic_for(job.conversation);
     let call = job.kind == Kind::Call;
     let ttl = if call {
         CALL_TTL_SECS
@@ -565,6 +559,19 @@ async fn send_fcm(push: &Push, job: &Job) -> Outcome {
         }
     }
     outcome
+}
+
+/// The `Topic` header for a chat: the push service replaces a waiting ping that has the same topic,
+/// so a burst becomes one. It is a hash, so the chat's id never reaches the push service. 32
+/// characters of URL-safe base64, which is the longest topic RFC 8030 allows.
+fn topic_for(conversation: uuid::Uuid) -> String {
+    use base64::Engine as _;
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"yappitron push topic v1");
+    h.update(conversation.as_bytes());
+    let out = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(h.finalize());
+    out.chars().take(32).collect()
 }
 
 #[cfg(test)]
