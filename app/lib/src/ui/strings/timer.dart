@@ -23,5 +23,4 @@ abstract final class TimerStrings {
 
   static String turnedOn(String who, String timer) => '$who turned on disappearing messages: ${timer.toLowerCase()}';
   static String turnedOff(String who) => '$who turned off disappearing messages';
-  static const timerOnlyHere = 'Only this chat';
 }
