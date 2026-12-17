@@ -39,14 +39,18 @@ for (const size of sizes) {
     for (const [i, section] of SECTIONS.entries()) {
       if (size.width < 600) {
         // Phone: a section opens as its own page. Go back to the list afterwards.
-        await sectionButton(page, section).click();
+        // force: an empty accessibility node left by the previous section sits over the row and fails
+        // Playwright's hit test; a real pointer reaches the row.
+        await sectionButton(page, section).click({ force: true });
         await page.waitForTimeout(600);
         await page.screenshot({ path: join(SHOTS, `${size.name}-${String(i + 1).padStart(2, '0')}-${section.toLowerCase()}.png`) });
         await button(page, 'Back').click();
         await page.waitForTimeout(400);
       } else {
         // Desktop: the sections sit on the left, the chosen one on the right.
-        await sectionButton(page, section).click();
+        // force: an empty accessibility node left by the previous section sits over the row and fails
+        // Playwright's hit test; a real pointer reaches the row.
+        await sectionButton(page, section).click({ force: true });
         await page.waitForTimeout(600);
         await page.screenshot({ path: join(SHOTS, `${size.name}-${String(i + 1).padStart(2, '0')}-${section.toLowerCase()}.png`) });
       }

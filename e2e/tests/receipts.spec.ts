@@ -1,4 +1,5 @@
 import { test, expect, Browser, BrowserContext, Page } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fill, button, signup } from './helpers';
 
