@@ -21,6 +21,7 @@ import 'receipt_policy.dart';
 import 'recovery_key.dart';
 import 'settings.dart';
 import 'settings_device.dart';
+import 'strip_metadata.dart';
 
 part 'app_state_session.dart';
 part 'app_state_linking.dart';

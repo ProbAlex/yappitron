@@ -61,6 +61,24 @@ one message and show as the grid. Photos are decoded at the size they are drawn 
 screen density), so a huge original does not cost its full size in memory on screen. The viewer
 decodes at about twice the screen width.
 
+**Photo metadata.** With "Remove location and camera details from photos" on (the default), the
+sender's app removes metadata from a photo before encrypting it (`app/lib/src/state/strip_metadata.dart`,
+pure Dart, bytes in and bytes out, nothing re-encoded, so the pixels and the size stay):
+
+- JPEG: EXIF (GPS, camera, times, thumbnail) and XMP are dropped; comments and other application
+  segments too. The ICC colour profile (APP2), the JFIF header (APP0) and the Adobe marker (APP14,
+  which CMYK files need for their colours) are kept. The EXIF orientation is kept: when it is not 1,
+  a minimal EXIF block with only that tag is written.
+- PNG: text (tEXt, zTXt, iTXt), EXIF (eXIf) and time chunks are dropped; the colour chunks and
+  animation chunks stay. An EXIF orientation in a PNG is dropped (the app does not use it).
+- WebP: EXIF is cut to the orientation tag, XMP is dropped, and the VP8X flags and sizes are fixed.
+- GIF: comments and application extensions other than the NETSCAPE loop count are dropped.
+- Anything else, including every video, is sent unchanged. **Videos are not stripped yet**: their
+  location and device data go out as they are. Unreadable photos are sent unchanged too.
+
+A photo that changed is measured again, so its stored width and height stay right. The setting is
+device-independent (synced with the other settings) and only changes what this person sends.
+
 **Viewer.** Full screen. Pinch to zoom, double-tap to zoom in around the tapped point (double-tap
 again to return), swipe to move between the photos of the message (arrow keys and buttons on a wide
 window). When a photo is zoomed in, swiping pans it instead of turning the page. Save and close are
