@@ -497,8 +497,16 @@ void main() {
 
         if (blobDir != null) {
           // What the server holds is opaque: no file contains the marker or the pattern.
-          final files = Directory(blobDir!).listSync(recursive: true).whereType<File>().where((f) => !f.path.startsWith('$blobDir/tmp/')).toList();
+          // Only this conversation's files: other tests in the same run share the directory.
+          final ids = (await sql("SELECT replace(id::text, '-', '') FROM blobs WHERE conversation_id = '$convId'"))
+              .split('\n')
+              .where((l) => l.isNotEmpty);
+          final files = [
+            for (final id in ids)
+              File('$blobDir/${id.substring(0, 2)}/$id'),
+          ];
           expect(files.length, 4, reason: 'three files plus the one sent alone');
+          expect(files.every((f) => f.existsSync()), isTrue, reason: 'every attachment is stored on disk');
           for (final f in files) {
             final bytes = f.readAsBytesSync();
             expect(_contains(bytes, Uint8List.fromList(marker)), isFalse, reason: 'plaintext marker found in ${f.path}');

@@ -50,8 +50,14 @@ pub async fn link_harness(fetcher: LinkFetcher) -> Option<Harness> {
 /// A harness with encrypted attachments on: files go to a fresh temp dir, with the given
 /// per-file cap and per-account quota (bytes).
 pub async fn blob_harness(max: u64, quota: u64) -> Option<Harness> {
+    blob_harness_dir(max, quota).await.map(|(h, _)| h)
+}
+
+/// Like `blob_harness`, and also returns the directory the files are stored in.
+pub async fn blob_harness_dir(max: u64, quota: u64) -> Option<(Harness, std::path::PathBuf)> {
     let dir = std::env::temp_dir().join(unique("yap-blobs-"));
-    harness_with(Some(BlobStore::new(dir, max, quota)), None).await
+    let h = harness_with(Some(BlobStore::new(dir.clone(), max, quota)), None).await?;
+    Some((h, dir))
 }
 
 async fn harness_with(blobs: Option<BlobStore>, links: Option<LinkFetcher>) -> Option<Harness> {

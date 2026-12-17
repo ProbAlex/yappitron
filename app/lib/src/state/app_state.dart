@@ -17,12 +17,14 @@ import 'image_size.dart';
 import 'links.dart';
 import 'models.dart';
 import 'recovery_key.dart';
+import 'settings.dart';
 
 part 'app_state_session.dart';
 part 'app_state_linking.dart';
 part 'app_state_sync.dart';
 part 'app_state_archive.dart';
 part 'app_state_typing.dart';
+part 'app_state_control.dart';
 part 'app_state_conversations.dart';
 part 'app_state_messaging.dart';
 
@@ -75,6 +77,7 @@ const _minKeyPackages = 5;
 const _newKeyPackages = 20;
 const _typingBatch = Duration(milliseconds: 200);
 const _typingExpiry = Duration(seconds: 6);
+const _indicatorRefresh = Duration(seconds: 3);
 const _approvalPoll = Duration(seconds: 3);
 const _recoveryAuthLabel = 'yappitron recovery auth v1';
 
@@ -143,6 +146,9 @@ class YapApp extends ChangeNotifier {
 
   static const _blobCacheLimit = 96 * 1024 * 1024;
 
+  /// The person's settings (synced across their devices).
+  AppSettings settings = AppSettings();
+
   String get serverUrl => _serverUrl;
 
   /// This installation's device id on the server.
@@ -196,4 +202,5 @@ class _OutgoingDraft {
   String lastSent = '';
   int seq = 0;
   Timer? timer;
+  DateTime? lastFrameAt;
 }
