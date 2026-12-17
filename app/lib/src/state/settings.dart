@@ -2,9 +2,9 @@
 //
 // The whole [AppSettings] value is JSON, sealed under the account's history key and stored on the
 // server through `/api/v1/account/settings` (the server only ever sees ciphertext). A per-chat
-// override lives next to the chat itself ([ChatSettings], persisted with the conversation and
-// synced inside the same blob). Fields that only make sense on one device (app lock, screen
-// privacy) are NOT here: see `DeviceSettings` in settings_device.dart.
+// override ([ChatSettings]) is persisted with the conversation on this device only; it is NOT part
+// of the synced blob. Fields that only make sense on one device (app lock, screen privacy) are NOT
+// here: see `DeviceSettings` in settings_device.dart.
 //
 // Rule for anything that changes what other people see: the setting only changes what *I* send.
 // Turning typing previews off hides my draft from others; it does not hide theirs from me.

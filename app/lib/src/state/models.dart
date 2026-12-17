@@ -343,6 +343,13 @@ class Conversation {
     messages.insert(at < 0 ? messages.length : at, m);
   }
 
+  /// Forget the messages held on this device. Their sequence numbers stay known, so the history
+  /// archive cannot bring them back in this session. Local only: other devices keep theirs.
+  void clearMessages() {
+    messages.clear();
+    unread = 0;
+  }
+
   Map<String, dynamic> metaJson() => {
         'id': id,
         'peer': peer,

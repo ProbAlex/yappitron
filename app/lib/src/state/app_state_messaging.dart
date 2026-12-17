@@ -6,11 +6,7 @@ extension YapAppMessaging on YapApp {
   // ---------------------------------------------------------- link previews
 
 
-  Future<void> setLinkPreviews(bool on) async {
-    linkPreviews = on;
-    await store.putString('prefs.linkPreviews.$username', on ? '1' : '0');
-    notifyListeners();
-  }
+  Future<void> setLinkPreviews(bool on) => updateSettings((s) => s.linkPreviews = on);
 
   /// A card for the first link in [text], or none. Never blocks sending for long and never
   /// fails the send: a message goes out without a card if the page cannot be fetched.

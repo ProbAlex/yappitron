@@ -115,6 +115,7 @@ extension YapAppSync on YapApp {
   /// Reconcile with the server: new conversations, pending welcomes, missed messages, history.
   Future<void> _refresh() async {
     if (_device == null || _deviceState != DeviceState.approved || _histKey == null) return;
+    unawaited(_pullSettings()); // synced settings are checked on every (re)connect
     try {
       for (final w in await api.welcomes()) {
         await _handleWelcome(w.id, w.conversationId, w.data, w.joinSeq);
@@ -239,7 +240,7 @@ extension YapAppSync on YapApp {
         // Control messages (receipts, group name, timers) change state; only `sys` lines are shown.
         if ((ctl == null || m.isSystem) && !c.hasSeq(e.seq)) {
           c.addMessage(m);
-          if (!mine && ctl == null && openConversationId != c.id) c.unread++;
+          if (!mine && ctl == null && openConversationId != c.id && !c.chat.muted) c.unread++;
         }
         if (ctl != null) _applyControl(c, m);
         // Receipts are never archived: they only matter while the people involved are around.
