@@ -223,6 +223,16 @@ abstract final class SettingsStrings {
     'When each message was sent, or who sent it. The server stores neither.',
   ];
   static const aboutFooter = 'Messages, live typing and files are encrypted on your device before they are sent.';
+  static const diagnosticsTitle = 'Diagnostics';
+  static const diagnosticsHelp = 'What went wrong with photos, videos and sending. Kept on this device only.';
+
+  // ---- diagnostics screen
+  static const diagnosticsEmpty = 'Nothing has gone wrong here yet.';
+  static const diagnosticsIntro =
+      'These notes hold no messages, names or file names. Copy them if you report a problem.';
+  static const diagnosticsCopy = 'Copy';
+  static const diagnosticsClear = 'Clear';
+  static const diagnosticsCopied = 'Copied';
 
   // ---- chat settings sheet
   static const chatSheetTitle = 'Chat settings';
@@ -278,7 +288,7 @@ abstract final class SettingsStrings {
   static const photoQualityTitle = 'Photo quality';
   static const photoQualityHelp =
       'Standard shrinks big photos to about 2560 px. Original keeps every pixel. '
-      'Location is removed from either one while the switch below is on.';
+      "Location data is removed when 'Remove location and camera details from photos' is on, which it is by default.";
   static const photoStandard = 'Standard';
   static const photoStandardHelp = 'Smaller files that send faster.';
   static const photoOriginal = 'Original';

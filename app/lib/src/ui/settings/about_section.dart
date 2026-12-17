@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../state/app_state.dart';
 import '../strings/settings.dart';
 import '../theme/theme.dart';
+import 'diagnostics_screen.dart';
 import 'settings_group.dart';
 import 'settings_widgets.dart';
 
@@ -27,6 +28,13 @@ class AboutSection extends StatelessWidget {
             subtitle: yappVersion,
             icon: Icons.info_outline,
             tone: SettingsTone.muted,
+          ),
+          SettingsRow(
+            title: SettingsStrings.diagnosticsTitle,
+            subtitle: SettingsStrings.diagnosticsHelp,
+            icon: Icons.bug_report_outlined,
+            tone: SettingsTone.muted,
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const DiagnosticsScreen())),
           ),
         ],
       ),

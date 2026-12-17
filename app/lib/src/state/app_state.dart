@@ -16,21 +16,27 @@ import '../core/codec.dart';
 import '../core/yap_core.dart';
 import '../data/local_store.dart';
 import '../ui/strings/calls.dart';
+import '../ui/strings/media.dart';
+
 import '../ui/strings/chat.dart';
 import '../ui/strings/settings.dart';
 import '../ui/strings/timer.dart';
+import 'attachment_failure.dart';
+import 'diagnostics.dart';
 import 'ids.dart';
 import 'image_size.dart';
 import 'links.dart';
 import 'message_controls.dart';
 import 'models.dart';
+import 'photo_encoder.dart';
+import 'photo_plan.dart';
+import 'photo_prepare.dart';
 import 'receipt_policy.dart';
 import 'recovery_key.dart';
 import 'call_session.dart';
 import 'settings.dart';
 import '../ui/strings/groups.dart';
 import 'settings_device.dart';
-import 'strip_metadata.dart';
 
 part 'app_state_session.dart';
 part 'app_state_linking.dart';
