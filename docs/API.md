@@ -198,7 +198,7 @@ then the base sequence. The caller must be `joined`.
 | Request | Response |
 |---|---|
 | `GET /api/v1/account/privacy` | `{allow_requests, allow_groups}`, each `everyone` or `nobody` |
-| `PUT /api/v1/account/privacy` `{allow_requests, allow_groups}` | `204`; any other value is `400`. Stored now; new requests and group invitations are not yet checked against these flags |
+| `PUT /api/v1/account/privacy` `{allow_requests, allow_groups}` | `204`; any other value is `400`. A new request (`allow_requests`) or group invitation (`allow_groups`) toward an account set to `nobody` is refused with `403 "this person can't be added"`, the same answer as for a block |
 | `GET /api/v1/blocks` | `{blocked:[username]}` |
 | `PUT /api/v1/blocks/{username}` | `204`, idempotent. `404` unknown user, `400` yourself or more than 500 blocks. Also declines every request you are waiting on from that account, exactly as `decline` does (the other side sees `declined`, the same as a decline) |
 | `DELETE /api/v1/blocks/{username}` | `204`; `404` unknown user |
