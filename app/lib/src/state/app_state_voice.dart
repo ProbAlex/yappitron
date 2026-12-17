@@ -8,10 +8,18 @@ extension YapAppVoice on YapApp {
   /// attachment, and the message carries the duration and peaks (docs/V3_PLAN.md 10.2). Limits are
   /// checked before anything goes to the server.
   Future<void> sendVoice(Conversation c, VoiceClip clip) async {
-    if (clip.durationMs < minVoiceMs) throw ApiException(0, VoiceStrings.tooShort);
-    if (clip.durationMs > maxVoiceMs) throw ApiException(0, VoiceStrings.tooLong);
-    if (clip.bytes.length > maxVoiceBytes) throw ApiException(0, VoiceStrings.tooBig);
-    if (clip.bytes.isEmpty) throw ApiException(0, VoiceStrings.tooShort);
+    if (clip.durationMs < minVoiceMs) {
+      throw ApiException(0, VoiceStrings.tooShort);
+    }
+    if (clip.durationMs > maxVoiceMs) {
+      throw ApiException(0, VoiceStrings.tooLong);
+    }
+    if (clip.bytes.length > maxVoiceBytes) {
+      throw ApiException(0, VoiceStrings.tooBig);
+    }
+    if (clip.bytes.isEmpty) {
+      throw ApiException(0, VoiceStrings.tooShort);
+    }
     _checkCanSend(c);
     final mime = voiceMimeFor(clip.mime);
     final bytes = Uint8List.fromList(clip.bytes);
@@ -30,12 +38,16 @@ extension YapAppVoice on YapApp {
         size: bytes.length,
         voice: true,
         durationMs: clip.durationMs,
-        peaks: clip.peaks.length == voicePeakCount ? List<int>.of(clip.peaks) : null,
+        peaks: clip.peaks.length == voicePeakCount
+            ? List<int>.of(clip.peaks)
+            : null,
       );
       await _send(c, atts: [att]);
     } catch (_) {
       // Do not leave orphaned ciphertext on the server.
-      if (uploaded != null) unawaited(api.deleteBlob(uploaded).catchError((Object _) {}));
+      if (uploaded != null) {
+        unawaited(api.deleteBlob(uploaded).catchError((Object _) {}));
+      }
       rethrow;
     } finally {
       busy.remove(c.id);
@@ -71,12 +83,20 @@ extension YapAppVoice on YapApp {
 
   /// The first voice message after [afterSeq] that is not played yet, for "play the next one".
   /// Skips this device's own messages, expired ones and anything that is not a voice message.
-  ({ChatMessage message, Attachment voice})? nextUnplayedVoice(String conversationId, int afterSeq) {
+  ({ChatMessage message, Attachment voice})? nextUnplayedVoice(
+    String conversationId,
+    int afterSeq,
+  ) {
     final c = conversation(conversationId);
     if (c == null) return null;
     final now = DateTime.now();
     for (final m in c.messages) {
-      if (m.seq <= afterSeq || m.mine || m.expiredAt(now) || c.playedVoice.contains(m.seq)) continue;
+      if (m.seq <= afterSeq ||
+          m.mine ||
+          m.expiredAt(now) ||
+          c.playedVoice.contains(m.seq)) {
+        continue;
+      }
       for (final a in m.attachments) {
         if (a.isVoice) return (message: m, voice: a);
       }

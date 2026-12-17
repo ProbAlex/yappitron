@@ -21,7 +21,7 @@ VoiceClip _clip({int durationMs = 4000, int bytes = 1000, List<int>? peaks}) => 
       peaks: peaks ?? peaksFromLevels(const [0.5]),
     );
 
-Attachment _voice(int n, {bool mine = false}) => Attachment(
+Attachment _voice(int n) => Attachment(
       id: 'blob$n',
       key: Uint8List(32),
       name: 'Voice message.m4a',

@@ -8,7 +8,6 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yappitron/src/audio/peaks.dart';
 import 'package:yappitron/src/audio/voice_recorder.dart';
-import 'package:yappitron/src/core/yap_core.dart';
 import 'package:yappitron/src/state/app_state.dart';
 import 'package:yappitron/src/state/models.dart';
 

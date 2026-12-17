@@ -21,8 +21,8 @@ Map<String, dynamic> _voiceJson({Object? kd = 'voice', Object? du = 4200, Object
     'n': 'Voice message.m4a',
     'm': mime,
     's': 1234,
-    if (kd != null) 'kd': kd,
-    if (du != null) 'du': du,
+    'kd': ?kd,
+    'du': ?du,
     'pk': ?pk,
   };
 }
