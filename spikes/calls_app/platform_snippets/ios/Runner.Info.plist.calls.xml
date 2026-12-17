@@ -1,0 +1,19 @@
+<!--
+  Keys to add to ios/Runner/Info.plist (inside the top-level <dict>).
+  RTCAppGroupIdentifier and RTCScreenSharingExtension are read by flutter_webrtc at runtime
+  (ios/flutter_webrtc/Sources/flutter_webrtc/Broadcast/FlutterBroadcastScreenCapturer.m and
+  FlutterRTCDesktopCapturer.m in flutter_webrtc 1.7.0). Replace the group id and bundle id.
+  NOT BUILT: no Xcode on the dev machine.
+-->
+<key>NSCameraUsageDescription</key>
+<string>Yappitron uses the camera for video calls.</string>
+<key>NSMicrophoneUsageDescription</key>
+<string>Yappitron uses the microphone for calls.</string>
+<key>RTCAppGroupIdentifier</key>
+<string>group.app.yappitron.ios</string>
+<key>RTCScreenSharingExtension</key>
+<string>app.yappitron.ios.BroadcastExtension</string>
+<key>UIBackgroundModes</key>
+<array>
+	<string>audio</string>
+</array>
