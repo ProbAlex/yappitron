@@ -55,6 +55,7 @@ part 'app_state_lookup.dart';
 part 'app_state_chat_actions.dart';
 part 'app_state_blocking.dart';
 part 'app_state_message_actions.dart';
+part 'app_state_message_hide.dart';
 
 /// Largest file that can be sent (the server enforces its own limit too).
 const maxAttachmentBytes = 100 * 1024 * 1024;

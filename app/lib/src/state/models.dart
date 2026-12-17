@@ -509,6 +509,21 @@ class Conversation {
 
   bool hasSeq(int seq) => _seqs.contains(seq);
 
+  /// Messages this device was asked to delete for itself ("Delete for me"; see
+  /// app_state_message_hide.dart). Local only: other devices keep their copies. Their sequence
+  /// numbers stay here, so neither the log nor the archive brings them back.
+  final Set<int> hiddenSeqs = {};
+
+  bool isHiddenSeq(int seq) => hiddenSeqs.contains(seq);
+
+  /// Take one message out of this device for good. Its controls go with it.
+  void hideSeq(int seq) {
+    hiddenSeqs.add(seq);
+    _seqs.add(seq);
+    messages.removeWhere((m) => m.seq == seq);
+    targetControls.remove(seq);
+  }
+
   /// Insert in sequence order; ignores a message whose sequence number is already present
   /// (the same message can arrive both through the archive and through the log).
   void addMessage(ChatMessage m) {
@@ -634,6 +649,7 @@ class Conversation {
         'archiveUntil': archiveUntil,
         'archiveSeq': archiveSeq,
         'sent': sentSeqs.toList(),
+        if (hiddenSeqs.isNotEmpty) 'hid': hiddenSeqs.toList(),
         if (targetControls.isNotEmpty)
           'mc': {for (final e in targetControls.entries) '${e.key}': e.value.toJson()},
       };
@@ -666,6 +682,7 @@ class Conversation {
         },
       )
         ..unread = (j['unread'] as int?) ?? 0
+        ..hiddenSeqs.addAll(((j['hid'] as List?) ?? const []).cast<int>())
         ..receipts.addAll({
           for (final e in ((j['receipts'] as Map?) ?? const {}).entries)
             if (e.value is List && (e.value as List).length == 2)
