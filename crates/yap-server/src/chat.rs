@@ -30,6 +30,13 @@ const MAX_WELCOME_BYTES: usize = 192 * 1024;
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 /// How many messages the inviter may send before the other person accepts.
 const MAX_MESSAGES_BEFORE_ACCEPT: i64 = 5;
+/// Recipient devices in one create or add request.
+const MAX_RECIPIENTS: usize = 100;
+/// Other people in a new group (the creator makes it up to 10).
+const MAX_GROUP_OTHERS: usize = 9;
+/// Accounts (joined or invited) in one group.
+const MAX_GROUP_MEMBERS: i64 = 10;
+const MAX_COMMIT_BYTES: usize = 64 * 1024;
 
 pub struct Caller {
     pub account: Uuid,
@@ -215,10 +222,11 @@ pub async fn take_key_packages(
     Path(name): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let me = caller(&st, &headers).await?;
-    if !st
-        .limiter
-        .allow(&format!("kp:{}", me.account), 30, Duration::from_secs(3600))
-    {
+    if !st.limiter.allow(
+        &format!("kp:{}", me.account),
+        120,
+        Duration::from_secs(3600),
+    ) {
         return Err(ApiError::TooManyRequests);
     }
     let name = username::canonicalize(&name).map_err(|_| ApiError::NotFound("no such user"))?;
@@ -259,13 +267,22 @@ pub async fn take_key_packages(
 #[derive(Deserialize)]
 pub struct NewConversation {
     id: Uuid,
-    /// Username of the other person.
-    member: String,
+    /// A 1:1 chat: username of the other person. Exactly one of `member` and `members`.
+    #[serde(default)]
+    member: Option<String>,
+    /// A group: usernames of the other people (2 to 9). Exactly one of `member` and `members`.
+    #[serde(default)]
+    members: Option<Vec<String>>,
     /// MLS Welcome, produced by the caller's `add_members` for all `recipients` at once.
     welcome: String,
-    /// Devices that should join: the other person's devices and the caller's other devices.
+    /// Approved devices that should join: the caller's other devices and devices of the people
+    /// named above (each of them at least one).
     recipients: Vec<Uuid>,
 }
+
+/// The one refusal for "this person does not take new chats or group invitations from you".
+/// It is the same text for a privacy setting and for a block, so it does not say which.
+const CANT_ADD: &str = "this person can't be added";
 
 pub async fn create_conversation(
     State(st): State<AppState>,
@@ -273,13 +290,31 @@ pub async fn create_conversation(
     Json(b): Json<NewConversation>,
 ) -> ApiResult<StatusCode> {
     let me = caller(&st, &headers).await?;
-    let other_name =
-        username::canonicalize(&b.member).map_err(|_| ApiError::NotFound("no such user"))?;
+    let (kind, names) = match (b.member, b.members) {
+        (Some(one), None) => ("dm", vec![one]),
+        (None, Some(many)) => ("group", many),
+        _ => return Err(ApiError::BadRequest("send either member or members")),
+    };
+    if kind == "group" && !(2..=MAX_GROUP_OTHERS).contains(&names.len()) {
+        return Err(ApiError::BadRequest("a group needs 2 to 9 other people"));
+    }
+    let mut canonical = vec![];
+    for name in &names {
+        canonical
+            .push(username::canonicalize(name).map_err(|_| ApiError::NotFound("no such user"))?);
+    }
+    let mut distinct = canonical.clone();
+    distinct.sort();
+    distinct.dedup();
+    if distinct.len() != canonical.len() {
+        return Err(ApiError::BadRequest("each person can be added only once"));
+    }
+
     let welcome = b64d(&b.welcome)?;
     if welcome.is_empty() || welcome.len() > MAX_WELCOME_BYTES {
         return Err(ApiError::BadRequest("invalid welcome size"));
     }
-    if b.recipients.is_empty() || b.recipients.len() > 40 {
+    if b.recipients.is_empty() || b.recipients.len() > MAX_RECIPIENTS {
         return Err(ApiError::BadRequest("invalid recipients"));
     }
     if !st.limiter.allow(
@@ -290,18 +325,48 @@ pub async fn create_conversation(
         return Err(ApiError::TooManyRequests);
     }
 
-    let other: Uuid = sqlx::query_scalar("SELECT id FROM accounts WHERE username = $1")
-        .bind(&other_name)
-        .fetch_optional(&st.db)
-        .await?
-        .ok_or(ApiError::NotFound("no such user"))?;
-    if other == me.account {
+    let found: Vec<(String, Uuid, String, String)> = sqlx::query_as(
+        "SELECT username, id, allow_requests, allow_groups FROM accounts WHERE username = ANY($1)",
+    )
+    .bind(&canonical)
+    .fetch_all(&st.db)
+    .await?;
+    let mut others: Vec<Uuid> = vec![];
+    let mut closed = false;
+    for name in &canonical {
+        let (_, id, allow_requests, allow_groups) = found
+            .iter()
+            .find(|(u, _, _, _)| u == name)
+            .ok_or(ApiError::NotFound("no such user"))?;
+        others.push(*id);
+        let refuses = if kind == "dm" {
+            allow_requests == "nobody"
+        } else {
+            allow_groups == "nobody"
+        };
+        closed |= refuses;
+    }
+    if others.contains(&me.account) {
         return Err(ApiError::BadRequest(
             "you cannot start a conversation with yourself",
         ));
     }
+    if closed {
+        return Err(ApiError::Forbidden(CANT_ADD));
+    }
+    let blocked: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM blocks WHERE account_id = ANY($1) AND blocked_id = $2)",
+    )
+    .bind(&others)
+    .bind(me.account)
+    .fetch_one(&st.db)
+    .await?;
+    if blocked {
+        return Err(ApiError::Forbidden(CANT_ADD));
+    }
 
-    // Every recipient must be a device of the caller (not this one) or of the other person.
+    // Every recipient must be an approved device of the caller (not this one) or of one of the
+    // people being added. Each of them needs at least one device, or nobody gets the Welcome.
     let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT id, account_id FROM devices WHERE id = ANY($1) AND status = 'approved'",
     )
@@ -316,23 +381,30 @@ pub async fn create_conversation(
     }
     if rows
         .iter()
-        .any(|(d, a)| *d == me.device || (*a != me.account && *a != other))
+        .any(|(d, a)| *d == me.device || (*a != me.account && !others.contains(a)))
     {
         return Err(ApiError::BadRequest(
-            "recipient is not a device of either person",
+            "recipient is not a device of someone in this conversation",
         ));
     }
-    if !rows.iter().any(|(_, a)| *a == other) {
+    if !others.iter().all(|o| rows.iter().any(|(_, a)| a == o)) {
         return Err(ApiError::BadRequest(
-            "the other person needs at least one device",
+            "each other person needs at least one device",
         ));
     }
 
     let mut tx = st.db.begin().await?;
-    let created = sqlx::query("INSERT INTO conversations (id) VALUES ($1)")
-        .bind(b.id)
-        .execute(&mut *tx)
-        .await;
+    let created =
+        sqlx::query("INSERT INTO conversations (id, kind, creator_id) VALUES ($1, $2, $3)")
+            .bind(b.id)
+            .bind(kind)
+            .bind(if kind == "group" {
+                Some(me.account)
+            } else {
+                None
+            })
+            .execute(&mut *tx)
+            .await;
     if let Err(e) = created {
         return Err(
             if e.as_database_error().and_then(|d| d.code()).as_deref() == Some("23505") {
@@ -342,13 +414,21 @@ pub async fn create_conversation(
             },
         );
     }
-    for (account, state) in [(me.account, "joined"), (other, "invited")] {
-        sqlx::query("INSERT INTO conversation_members (conversation_id, account_id, state) VALUES ($1, $2, $3)")
-            .bind(b.id)
-            .bind(account)
-            .bind(state)
-            .execute(&mut *tx)
-            .await?;
+    sqlx::query(
+        "INSERT INTO conversation_members (conversation_id, account_id, state) VALUES ($1, $2, 'joined')",
+    )
+    .bind(b.id)
+    .bind(me.account)
+    .execute(&mut *tx)
+    .await?;
+    for other in &others {
+        sqlx::query(
+            "INSERT INTO conversation_members (conversation_id, account_id, state) VALUES ($1, $2, 'invited')",
+        )
+        .bind(b.id)
+        .bind(other)
+        .execute(&mut *tx)
+        .await?;
     }
     // The creating device is a member from the start.
     sqlx::query(
@@ -383,12 +463,13 @@ pub async fn create_conversation(
 
     st.hub.invalidate(b.id);
     for (device, welcome_id) in pushes {
-        let msg: Arc<str> = json!({
-            "t": "welcome", "id": welcome_id, "c": b.id, "join_seq": 0, "d": B64.encode(&welcome)
-        })
-        .to_string()
-        .into();
-        st.hub.send_to(&[device], &msg);
+        notify(
+            &st,
+            &[device],
+            json!({
+                "t": "welcome", "id": welcome_id, "c": b.id, "join_seq": 0, "d": B64.encode(&welcome)
+            }),
+        );
     }
     Ok(StatusCode::CREATED)
 }
@@ -398,16 +479,19 @@ pub async fn list_conversations(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let me = caller(&st, &headers).await?;
-    let mine: Vec<(Uuid, String, i64)> = sqlx::query_as(
-        "SELECT c.id, m.state, c.last_seq
-         FROM conversations c JOIN conversation_members m ON m.conversation_id = c.id
+    let mine: Vec<(Uuid, String, i64, String, Option<String>)> = sqlx::query_as(
+        "SELECT c.id, m.state, c.last_seq, c.kind, a.username
+         FROM conversations c
+         JOIN conversation_members m ON m.conversation_id = c.id
+         LEFT JOIN accounts a ON a.id = c.creator_id
          WHERE m.account_id = $1 AND m.state IN ('joined', 'invited')
          ORDER BY c.last_seq DESC, c.id",
     )
     .bind(me.account)
     .fetch_all(&st.db)
     .await?;
-    let ids: Vec<Uuid> = mine.iter().map(|(id, _, _)| *id).collect();
+    let ids: Vec<Uuid> = mine.iter().map(|(id, ..)| *id).collect();
+    // Every state is listed: people who left or were removed still show as such.
     let members: Vec<(Uuid, String, String)> = sqlx::query_as(
         "SELECT m.conversation_id, a.username, m.state
          FROM conversation_members m JOIN accounts a ON a.id = m.account_id
@@ -418,13 +502,16 @@ pub async fn list_conversations(
     .await?;
     let list: Vec<Value> = mine
         .into_iter()
-        .map(|(id, state, last_seq)| {
+        .map(|(id, state, last_seq, kind, creator)| {
             let people: Vec<Value> = members
                 .iter()
                 .filter(|(c, _, _)| *c == id)
                 .map(|(_, u, s)| json!({ "username": u, "state": s }))
                 .collect();
-            json!({ "id": id, "state": state, "last_seq": last_seq, "members": people })
+            json!({
+                "id": id, "state": state, "last_seq": last_seq, "kind": kind,
+                "creator": creator, "members": people
+            })
         })
         .collect();
     Ok(Json(json!({ "conversations": list })))
@@ -487,6 +574,432 @@ async fn set_member_state(
     st.hub.invalidate(conversation);
     st.hub.send_to(&others, &msg);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Push one event to the given devices' live connections.
+fn notify(st: &AppState, devices: &[Uuid], event: Value) {
+    let msg: Arc<str> = event.to_string().into();
+    st.hub.send_to(devices, &msg);
+}
+
+#[derive(Deserialize)]
+pub struct AddMember {
+    username: String,
+    commit: String,
+    welcome: String,
+    recipients: Vec<Uuid>,
+    base_seq: i64,
+}
+
+/// Add one account to a group. Any joined member may do it. The account becomes `invited` (or is
+/// invited again if it had left, declined or been removed) and gets a Welcome for each of its
+/// approved devices.
+pub async fn add_member(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(conv): Path<Uuid>,
+    Json(b): Json<AddMember>,
+) -> ApiResult<Json<Value>> {
+    let me = caller(&st, &headers).await?;
+    let commit = b64d(&b.commit)?;
+    let welcome = b64d(&b.welcome)?;
+    if commit.is_empty()
+        || commit.len() > MAX_COMMIT_BYTES
+        || welcome.is_empty()
+        || welcome.len() > MAX_WELCOME_BYTES
+    {
+        return Err(ApiError::BadRequest("invalid commit or welcome size"));
+    }
+    let name =
+        username::canonicalize(&b.username).map_err(|_| ApiError::NotFound("no such user"))?;
+    let mut recipients = b.recipients.clone();
+    recipients.sort();
+    recipients.dedup();
+    if recipients.is_empty()
+        || recipients.len() > MAX_RECIPIENTS
+        || recipients.len() != b.recipients.len()
+    {
+        return Err(ApiError::BadRequest("invalid recipients"));
+    }
+    if !st.limiter.allow(
+        &format!("addmem:{}", me.account),
+        120,
+        Duration::from_secs(3600),
+    ) {
+        return Err(ApiError::TooManyRequests);
+    }
+
+    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM conversations WHERE id = $1")
+        .bind(conv)
+        .fetch_optional(&st.db)
+        .await?;
+    if kind.as_deref() != Some("group") {
+        return Err(ApiError::NotFound("no such group"));
+    }
+    let target: Uuid = sqlx::query_scalar("SELECT id FROM accounts WHERE username = $1")
+        .bind(&name)
+        .fetch_optional(&st.db)
+        .await?
+        .ok_or(ApiError::NotFound("no such user"))?;
+    let approved: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM devices WHERE id = ANY($1) AND account_id = $2 AND status = 'approved'",
+    )
+    .bind(&recipients)
+    .bind(target)
+    .fetch_one(&st.db)
+    .await?;
+    if approved as usize != recipients.len() {
+        return Err(ApiError::BadRequest(
+            "recipients must be approved devices of the new member",
+        ));
+    }
+
+    // Read before the change, to know who must hear about the commit.
+    let members = load_members(&st, conv).await?;
+    let existing: Vec<Uuid> = members
+        .iter()
+        .filter(|m| m.device != me.device)
+        .map(|m| m.device)
+        .collect();
+
+    let mut tx = st.db.begin().await?;
+    // Serialize with other writers; the new sequence number is the commit's.
+    let seq: i64 = sqlx::query_scalar(
+        "UPDATE conversations SET last_seq = last_seq + 1 WHERE id = $1 AND kind = 'group' RETURNING last_seq",
+    )
+    .bind(conv)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ApiError::NotFound("no such group"))?;
+    let mine = account_state(&mut tx, conv, me.account).await?;
+    if mine.as_deref() != Some("joined") {
+        return Err(ApiError::Forbidden("not a member of this conversation"));
+    }
+    let theirs = account_state(&mut tx, conv, target).await?;
+    if matches!(theirs.as_deref(), Some("joined" | "invited")) {
+        return Err(ApiError::Conflict("already a member"));
+    }
+    let active: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM conversation_members WHERE conversation_id = $1 AND state IN ('joined', 'invited')",
+    )
+    .bind(conv)
+    .fetch_one(&mut *tx)
+    .await?;
+    if active >= MAX_GROUP_MEMBERS {
+        return Err(ApiError::Conflict("this group is full"));
+    }
+    if newer_commits(&mut tx, conv, b.base_seq).await? > 0 {
+        return Err(ApiError::Conflict("conversation changed; sync and retry"));
+    }
+    let blocked: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM blocks WHERE account_id = $1 AND blocked_id = $2)",
+    )
+    .bind(target)
+    .bind(me.account)
+    .fetch_one(&mut *tx)
+    .await?;
+    let closed: String = sqlx::query_scalar("SELECT allow_groups FROM accounts WHERE id = $1")
+        .bind(target)
+        .fetch_one(&mut *tx)
+        .await?;
+    if blocked || closed == "nobody" {
+        return Err(ApiError::Forbidden(CANT_ADD));
+    }
+
+    sqlx::query("INSERT INTO messages (conversation_id, seq, kind, data) VALUES ($1, $2, 0, $3)")
+        .bind(conv)
+        .bind(seq)
+        .bind(&commit)
+        .execute(&mut *tx)
+        .await?;
+    if theirs.is_some() {
+        sqlx::query(
+            "UPDATE conversation_members SET state = 'invited' WHERE conversation_id = $1 AND account_id = $2",
+        )
+        .bind(conv)
+        .bind(target)
+        .execute(&mut *tx)
+        .await?;
+    } else {
+        sqlx::query(
+            "INSERT INTO conversation_members (conversation_id, account_id, state) VALUES ($1, $2, 'invited')",
+        )
+        .bind(conv)
+        .bind(target)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let mut welcome_ids = vec![];
+    for device in &recipients {
+        sqlx::query(
+            "INSERT INTO device_cursors (device_id, conversation_id, last_seq) VALUES ($1, $2, $3)",
+        )
+        .bind(device)
+        .bind(conv)
+        .bind(seq)
+        .execute(&mut *tx)
+        .await?;
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO welcomes (device_id, conversation_id, join_seq, data) VALUES ($1, $2, $3, $4) RETURNING id",
+        )
+        .bind(device)
+        .bind(conv)
+        .bind(seq)
+        .bind(&welcome)
+        .fetch_one(&mut *tx)
+        .await?;
+        welcome_ids.push((*device, id));
+    }
+    tx.commit().await?;
+
+    st.hub.invalidate(conv);
+    notify(
+        &st,
+        &existing,
+        json!({ "t": "msg", "c": conv, "seq": seq, "k": 0, "d": B64.encode(&commit) }),
+    );
+    for (device, id) in welcome_ids {
+        notify(
+            &st,
+            &[device],
+            json!({ "t": "welcome", "id": id, "c": conv, "join_seq": seq, "d": B64.encode(&welcome) }),
+        );
+    }
+    notify(
+        &st,
+        &existing,
+        json!({ "t": "member", "c": conv, "u": name, "s": "invited" }),
+    );
+    Ok(Json(json!({ "seq": seq })))
+}
+
+#[derive(Deserialize)]
+pub struct RemoveMember {
+    commit: String,
+    base_seq: i64,
+}
+
+/// Remove a member from a group with an MLS Remove commit. The creator may remove anyone; any
+/// other joined member may remove someone who has left or declined (finishing their exit).
+pub async fn remove_member(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path((conv, who)): Path<(Uuid, String)>,
+    Json(b): Json<RemoveMember>,
+) -> ApiResult<Json<Value>> {
+    let me = caller(&st, &headers).await?;
+    let commit = b64d(&b.commit)?;
+    if commit.is_empty() || commit.len() > MAX_COMMIT_BYTES {
+        return Err(ApiError::BadRequest("invalid commit size"));
+    }
+    if !st.limiter.allow(
+        &format!("rmmem:{}", me.account),
+        120,
+        Duration::from_secs(3600),
+    ) {
+        return Err(ApiError::TooManyRequests);
+    }
+    let name = username::canonicalize(&who).map_err(|_| ApiError::NotFound("not a member"))?;
+    let target: Uuid = sqlx::query_scalar("SELECT id FROM accounts WHERE username = $1")
+        .bind(&name)
+        .fetch_optional(&st.db)
+        .await?
+        .ok_or(ApiError::NotFound("not a member"))?;
+    if target == me.account {
+        return Err(ApiError::BadRequest("use leave to leave a group"));
+    }
+
+    // Read before the change: these devices must hear about the removal even though their
+    // cursors are about to go.
+    let members = load_members(&st, conv).await?;
+
+    let mut tx = st.db.begin().await?;
+    let seq: i64 = sqlx::query_scalar(
+        "UPDATE conversations SET last_seq = last_seq + 1 WHERE id = $1 AND kind = 'group' RETURNING last_seq",
+    )
+    .bind(conv)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ApiError::NotFound("no such group"))?;
+    if account_state(&mut tx, conv, me.account).await?.as_deref() != Some("joined") {
+        return Err(ApiError::Forbidden("not a member of this conversation"));
+    }
+    let theirs = account_state(&mut tx, conv, target)
+        .await?
+        .ok_or(ApiError::NotFound("not a member"))?;
+    if theirs == "removed" {
+        return Err(ApiError::Conflict("already removed"));
+    }
+    let creator: Option<Uuid> =
+        sqlx::query_scalar("SELECT creator_id FROM conversations WHERE id = $1")
+            .bind(conv)
+            .fetch_one(&mut *tx)
+            .await?;
+    if creator != Some(me.account) && !matches!(theirs.as_str(), "left" | "declined") {
+        return Err(ApiError::Forbidden(
+            "only the creator can remove a member who has not left",
+        ));
+    }
+    if newer_commits(&mut tx, conv, b.base_seq).await? > 0 {
+        return Err(ApiError::Conflict("conversation changed; sync and retry"));
+    }
+    let target_devices: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM devices WHERE account_id = $1")
+            .bind(target)
+            .fetch_all(&mut *tx)
+            .await?;
+
+    sqlx::query(
+        "UPDATE conversation_members SET state = 'removed' WHERE conversation_id = $1 AND account_id = $2",
+    )
+    .bind(conv)
+    .bind(target)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM device_cursors WHERE conversation_id = $1
+         AND device_id IN (SELECT id FROM devices WHERE account_id = $2)",
+    )
+    .bind(conv)
+    .bind(target)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM welcomes WHERE conversation_id = $1
+         AND device_id IN (SELECT id FROM devices WHERE account_id = $2)",
+    )
+    .bind(conv)
+    .bind(target)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO messages (conversation_id, seq, kind, data) VALUES ($1, $2, 0, $3)")
+        .bind(conv)
+        .bind(seq)
+        .bind(&commit)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    // The commit goes to the members who stay; the event goes to everyone, the removed
+    // account's devices included. Then the membership cache is dropped.
+    let stay: Vec<Uuid> = members
+        .iter()
+        .filter(|m| m.device != me.device && m.account != target)
+        .map(|m| m.device)
+        .collect();
+    notify(
+        &st,
+        &stay,
+        json!({ "t": "msg", "c": conv, "seq": seq, "k": 0, "d": B64.encode(&commit) }),
+    );
+    let mut everyone: Vec<Uuid> = members
+        .iter()
+        .filter(|m| m.device != me.device)
+        .map(|m| m.device)
+        .chain(target_devices)
+        .collect();
+    everyone.sort();
+    everyone.dedup();
+    notify(
+        &st,
+        &everyone,
+        json!({ "t": "member", "c": conv, "u": name, "s": "removed" }),
+    );
+    st.hub.invalidate(conv);
+    Ok(Json(json!({ "seq": seq })))
+}
+
+/// Leave a conversation (a group, or a 1:1 chat). The leaver's devices stop receiving it at once;
+/// their MLS leaves stay in the group until a remaining member removes them.
+pub async fn leave(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(conv): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    let me = caller(&st, &headers).await?;
+    let members = load_members(&st, conv).await?;
+    let name: String = sqlx::query_scalar("SELECT username FROM accounts WHERE id = $1")
+        .bind(me.account)
+        .fetch_one(&st.db)
+        .await?;
+
+    let mut tx = st.db.begin().await?;
+    let updated = sqlx::query(
+        "UPDATE conversation_members SET state = 'left'
+         WHERE conversation_id = $1 AND account_id = $2 AND state IN ('joined', 'invited')",
+    )
+    .bind(conv)
+    .bind(me.account)
+    .execute(&mut *tx)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(ApiError::NotFound("not a member of this conversation"));
+    }
+    sqlx::query(
+        "DELETE FROM device_cursors WHERE conversation_id = $1
+         AND device_id IN (SELECT id FROM devices WHERE account_id = $2)",
+    )
+    .bind(conv)
+    .bind(me.account)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM welcomes WHERE conversation_id = $1
+         AND device_id IN (SELECT id FROM devices WHERE account_id = $2)",
+    )
+    .bind(conv)
+    .bind(me.account)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let others: Vec<Uuid> = members
+        .iter()
+        .filter(|m| m.device != me.device)
+        .map(|m| m.device)
+        .collect();
+    notify(
+        &st,
+        &others,
+        json!({ "t": "member", "c": conv, "u": name, "s": "left" }),
+    );
+    st.hub.invalidate(conv);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// An account's membership state in a conversation, read inside a transaction.
+async fn account_state(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    conv: Uuid,
+    account: Uuid,
+) -> ApiResult<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT state FROM conversation_members WHERE conversation_id = $1 AND account_id = $2",
+    )
+    .bind(conv)
+    .bind(account)
+    .fetch_optional(&mut **tx)
+    .await?)
+}
+
+/// Someone who is no longer in a conversation (declined, left or removed).
+fn is_gone(state: &str) -> bool {
+    matches!(state, "declined" | "left" | "removed")
+}
+
+/// Commits logged after `base_seq`. Non-zero means the caller's view of the group is stale.
+async fn newer_commits(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    conv: Uuid,
+    base_seq: i64,
+) -> ApiResult<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT count(*) FROM messages WHERE conversation_id = $1 AND kind = 0 AND seq > $2",
+    )
+    .bind(conv)
+    .bind(base_seq)
+    .fetch_one(&mut **tx)
+    .await?)
 }
 
 pub async fn accept(
@@ -591,12 +1104,19 @@ pub async fn post_message(
     .bind(me.account)
     .fetch_all(&mut *tx)
     .await?;
-    if others.iter().any(|(s,)| s == "declined") {
+    // Nobody left to read it: every other person declined, left or was removed.
+    if !others.is_empty() && others.iter().all(|(s,)| is_gone(s)) {
         return Err(ApiError::Forbidden(
-            "the other person declined this conversation",
+            if others.iter().any(|(s,)| s == "declined") {
+                "the other person declined this conversation"
+            } else {
+                "nobody else is in this conversation"
+            },
         ));
     }
-    if b.kind == 1 && others.iter().any(|(s,)| s == "invited") {
+    // Until someone has joined, the sender may only send a few messages.
+    let someone_joined = others.iter().any(|(s,)| s == "joined");
+    if b.kind == 1 && !someone_joined && others.iter().any(|(s,)| s == "invited") {
         let sent: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM messages WHERE conversation_id = $1 AND kind = 1",
         )

@@ -418,39 +418,42 @@ pub fn typing_frames_roundtrip_between_members() {
     let key = alice.typing_key(GID).unwrap();
     let epoch = alice.epoch(GID).unwrap();
 
-    let frame = typing::seal(&key, epoch, GID, 7, "hello wor");
+    let frame = typing::seal(&key, epoch, GID, 7, typing::MODE_PREVIEW, 3, "hello wor");
     let opened = typing::open(&bob.typing_key(GID).unwrap(), GID, &frame).unwrap();
     assert_eq!(
-        (opened.seq, opened.epoch, opened.text.as_str()),
-        (7, epoch, "hello wor")
+        (opened.seq, opened.epoch, opened.text.as_str(), opened.leaf),
+        (7, epoch, "hello wor", 3)
     );
 
     // Not the plaintext, and a fresh nonce makes identical drafts encrypt differently.
     assert!(!frame.windows(5).any(|w| w == b"hello"));
-    assert_ne!(frame, typing::seal(&key, epoch, GID, 7, "hello wor"));
+    assert_ne!(
+        frame,
+        typing::seal(&key, epoch, GID, 7, typing::MODE_PREVIEW, 3, "hello wor")
+    );
 }
 
 pub fn typing_frames_are_padded_to_buckets() {
     let key = [5u8; 32];
     let sizes: Vec<usize> = ["", "a", "hello world", &"x".repeat(200)]
         .iter()
-        .map(|t| typing::seal(&key, 1, GID, 0, t).len())
+        .map(|t| typing::seal(&key, 1, GID, 0, typing::MODE_PREVIEW, 0, t).len())
         .collect();
     assert!(
         sizes.iter().all(|s| *s == sizes[0]),
         "same bucket => same length: {sizes:?}"
     );
-    let bigger = typing::seal(&key, 1, GID, 0, &"x".repeat(300)).len();
+    let bigger = typing::seal(&key, 1, GID, 0, typing::MODE_PREVIEW, 0, &"x".repeat(300)).len();
     assert!(bigger > sizes[0]);
     assert_eq!(
         bigger,
-        typing::seal(&key, 1, GID, 0, &"y".repeat(500)).len()
+        typing::seal(&key, 1, GID, 0, typing::MODE_PREVIEW, 0, &"y".repeat(400)).len()
     );
 }
 
 pub fn typing_frames_reject_tampering_wrong_key_and_wrong_conversation() {
     let key = [5u8; 32];
-    let frame = typing::seal(&key, 3, GID, 1, "secret draft");
+    let frame = typing::seal(&key, 3, GID, 1, typing::MODE_PREVIEW, 0, "secret draft");
     assert!(typing::open(&key, GID, &frame).is_ok());
     assert!(typing::open(&[6u8; 32], GID, &frame).is_err(), "wrong key");
     assert!(
@@ -473,7 +476,12 @@ pub fn typing_frames_reject_tampering_wrong_key_and_wrong_conversation() {
 pub fn typing_long_drafts_keep_the_tail_on_a_char_boundary() {
     let key = [5u8; 32];
     let long = format!("{}{}", "é".repeat(2000), "THE END");
-    let opened = typing::open(&key, GID, &typing::seal(&key, 1, GID, 0, &long)).unwrap();
+    let opened = typing::open(
+        &key,
+        GID,
+        &typing::seal(&key, 1, GID, 0, typing::MODE_PREVIEW, 0, &long),
+    )
+    .unwrap();
     assert!(opened.text.ends_with("THE END"));
     assert!(opened.text.len() <= typing::MAX_TEXT_BYTES);
     assert!(
@@ -535,13 +543,18 @@ pub fn api_end_to_end_chat_and_typing() {
 
     let frame = rpc(
         method::TYPING_SEAL,
-        &[&alice, GID, &9u64.to_le_bytes(), "typing…".as_bytes()],
+        &[&alice, GID, &9u64.to_le_bytes(), &[0], "typing…".as_bytes()],
     )
     .unwrap()
     .remove(0);
     let opened = rpc(method::TYPING_OPEN, &[&bob, GID, &frame]).unwrap();
     assert_eq!(opened[0], 9u64.to_le_bytes());
-    assert_eq!(opened[1], "typing…".as_bytes());
+    assert_eq!(opened[1], [0]);
+    assert_eq!(opened[2], "typing…".as_bytes());
+    assert_eq!(
+        opened[3], b"alice/web",
+        "the sender is authenticated by its signature"
+    );
 
     // Persist and restore through the API.
     let key = [3u8; 32];
@@ -697,4 +710,159 @@ pub fn api_password_login_through_the_byte_api() {
     )
     .unwrap();
     assert!(!out[1].is_empty(), "session key");
+}
+
+// ----- groups -----
+
+/// Alice creates a group of three: alice/phone, bob/laptop, carol/phone, all on one epoch.
+fn trio() -> (Device, Device, Device) {
+    let (alice, bob) = paired();
+    let carol = Device::new(b"carol/phone").unwrap();
+    let (commit, welcome) = alice
+        .add_members(GID, &[&carol.key_package().unwrap()])
+        .unwrap();
+    bob.apply_commit(GID, &commit).unwrap();
+    carol.join(&welcome).unwrap();
+    (alice, bob, carol)
+}
+
+pub fn group_roster_lists_every_device_with_its_leaf() {
+    let (alice, bob, carol) = trio();
+    for d in [&alice, &bob, &carol] {
+        let roster = d.roster(GID).unwrap();
+        assert_eq!(roster.len(), 3);
+        let ids: Vec<&[u8]> = roster.iter().map(|r| r.identity.as_slice()).collect();
+        assert!(ids.contains(&&b"alice/phone"[..]));
+        assert!(ids.contains(&&b"bob/laptop"[..]));
+        assert!(ids.contains(&&b"carol/phone"[..]));
+    }
+    assert_eq!(
+        alice.roster(GID).unwrap(),
+        bob.roster(GID).unwrap(),
+        "everyone sees the same roster"
+    );
+}
+
+pub fn group_typing_frames_carry_a_verified_sender() {
+    let (alice, bob, carol) = trio();
+    let frame = bob
+        .typing_seal(GID, 4, typing::MODE_PREVIEW, "hi all")
+        .unwrap();
+    for d in [&alice, &carol] {
+        let f = d.typing_open(GID, &frame).unwrap();
+        assert_eq!((f.seq, f.mode, f.text.as_str()), (4, 0, "hi all"));
+        assert_eq!(f.sender, b"bob/laptop");
+    }
+
+    // Indicator mode carries no text at all.
+    let frame = carol
+        .typing_seal(GID, 1, typing::MODE_INDICATOR, "secret")
+        .unwrap();
+    let f = alice.typing_open(GID, &frame).unwrap();
+    assert_eq!(
+        (f.mode, f.text.as_str(), f.sender.as_slice()),
+        (1, "", &b"carol/phone"[..])
+    );
+
+    // Every member holds the shared key, but only the real sender can sign: Carol cannot pass
+    // a frame off as Bob's by editing the leaf inside it, and a flipped bit anywhere fails.
+    let mut bad = bob.typing_seal(GID, 5, typing::MODE_PREVIEW, "x").unwrap();
+    *bad.last_mut().unwrap() ^= 1;
+    assert!(alice.typing_open(GID, &bad).is_err(), "bad signature");
+    let key = carol.typing_key(GID).unwrap();
+    let bob_leaf = alice
+        .roster(GID)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.identity == b"bob/laptop")
+        .unwrap()
+        .leaf;
+    let mut forged = typing::seal(
+        &key,
+        carol.epoch(GID).unwrap(),
+        GID,
+        9,
+        typing::MODE_PREVIEW,
+        bob_leaf,
+        "I am bob",
+    );
+    forged.extend([0u8; typing::SIG_LEN]);
+    assert!(alice.typing_open(GID, &forged).is_err(), "forged sender");
+}
+
+pub fn group_remove_member_cuts_them_off_from_later_epochs() {
+    let (alice, bob, carol) = trio();
+    let before = alice.epoch(GID).unwrap();
+
+    // Removing nobody in particular fails; removing yourself is not possible either.
+    assert!(alice.remove_members_staged(GID, &[b"nobody/"]).is_err());
+    assert!(alice.remove_members_staged(GID, &[b"alice/"]).is_err());
+
+    // Staged: nothing changes until confirmed.
+    let commit = alice.remove_members_staged(GID, &[b"carol/"]).unwrap();
+    assert_eq!(alice.epoch(GID).unwrap(), before);
+    alice.confirm_pending(GID).unwrap();
+    bob.apply_commit(GID, &commit).unwrap();
+    carol.apply_commit(GID, &commit).unwrap();
+
+    assert_eq!(alice.epoch(GID).unwrap(), before + 1);
+    assert_eq!(alice.roster(GID).unwrap().len(), 2);
+    assert!(!carol.is_active(GID).unwrap(), "carol is out");
+    assert!(
+        carol.typing_key(GID).is_err(),
+        "carol cannot derive the new typing key"
+    );
+    let secret = |d: &Device| d.export_secret(GID, "call", b"", 32);
+    assert_eq!(secret(&alice).unwrap(), secret(&bob).unwrap());
+    assert!(secret(&carol).is_err(), "nor the new call key");
+
+    let ct = alice.encrypt(GID, b"carol must not read this").unwrap();
+    assert_eq!(
+        bob.decrypt(GID, &ct).unwrap().plaintext,
+        b"carol must not read this"
+    );
+    assert!(carol.decrypt(GID, &ct).is_err());
+}
+
+pub fn group_remove_all_devices_of_one_account_in_one_commit() {
+    let (alice, bob) = paired();
+    let bob_tablet = Device::new(b"bob/tablet").unwrap();
+    let (commit, welcome) = alice
+        .add_members(GID, &[&bob_tablet.key_package().unwrap()])
+        .unwrap();
+    bob.apply_commit(GID, &commit).unwrap();
+    bob_tablet.join(&welcome).unwrap();
+    assert_eq!(alice.roster(GID).unwrap().len(), 3);
+
+    let commit = alice.remove_members_staged(GID, &[b"bob/"]).unwrap();
+    alice.confirm_pending(GID).unwrap();
+    assert_eq!(
+        alice.roster(GID).unwrap().len(),
+        1,
+        "both of bob's devices are gone"
+    );
+    bob.apply_commit(GID, &commit).unwrap();
+    bob_tablet.apply_commit(GID, &commit).unwrap();
+    assert!(!bob.is_active(GID).unwrap() && !bob_tablet.is_active(GID).unwrap());
+}
+
+pub fn group_exporter_secrets_match_per_label_and_epoch() {
+    let (alice, bob, carol) = trio();
+    let s = |d: &Device, label: &str| d.export_secret(GID, label, b"ctx", 32).unwrap();
+    assert_eq!(
+        s(&alice, "yappitron call v1"),
+        s(&carol, "yappitron call v1")
+    );
+    assert_ne!(s(&alice, "yappitron call v1"), s(&alice, "other label"));
+    assert_ne!(
+        alice.export_secret(GID, "x", b"a", 32).unwrap(),
+        alice.export_secret(GID, "x", b"b", 32).unwrap()
+    );
+    let dave = Device::new(b"dave/phone").unwrap();
+    let old = s(&bob, "yappitron call v1");
+    let (commit, _w) = alice
+        .add_members(GID, &[&dave.key_package().unwrap()])
+        .unwrap();
+    bob.apply_commit(GID, &commit).unwrap();
+    assert_ne!(old, s(&bob, "yappitron call v1"), "rotates with membership");
 }

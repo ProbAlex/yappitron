@@ -6,6 +6,8 @@ import '../state/app_state.dart';
 import '../state/models.dart';
 import 'attachments.dart';
 import 'format.dart';
+import 'settings/chat_settings_sheet.dart';
+import 'strings/settings.dart';
 import 'home_screen.dart' show isTouchPlatform;
 
 class ChatScreen extends StatefulWidget {
@@ -102,6 +104,13 @@ class _ChatScreenState extends State<ChatScreen> {
                     Switch(value: c.liveTyping, onChanged: (v) => app.setLiveTyping(c, v)),
                   ],
                 ),
+              ),
+              PopupMenuButton<String>(
+                tooltip: 'Chat menu',
+                onSelected: (v) {
+                  if (v == 'chat-settings') showChatSettingsSheet(context, app, c);
+                },
+                itemBuilder: (_) => const [PopupMenuItem(value: 'chat-settings', child: Text(SettingsStrings.chatSettingsMenu))],
               ),
             ],
           ),

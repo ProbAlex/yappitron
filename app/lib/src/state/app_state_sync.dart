@@ -115,6 +115,7 @@ extension YapAppSync on YapApp {
   /// Reconcile with the server: new conversations, pending welcomes, missed messages, history.
   Future<void> _refresh() async {
     if (_device == null || _deviceState != DeviceState.approved || _histKey == null) return;
+    unawaited(_pullSettings()); // synced settings are checked on every (re)connect
     try {
       for (final w in await api.welcomes()) {
         await _handleWelcome(w.id, w.conversationId, w.data, w.joinSeq);
@@ -222,7 +223,9 @@ extension YapAppSync on YapApp {
         final j = jsonDecode(utf8.decode(out.plaintext)) as Map<String, dynamic>;
         // MLS authenticates who sent this. A message from another device of this account is
         // ours, even though this device did not write it.
-        final mine = out.sender.split('/').first == username;
+        final who = out.sender.split('/').first;
+        final mine = who == username;
+        final ctl = j['ctl'] is String ? j['ctl'] as String : null;
         final m = ChatMessage(
           seq: e.seq,
           mine: mine,
@@ -230,13 +233,19 @@ extension YapAppSync on YapApp {
           text: j['body'] as String,
           attachments: Attachment.listFromJson(j['att']).take(maxAttachmentsPerMessage).toList(),
           previews: LinkPreview.listFromJson(j['pv']).take(3).toList(),
+          sender: who,
+          ctl: ctl,
+          data: j['cd'] is Map ? Map<String, dynamic>.from(j['cd'] as Map) : null,
         );
-        if (!c.hasSeq(e.seq)) {
+        // Control messages (receipts, group name, timers) change state; only `sys` lines are shown.
+        if ((ctl == null || m.isSystem) && !c.hasSeq(e.seq)) {
           c.addMessage(m);
-          if (!mine && openConversationId != c.id) c.unread++;
+          if (!mine && ctl == null && openConversationId != c.id && !c.chat.muted) c.unread++;
         }
-        _archiveQueue.add((conv: c.id, message: m));
-        if (!mine) c.liveDraft = null;
+        if (ctl != null) _applyControl(c, m);
+        // Receipts are never archived: they only matter while the people involved are around.
+        if (ctl != 'rcpt') _archiveQueue.add((conv: c.id, message: m));
+        if (!mine && ctl == null) c.typers.remove(who);
       } on CoreException catch (ex) {
         if (!ex.isOwnMessage) {
           c.addMessage(ChatMessage(

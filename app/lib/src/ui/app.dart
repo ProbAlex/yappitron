@@ -6,6 +6,7 @@ import 'auth_layout.dart';
 import 'auth_screen.dart';
 import 'home_screen.dart';
 import 'link_screen.dart';
+import 'settings/app_lock.dart';
 import 'strings/auth.dart';
 import 'theme/theme.dart';
 
@@ -44,6 +45,20 @@ class YapRoot extends StatelessWidget {
       themeMode: themeModeFor(app?.settings.theme ?? ThemePreference.system),
       theme: _lightTheme,
       darkTheme: _darkTheme,
+      // Text size and reduced motion apply to the whole app, pushed pages included. The app's own
+      // scale multiplies the system one. The lock sits above the navigator, so it covers every page.
+      builder: app == null
+          ? null
+          : (context, child) {
+              final mq = MediaQuery.of(context);
+              return MediaQuery(
+                data: mq.copyWith(
+                  textScaler: TextScaler.linear(mq.textScaler.scale(1) * app.settings.textScale),
+                  disableAnimations: mq.disableAnimations || app.settings.reduceMotion,
+                ),
+                child: AppLockGate(app: app, child: child ?? const SizedBox.shrink()),
+              );
+            },
       home: app == null
           ? _StartupFailure(error: startupError)
           : switch (app.phase) {
