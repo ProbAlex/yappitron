@@ -248,11 +248,7 @@ jobs:
       - name: Run the calls stage
         env:
           YAP_SLOT: "0"
-        run: |
-          cargo build -p yap-wasm --target wasm32-unknown-unknown --release
-          wasm-bindgen --target web --no-typescript --out-dir app/web/yap_wasm target/wasm32-unknown-unknown/release/yap_wasm.wasm
-          scripts/fetch-web-fonts.sh
-          scripts/check.sh calls
+        run: scripts/check.sh web calls
       - name: Upload Playwright traces and screenshots
         if: failure()
         uses: actions/upload-artifact@v4
