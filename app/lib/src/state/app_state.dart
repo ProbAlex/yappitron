@@ -11,6 +11,8 @@ import '../api/api_client.dart';
 import '../api/realtime.dart';
 import '../calls/call_keys.dart';
 import '../calls/call_media.dart';
+import '../audio/voice_limits.dart';
+import '../audio/voice_recorder.dart';
 import '../calls/livekit_media.dart';
 import '../core/codec.dart';
 import '../core/yap_core.dart';
@@ -18,6 +20,7 @@ import '../data/local_store.dart';
 import '../ui/strings/calls.dart';
 import '../ui/strings/settings.dart';
 import '../ui/strings/timer.dart';
+import '../ui/strings/voice.dart';
 import 'ids.dart';
 import 'image_size.dart';
 import 'links.dart';
@@ -43,6 +46,7 @@ part 'app_state_calls.dart';
 part 'app_state_groups.dart';
 part 'app_state_settings.dart';
 part 'app_state_receipts.dart';
+part 'app_state_voice.dart';
 
 /// Largest file that can be sent (the server enforces its own limit too).
 const maxAttachmentBytes = 100 * 1024 * 1024;
