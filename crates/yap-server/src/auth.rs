@@ -205,10 +205,12 @@ async fn verify_code(
     const INVALID: ApiError = ApiError::BadRequest("invalid or expired code");
 
     let ip = client_ip(headers);
-    if !st
-        .limiter
-        .allow(&format!("verify-ip:{ip}"), 30, Duration::from_secs(3600))
-    {
+    if !st.limiter.allow(
+        &format!("verify-ip:{ip}"),
+        // Three tries per code requested (30 an hour by default).
+        st.code_limit_per_ip.saturating_mul(3),
+        Duration::from_secs(3600),
+    ) {
         return Err(ApiError::TooManyRequests);
     }
     let email = Secrets::normalize_email(email_in).ok_or(INVALID)?;
