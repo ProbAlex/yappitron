@@ -198,7 +198,7 @@ then the base sequence. The caller must be `joined`.
 | Request | Response |
 |---|---|
 | `GET /api/v1/account/privacy` | `{allow_requests, allow_groups}`, each `everyone` or `nobody` |
-| `PUT /api/v1/account/privacy` `{allow_requests, allow_groups}` | `204`; any other value is `400`. Stored now; new requests and group invitations are not yet checked against these flags |
+| `PUT /api/v1/account/privacy` `{allow_requests, allow_groups}` | `204`; any other value is `400`. A new request (`allow_requests`) or group invitation (`allow_groups`) toward an account set to `nobody` is refused with `403 "this person can't be added"`, the same answer as for a block |
 | `GET /api/v1/blocks` | `{blocked:[username]}` |
 | `PUT /api/v1/blocks/{username}` | `204`, idempotent. `404` unknown user, `400` yourself or more than 500 blocks. Also declines every request you are waiting on from that account, exactly as `decline` does (the other side sees `declined`, the same as a decline) |
 | `DELETE /api/v1/blocks/{username}` | `204`; `404` unknown user |
@@ -253,6 +253,40 @@ See [MEDIA.md](MEDIA.md) for the design.
 - `POST /api/v1/link-preview` `{url}` -> `{url, title, description, site, image?: {mime, data}}`
   (`data` base64url). 400 with a plain reason if the page cannot be previewed; 404 if disabled.
 
+## Calls (LiveKit SFU, only when `YAP_CALLS=on`)
+
+Group calls use a self-hosted LiveKit SFU that forwards media the clients have encrypted with keys
+from their MLS group. The gateway mints the join tokens and proxies the SFU's signalling on its own
+origin, so the web app's `connect-src 'self'` holds. Media goes straight to the SFU's UDP and TCP
+ports. Operator setup: [deploy/home/README.md](../deploy/home/README.md). The verified LiveKit
+behaviour: [spikes/calls.md](spikes/calls.md).
+
+- `GET /api/v1/calls/config` -> `{enabled, max_participants: 10}` (needs a session).
+- `POST /api/v1/conversations/{id}/call` with `{call_id}` -> `{token, room, identity, url}`.
+  - `call_id` is 16 to 32 random bytes, base64url. The caller picks it and the members share it
+    inside the encrypted conversation: the server never sees it in plaintext.
+  - `room` = base64url(HMAC-SHA256(a key derived from the server secret, conversation id || call_id)).
+    Every member who uses the same `call_id` gets the same room. The SFU never sees a conversation
+    id, and a room name cannot be linked to a conversation without the server secret.
+  - `identity` = the caller's device id. `token` is an HS256 LiveKit access token: `iss` is
+    `YAP_LIVEKIT_KEY`, `sub` is the identity, `nbf` now minus 10 s, `exp` now plus 10 min, and the
+    grant is `video: {room, roomJoin: true, canPublish: true, canSubscribe: true,
+    canPublishData: false}`. There is no name and no metadata.
+  - `url` is `"/"`, the origin root. The LiveKit SDK appends `/rtc/v1` (or `/rtc`) itself, so
+    `"/rtc"` would make it request `/rtc/rtc/v1`.
+  - 404 when calls are off. 401 without a session. 403 for a pending (unapproved) device, for a
+    device that is not an MLS member of the conversation, and for an account that is only invited
+    or has left. 400 for a bad body or `call_id`. 429 after 60 tokens per account per hour.
+  - Room size is enforced by the SFU (`room.max_participants: 10`). That setting is not yet tested
+    with an 11th join.
+- `GET /rtc` and `GET /rtc/v1` (WebSocket), `GET /rtc/validate` and `GET /rtc/v1/validate`: the
+  SFU's signalling, relayed to the same path upstream with the query string unchanged. The
+  gateway does not read the token: web clients send it in the `access_token` query parameter,
+  native clients as `Authorization: Bearer <token>`, and both are forwarded unchanged. A rejected upgrade or validation keeps the SFU's status and
+  body (for example 401 or 403). Messages and frames are capped at 1 MiB. 404 when calls are off.
+  `/rtc/v1` is the path the v1 SDK tries first.
+- Nothing about calls is persisted. The token counters are in memory.
+
 ## Other
 
 - `GET /api/v1/me` -> `{username}` (needs a session)
@@ -262,4 +296,4 @@ See [MEDIA.md](MEDIA.md) for the design.
 
 Per account: id, username, an HMAC of the email, the OPAQUE record, the two privacy flags, the list of accounts it has blocked (pairs of account ids: the server knows who blocked whom), and its synced settings as ciphertext with a version number. Per device: a label and
 its pending key packages. Per conversation: members and the encrypted log. Per attachment: a random id, its conversation, the uploading account and its size (the encrypted file itself is on disk). No plaintext email,
-no IP address, no creation/login/message timestamps, no message sender. See [THREAT_MODEL.md](THREAT_MODEL.md).
+no IP address, no creation/login/message timestamps, no message sender. Calls add nothing to this list: no call is recorded. See [THREAT_MODEL.md](THREAT_MODEL.md).

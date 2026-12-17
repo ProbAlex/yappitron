@@ -1,0 +1,6 @@
+<!-- Add to ios/Runner/Runner.entitlements AND to the broadcast extension's entitlements file.
+     The group id must equal RTCAppGroupIdentifier in Info.plist. Requires the App Group capability in Xcode. -->
+<key>com.apple.security.application-groups</key>
+<array>
+	<string>group.app.yappitron.ios</string>
+</array>
