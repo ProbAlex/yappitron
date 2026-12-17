@@ -432,16 +432,19 @@ a no-op when unconfigured.
 
 | Branch | What | Status |
 |:--|:--|:--|
-| `fix/iphone-media` | M0: HEIC and large photos, silent failures, Diagnostics, WebKit lane | built, in final verification |
+| `fix/iphone-media` | M0: HEIC and large photos, silent failures, Diagnostics, WebKit lane | merged; shipped to production on 2026-12-17 (web files only, from `release/m0-iphone-media`) |
 | `feature/design-v2` | design system rewrite, tokens, font, palettes, shared widgets, boot screen | merged |
 | `feature/push-server` | push tables, VAPID, Web Push and FCM senders, routes | merged |
 | `feature/user-lookup` | `GET /users/{username}` | merged |
 | `feature/messages-core` | retract, react, edit, reply, undo send (state only) | merged |
 | `feature/chats-core` | delete chat, mute until, pin, mark unread, block state (state only) | merged |
-| `feature/voice-core` | recorder and player layers, voice attachment, wave peaks (no screens) | built, in final verification |
-| `feature/shell-home` | chats header, compose button, filters, rows, swipe actions | in progress |
-| `feature/shell-settings` | settings, appearance, sign-in and sign-up, devices | in progress |
-| `feature/shell-calls` | call screens | in progress |
+| `feature/shell-settings` | settings, appearance, sign-in and sign-up, devices | merged |
+| `feature/shell-calls` | call screens | merged |
+| `feature/shell-home` | chats header, compose button, filters, rows, swipe actions | merged |
+| `feature/voice-core` | recorder and player layers, voice attachment, wave peaks (no screens) | in final verification |
 | `feature/push-client` | service worker, Web Push and FCM client, settings section | in progress |
-| `feature/shell-chat` | chat screen, composer, bubbles, ghost bubble, media cards | waits for iphone-media |
-| later | action menu, new-message sheet, voice UI, extras (search, gallery, invite links), polish, deploy | not started |
+| `feature/shell-chat` | chat screen, composer, bubbles, ghost bubble | in progress |
+| `feature/shell-media` | media cards, link cards, viewer, receipts | in progress |
+| `feature/new-message` | iMessage-style New message sheet | in progress |
+| `feature/action-menu` | long-press menu component, chat and people actions, delete for me | in progress |
+| later | message menu (needs shell-chat), voice UI, extras (search, gallery, invite links), polish, deploy | not started |
