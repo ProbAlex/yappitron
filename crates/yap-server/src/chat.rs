@@ -1058,6 +1058,10 @@ pub struct PostMessage {
     /// 0 = MLS commit, 1 = application message.
     kind: i16,
     data: String,
+    /// Ask for a push to the other members' devices that are offline (see `push`). Clients set
+    /// it for ordinary messages and leave it false for control messages.
+    #[serde(default)]
+    notify: bool,
 }
 
 pub async fn post_message(
@@ -1152,6 +1156,9 @@ pub async fn post_message(
         .map(|m| m.device)
         .collect();
     st.hub.send_to(&recipients, &msg);
+    if b.notify {
+        crate::push::spawn_message(&st, id, me.account);
+    }
     Ok(Json(json!({ "seq": seq })))
 }
 

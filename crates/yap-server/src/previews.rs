@@ -83,8 +83,8 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
 }
 
 /// Resolves names but returns only public addresses (see the module docs).
-struct PublicOnly {
-    allow_private: bool,
+pub(crate) struct PublicOnly {
+    pub(crate) allow_private: bool,
 }
 
 impl Resolve for PublicOnly {
@@ -104,8 +104,25 @@ impl Resolve for PublicOnly {
     }
 }
 
+/// An HTTP client that reaches only public addresses, with the same resolver the link previews use.
+/// Used by the push sender (`allow_private` is for tests only).
+pub(crate) fn guarded_client(
+    allow_private: bool,
+    redirect: Policy,
+    timeout: Duration,
+) -> reqwest::Client {
+    reqwest::Client::builder()
+        .dns_resolver(std::sync::Arc::new(PublicOnly { allow_private }))
+        .redirect(redirect)
+        .timeout(timeout)
+        .connect_timeout(Duration::from_secs(4))
+        .no_proxy()
+        .build()
+        .expect("http client")
+}
+
 /// Is this URL one we are willing to fetch at all? (Scheme, port, credentials, IP literals.)
-fn check_url(url: &Url, allow_private: bool) -> Result<(), &'static str> {
+pub(crate) fn check_url(url: &Url, allow_private: bool) -> Result<(), &'static str> {
     if !matches!(url.scheme(), "http" | "https") {
         return Err("only http and https links can be previewed");
     }

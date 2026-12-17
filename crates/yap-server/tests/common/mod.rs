@@ -27,6 +27,7 @@ use yap_core::mls::Device;
 use yap_server::blobs::BlobStore;
 use yap_server::mail::MemoryMailer;
 use yap_server::previews::LinkFetcher;
+use yap_server::push::PushOptions;
 use yap_server::{AppState, migrate, router};
 
 pub const SERVER_ID: &[u8] = b"yap.test";
@@ -39,12 +40,21 @@ pub struct Harness {
 }
 
 pub async fn harness() -> Option<Harness> {
-    harness_with(None, None, None).await
+    harness_with(None, None, None, None).await
+}
+
+/// A harness with push on: Web Push may reach a fake service on localhost, and `fcm` is the native
+/// sender (pointed at a fake FCM). Calls too, when `calls` is given.
+pub async fn push_harness(
+    push: PushOptions,
+    calls: Option<yap_server::calls::Calls>,
+) -> Option<Harness> {
+    harness_with(None, None, calls, Some(push)).await
 }
 
 /// A harness with link previews on. `fetcher` decides what it may reach.
 pub async fn link_harness(fetcher: LinkFetcher) -> Option<Harness> {
-    harness_with(None, Some(fetcher), None).await
+    harness_with(None, Some(fetcher), None, None).await
 }
 
 /// A harness with encrypted attachments on: files go to a fresh temp dir, with the given
@@ -56,7 +66,13 @@ pub async fn blob_harness(max: u64, quota: u64) -> Option<Harness> {
 /// Like `blob_harness`, and also returns the directory the files are stored in.
 pub async fn blob_harness_dir(max: u64, quota: u64) -> Option<(Harness, std::path::PathBuf)> {
     let dir = std::env::temp_dir().join(unique("yap-blobs-"));
-    let h = harness_with(Some(BlobStore::new(dir.clone(), max, quota)), None, None).await?;
+    let h = harness_with(
+        Some(BlobStore::new(dir.clone(), max, quota)),
+        None,
+        None,
+        None,
+    )
+    .await?;
     Some((h, dir))
 }
 
@@ -72,13 +88,14 @@ pub async fn calls_harness_keys(upstream: &str, key: &str, secret: &str) -> Opti
         secret: secret.into(),
         internal: url::Url::parse(upstream).expect("upstream url"),
     };
-    harness_with(None, None, Some(yap_server::calls::Calls::new(&cfg))).await
+    harness_with(None, None, Some(yap_server::calls::Calls::new(&cfg)), None).await
 }
 
 async fn harness_with(
     blobs: Option<BlobStore>,
     links: Option<LinkFetcher>,
     calls: Option<yap_server::calls::Calls>,
+    push: Option<PushOptions>,
 ) -> Option<Harness> {
     let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
         eprintln!("SKIPPED: set TEST_DATABASE_URL to run server integration tests");
@@ -102,6 +119,9 @@ async fn harness_with(
     }
     if let Some(c) = calls {
         state = state.with_calls(c);
+    }
+    if let Some(p) = push {
+        state = state.with_push(p);
     }
     Some(Harness {
         app: router(state),
