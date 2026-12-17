@@ -7,13 +7,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../state/diagnostics.dart';
 import '../strings/settings.dart';
 import '../theme/theme.dart';
+import 'settings_group.dart';
 
 class DiagnosticsScreen extends StatelessWidget {
   const DiagnosticsScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final muted = context.yap.textMuted;
     return Scaffold(
       appBar: AppBar(
         title: const Text(SettingsStrings.diagnosticsTitle),
@@ -34,20 +34,21 @@ class DiagnosticsScreen extends StatelessWidget {
         builder: (context, _) {
           final events = diagnostics.events;
           return ListView(
-            padding: const EdgeInsets.all(YapSpace.lg),
+            padding: const EdgeInsets.only(bottom: YapSpace.xxxl),
             children: [
-              Text(SettingsStrings.diagnosticsIntro, style: TextStyle(color: muted)),
-              const SizedBox(height: YapSpace.md),
-              if (events.isEmpty)
-                Text(SettingsStrings.diagnosticsEmpty)
-              else
-                for (final e in events)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: Text(e.message),
-                    subtitle: Text('${_clock(e.time)}  ${e.area}  ${e.code}', style: TextStyle(color: muted)),
-                  ),
+              SettingsGroup(
+                footer: SettingsStrings.diagnosticsIntro,
+                children: events.isEmpty
+                    ? [SettingsRow(title: SettingsStrings.diagnosticsEmpty, tone: SettingsTone.muted)]
+                    : [
+                        for (final e in events)
+                          SettingsRow(
+                            title: e.message,
+                            subtitle: '${_clock(e.time)}  ${e.area}  ${e.code}',
+                            tone: SettingsTone.muted,
+                          ),
+                      ],
+              ),
             ],
           );
         },

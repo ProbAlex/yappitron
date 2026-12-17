@@ -279,6 +279,8 @@ class _AuthViewState extends State<AuthView> {
           children: [
             const YapWordmark(tagline: AuthStrings.tagline),
             const SizedBox(height: YapSpace.xl),
+            const AuthGhostDemo(),
+            const SizedBox(height: YapSpace.xl),
             if (widget.appNotice != null) ...[
               NoticeBanner(message: widget.appNotice!),
               const SizedBox(height: YapSpace.lg),

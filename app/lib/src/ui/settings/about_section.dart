@@ -5,36 +5,46 @@ import 'package:material_ui/material_ui.dart';
 import '../../state/app_state.dart';
 import '../strings/settings.dart';
 import '../theme/theme.dart';
-import '../theme/widgets.dart';
 import 'diagnostics_screen.dart';
+import 'settings_group.dart';
 import 'settings_widgets.dart';
 
 /// Keep in step with `version:` in app/pubspec.yaml.
 const yappVersion = '1.0.0';
 
 class AboutSection extends StatelessWidget {
-  const AboutSection({super.key, required this.app});
+  const AboutSection({super.key, required this.app, this.largeTitle});
   final YapApp app;
+  final String? largeTitle;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = context.yap.textMuted;
-    return SettingsList(children: [
-      YapSettingsTile(title: SettingsStrings.versionLabel, subtitle: yappVersion, icon: Icons.info_outline),
-      YapSettingsTile(
-        title: SettingsStrings.diagnosticsTitle,
-        subtitle: SettingsStrings.diagnosticsHelp,
-        icon: Icons.bug_report_outlined,
-        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const DiagnosticsScreen())),
+    return SettingsList(largeTitle: largeTitle, children: [
+      SettingsGroup(
+        footer: SettingsStrings.aboutFooter,
+        children: [
+          SettingsRow(
+            title: SettingsStrings.versionLabel,
+            subtitle: yappVersion,
+            icon: Icons.info_outline,
+            tone: SettingsTone.muted,
+          ),
+          SettingsRow(
+            title: SettingsStrings.diagnosticsTitle,
+            subtitle: SettingsStrings.diagnosticsHelp,
+            icon: Icons.bug_report_outlined,
+            tone: SettingsTone.muted,
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const DiagnosticsScreen())),
+          ),
+        ],
       ),
-      const YapSectionHeader(title: SettingsStrings.seesTitle),
-      for (final line in SettingsStrings.seesList) _Bullet(line),
-      const YapSectionHeader(title: SettingsStrings.cannotSeeTitle),
-      for (final line in SettingsStrings.cannotSeeList) _Bullet(line),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(YapSpace.lg, YapSpace.lg, YapSpace.lg, 0),
-        child: Text(SettingsStrings.aboutFooter, style: theme.textTheme.bodySmall?.copyWith(color: muted)),
+      SettingsGroup(
+        header: SettingsStrings.seesTitle,
+        children: [for (final line in SettingsStrings.seesList) _Bullet(line)],
+      ),
+      SettingsGroup(
+        header: SettingsStrings.cannotSeeTitle,
+        children: [for (final line in SettingsStrings.cannotSeeList) _Bullet(line)],
       ),
     ]);
   }
@@ -47,7 +57,7 @@ class _Bullet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(YapSpace.lg, YapSpace.xs, YapSpace.lg, YapSpace.xs),
+      padding: const EdgeInsets.fromLTRB(YapSpace.lg, YapSpace.md, YapSpace.lg, YapSpace.md),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -56,7 +66,7 @@ class _Bullet extends StatelessWidget {
             child: Text('•', style: TextStyle(color: context.yap.textMuted)),
           ),
           const SizedBox(width: YapSpace.sm),
-          Expanded(child: Text(text)),
+          Expanded(child: Text(text, style: Theme.of(context).textTheme.bodyLarge)),
         ],
       ),
     );
