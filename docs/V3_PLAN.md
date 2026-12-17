@@ -165,6 +165,15 @@ but cannot replace your phone. Fixtures: JPEG, PNG, WebP, HEIC, a 12 MP photo, M
   level bars, indicator shows "recording a voice message", off shows nothing. It needs one new state in
   the signed typing frames in `yap-core`.
 
+**Voice (what shipped, branch `feature/voice-core`, Phase A: no screens).**
+
+- *Shipped:* the attachment fields of 10.2 (`kd`, `du`, `pk`), tolerant parsing and clamping; `app/lib/src/audio/` with the pure interfaces (`VoiceRecorder`, `VoicePlayer`, `VoiceClip`, `VoiceError`), the peak maths (`peaks.dart`), the recording format order (`pickRecorderMime`), the browser recorder and player (MediaRecorder, AnalyserNode, Wake Lock, an `<audio>` element on a blob URL) and the native ones (`record`: AAC in m4a, mono, 32 kbps, 44.1 kHz; `audioplayers` from bytes); state in `app_state_voice.dart` (`sendVoice`, `loadVoice`, `isPlayed`, `markPlayed`, `nextUnplayedVoice`), with the played set kept in the sealed conversation record.
+- *Limits enforced:* at least 1 s, at most 5 minutes and 8 MB, checked before any request. The recorders stop at 5 minutes by themselves.
+- *Contract additions:* `VoicePlayer.load` takes an optional `knownDuration` (Chrome writes WebM without a length, so the element reports infinity). A message's own played state counts as played.
+- *Not in this milestone:* the composer gesture, the recorder strip and the player widget (Phase B).
+- *Verified by tests:* peaks (short, long, silence, rounding), attachment JSON round trip and old-shape tolerance, limits, the format order for Safari-like and Chrome-like tables, the played rules, and `sendVoice` through the real core over FFI, including the e2e test against a gateway when it is run.
+- *Unverified:* real microphones and speakers in any browser, iOS Safari recording and playback (the reason Option B needs a check on a phone), the native recorder and player on any device, the Wake Lock effect, and WebM durations in Chrome. None of these ran in this environment.
+
 ### 4.3 Menus, delete, mute and block
 
 One component, `YapActionMenu`. On a phone a long-press lifts the target and blurs the rest, with a haptic
