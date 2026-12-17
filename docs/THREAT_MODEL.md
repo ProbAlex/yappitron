@@ -88,6 +88,27 @@ See [CALLS.md](CALLS.md) for the flow.
 - **The SFU can see who is speaking.** Frame encryption does not cover the audio-level header extension, so the SFU sees speaking activity. This follows from the design; the browser suite does not test it.
 - **Browser state.** A call's keys live only in memory for the length of the call. Nothing about a call is written to local storage, and a ring is never stored.
 
+## Photos and location data (sent by the person, before encryption)
+
+- **The web app redraws each photo before it is sent.** The browser decodes the photo, draws it on a
+  canvas and encodes it again: JPEG at quality 0.85, or PNG when the picture has transparency. That
+  drops every metadata block (location, camera and lens, capture times, comments, embedded thumbnails)
+  and applies the picture's orientation. Standard scales the long edge to 2560 px; Original keeps the
+  size (on the web it is scaled down only above about 16 million pixels, the largest canvas Safari can
+  make). Only the re-encoded copy is encrypted and uploaded.
+- **HEIC, HEIF, AVIF and TIFF photos** are converted the same way, whatever the quality setting. A photo
+  the browser cannot read is not sent: the app says so, and nothing is uploaded.
+- **The native apps** remove metadata from JPEG, PNG, WebP and GIF files by their bytes (see
+  `strip_metadata.dart`). They refuse HEIC, HEIF, AVIF and TIFF, whose metadata they cannot remove.
+- **The setting "Remove location and camera details from photos" still applies** on the native apps.
+  Off, JPEG, PNG and WebP are sent unchanged there. On the web they are sent unchanged only at Original
+  quality with the setting off; a photo that must be converted (HEIC and the like) is always converted,
+  and a photo is still scaled on Standard quality.
+- **Videos are not changed.** Any location data a video holds is sent as it is.
+- **Diagnostics stay on the device.** The Diagnostics screen (Settings, About) keeps the last 50 events
+  in memory, with a short code and a short message: never message text, file names, usernames,
+  conversation ids or keys. Nothing is sent to the server.
+
 ## Known limits
 
 - **Web client**: the server delivers the JavaScript, so a compromised server could ship malicious code. Mitigations: strict CSP, self-hosted assets, published source.
