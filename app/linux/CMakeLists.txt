@@ -34,6 +34,10 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     "Debug" "Profile" "Release")
 endif()
 
+# flutter_webrtc 1.7.0 (pulled in by the calls) has an unused static that clang rejects under the
+# plugin-wide -Wall -Werror. Remove when upstream fixes it (see docs/spikes/calls.md).
+add_compile_options(-Wno-error=unused-but-set-global)
+
 # Compilation settings that should be applied to most targets.
 #
 # Be cautious about adding new options here, as plugins use this function by
