@@ -269,7 +269,8 @@ test('a photo and a file are sent through the browser, shown inline / downloadab
     await (await chooser).setFiles({ name, mimeType, buffer });
     await expect(page.getByText(`Send to`).first()).toBeVisible();
     await expect(page.getByText(name).first()).toBeVisible();
-    await page.getByRole('textbox', { name: 'Caption (optional)' }).fill(caption);
+    // Typed through the keyboard: Playwright's fill() sets the DOM input directly, and Flutter drops that.
+    await fill(page, 'Caption (optional)', caption);
     await button(page, 'Send').click();
   }
 

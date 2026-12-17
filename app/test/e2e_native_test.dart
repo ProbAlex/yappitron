@@ -514,7 +514,7 @@ void main() {
           final raw = target.readAsBytesSync();
           raw[raw.length - 3] ^= 1;
           target.writeAsBytesSync(raw);
-          await expectLater(alice.loadAttachment(a.messages.last.attachments.single), throwsA(isA<ApiException>()));
+          await expectLater(() => alice.loadAttachment(a.messages.last.attachments.single), throwsA(isA<ApiException>()));
         }
 
         // Someone who is not in the conversation cannot download it.
