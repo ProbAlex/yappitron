@@ -24,8 +24,9 @@ class _NotificationsSectionState extends State<NotificationsSection> {
   @override
   void initState() {
     super.initState();
-    // The server config is loaded at sign-in; ask again only if that did not happen.
-    if (!widget.app.push.configLoaded) unawaited(widget.app.pushRefresh());
+    // The server config is loaded at sign-in; ask again only if that did not happen. The permission
+    // can change in the browser at any time, so it is read on every open.
+    unawaited(widget.app.push.configLoaded ? widget.app.pushRefreshPermission() : widget.app.pushRefresh());
   }
 
   /// Called straight from the switch: enablePush must start before any await here.

@@ -13,6 +13,10 @@ import { AddressInfo } from 'node:net';
 
 import { PASSWORD, emailFor, codeFor, fill, button, signup } from './helpers';
 
+// The default headless shell reports Notification.permission as "denied" and ignores grants; the new
+// headless mode (the "chromium" channel, as run.sh's host-map path uses) honours them.
+test.use({ channel: 'chromium' });
+
 const foreignRequests: string[] = [];
 const openPages: { who: string; page: Page }[] = [];
 

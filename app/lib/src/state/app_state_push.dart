@@ -94,6 +94,12 @@ extension PushActions on YapApp {
     return device.pushOnHere ? PushStatus.on : PushStatus.off;
   }
 
+  /// Reads the platform permission again (the person may have changed it in the browser). No network.
+  Future<void> pushRefreshPermission() async {
+    push.permission = await push.registrar.permission();
+    notifyListeners();
+  }
+
   /// Loads the server config and the platform permission. Called at sign-in and by the settings page.
   Future<void> pushRefresh() async {
     push.permission = await push.registrar.permission();
