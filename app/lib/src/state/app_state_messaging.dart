@@ -85,7 +85,9 @@ extension YapAppMessaging on YapApp {
 
   void _checkCanSend(Conversation c) {
     if (c.stale) {
-      throw ApiException(0, 'This chat can no longer receive messages on this device. Start a new chat with ${c.peer}.');
+      throw ApiException(0, c.isGroup
+          ? GroupStrings.readOnlyGroup
+          : 'This chat can no longer receive messages on this device. Start a new chat with ${c.peer}.');
     }
     if (c.state == ConversationState.declined) {
       throw ApiException(403, 'The other person declined this conversation');
@@ -136,7 +138,8 @@ extension YapAppMessaging on YapApp {
     );
     if (ctl == null || m.isSystem) c.addMessage(m);
     c.sentSeqs.add(seq);
-    if (ctl == null) c.typers.clear();
+    // In a direct chat, sending clears the other person's draft; in a group others may still be typing.
+    if (ctl == null && !c.isGroup) c.typers.clear();
     _advanceOwn(c);
     if (ctl != 'rcpt') _archiveQueue.add((conv: c.id, message: m));
     if (ctl != null) _applyControl(c, m);

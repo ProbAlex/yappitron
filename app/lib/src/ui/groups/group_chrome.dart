@@ -1,0 +1,131 @@
+// The parts of a group chat's screen around the messages: the app bar title, the chat menu
+// (typing preview), and the invitation and read-only banners.
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../api/api_client.dart';
+import '../../state/app_state.dart';
+import '../../state/models.dart';
+import '../../state/settings.dart';
+import '../settings/chat_settings_sheet.dart';
+import '../strings/groups.dart';
+import 'group_info_screen.dart';
+
+/// The title of a group's chat: its name, and how many people are in it. Tapping it opens the
+/// group's info.
+class GroupAppBarTitle extends StatelessWidget {
+  const GroupAppBarTitle({super.key, required this.app, required this.conversation});
+  final YapApp app;
+  final Conversation conversation;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = conversation;
+    final count = c.members.where((m) => m.active).length;
+    return Semantics(
+      button: true,
+      label: '${c.title}, ${GroupStrings.membersCount(count)}. ${GroupStrings.groupInfo}',
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => GroupInfoScreen(app: app, conversationId: c.id),
+        )),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            Text(GroupStrings.membersCount(count), style: Theme.of(context).textTheme.labelSmall),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The chat menu: "Share what I type" (for every chat), and group info (for groups).
+class ChatMenuButton extends StatelessWidget {
+  const ChatMenuButton({super.key, required this.app, required this.conversation});
+  final YapApp app;
+  final Conversation conversation;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = conversation;
+    final sharing = app.typingModeFor(c) == TypingMode.preview;
+    return PopupMenuButton<String>(
+      tooltip: 'Chat menu',
+      icon: const Icon(Icons.more_vert),
+      onSelected: (v) {
+        if (v == 'typing') {
+          app.setTypingMode(c, sharing ? TypingMode.indicator : TypingMode.preview);
+        } else if (v == 'settings') {
+          showChatSettingsSheet(context, app, c);
+        } else if (v == 'info') {
+          Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => GroupInfoScreen(
+              app: app,
+              conversationId: c.id,
+              onChatSettings: () => showChatSettingsSheet(context, app, c),
+            ),
+          ));
+        }
+      },
+      itemBuilder: (_) => [
+        CheckedPopupMenuItem<String>(
+          value: 'typing',
+          checked: sharing,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(GroupStrings.shareTyping),
+              Text(GroupStrings.shareTypingHelp, style: Theme.of(context).textTheme.labelSmall),
+            ],
+          ),
+        ),
+        const PopupMenuItem<String>(value: 'settings', child: Text(GroupStrings.chatSettings)),
+        if (c.isGroup) const PopupMenuItem<String>(value: 'info', child: Text(GroupStrings.groupInfo)),
+      ],
+    );
+  }
+}
+
+/// An invitation to a group: accept or decline it, like a direct request.
+class GroupInviteBanner extends StatelessWidget {
+  const GroupInviteBanner({super.key, required this.app, required this.conversation});
+  final YapApp app;
+  final Conversation conversation;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = conversation;
+    final creator = c.creator ?? c.peer;
+    return MaterialBanner(
+      content: Text(GroupStrings.inviteBanner(creator, c.title)),
+      actions: [
+        TextButton(onPressed: () => _run(context, () => app.decline(c)), child: const Text('Decline')),
+        FilledButton(onPressed: () => _run(context, () => app.accept(c)), child: const Text('Accept')),
+      ],
+    );
+  }
+
+  Future<void> _run(BuildContext context, Future<void> Function() action) async {
+    try {
+      await action();
+    } on ApiException catch (e) {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+}
+
+/// This account was removed from the group: the history stays, nothing new comes in.
+class GroupRemovedBanner extends StatelessWidget {
+  const GroupRemovedBanner({super.key});
+
+  @override
+  Widget build(BuildContext context) => const MaterialBanner(
+        content: Text(GroupStrings.removedBanner),
+        actions: [SizedBox.shrink()],
+      );
+}

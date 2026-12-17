@@ -20,6 +20,7 @@ import 'models.dart';
 import 'receipt_policy.dart';
 import 'recovery_key.dart';
 import 'settings.dart';
+import '../ui/strings/groups.dart';
 import 'settings_device.dart';
 
 part 'app_state_session.dart';
@@ -30,6 +31,7 @@ part 'app_state_typing.dart';
 part 'app_state_control.dart';
 part 'app_state_conversations.dart';
 part 'app_state_messaging.dart';
+part 'app_state_groups.dart';
 part 'app_state_settings.dart';
 part 'app_state_receipts.dart';
 
