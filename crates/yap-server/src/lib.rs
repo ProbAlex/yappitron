@@ -142,7 +142,7 @@ pub async fn sweep_forever(db: sqlx::PgPool) {
 /// WASM core are bundled), so no third-party origin is ever contacted. Keep in sync with
 /// `deploy/home/caddy/Caddyfile`.
 pub const WEB_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
-    style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; \
+    style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; \
     worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 /// Serve the built web app (with security headers) for any path the API does not handle.
@@ -165,6 +165,6 @@ pub fn serve_web(router: Router, dir: &Path) -> Router {
         .layer(header("x-frame-options", "DENY"))
         .layer(header(
             "permissions-policy",
-            "camera=(), microphone=(), geolocation=()",
+            "camera=(self), microphone=(self), display-capture=(self), geolocation=()",
         ))
 }
