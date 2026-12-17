@@ -16,11 +16,13 @@ import '../core/codec.dart';
 import '../core/yap_core.dart';
 import '../data/local_store.dart';
 import '../ui/strings/calls.dart';
+import '../ui/strings/chat.dart';
 import '../ui/strings/settings.dart';
 import '../ui/strings/timer.dart';
 import 'ids.dart';
 import 'image_size.dart';
 import 'links.dart';
+import 'message_controls.dart';
 import 'models.dart';
 import 'receipt_policy.dart';
 import 'recovery_key.dart';
@@ -43,6 +45,7 @@ part 'app_state_calls.dart';
 part 'app_state_groups.dart';
 part 'app_state_settings.dart';
 part 'app_state_receipts.dart';
+part 'app_state_message_actions.dart';
 
 /// Largest file that can be sent (the server enforces its own limit too).
 const maxAttachmentBytes = 100 * 1024 * 1024;
@@ -196,6 +199,24 @@ class YapApp extends ChangeNotifier {
   /// Tests only: a conversation in the list, without the server.
   @visibleForTesting
   void debugAddConversation(Conversation c) => _convs[c.id] = c;
+
+  /// Tests only: act as [name] on this device (its local key), without a server session.
+  @visibleForTesting
+  Future<void> debugActAs(String name) async {
+    username = name;
+    _localKey = await store.secretKey('local.$name');
+  }
+
+  /// Tests only: take in one ciphertext of conversation [convId]'s log at [seq], as the realtime
+  /// layer would hand it over.
+  @visibleForTesting
+  Future<void> debugApplyLogEntry(String convId, int seq, Uint8List data) =>
+      _applyEntry(_convs[convId]!, LogEntryDto(seq: seq, kind: 1, data: data));
+
+  /// Tests only: take in one decrypted history-archive row (see [YapAppArchive.archiveRow]).
+  @visibleForTesting
+  void debugApplyArchiveRow(String convId, int seq, Map<String, dynamic> row) =>
+      _applyArchiveRow(_convs[convId]!, seq, row);
 
   String get serverUrl => _serverUrl;
 

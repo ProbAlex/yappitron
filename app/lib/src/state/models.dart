@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../ui/strings/chat.dart';
 import 'call_session.dart';
 import 'settings.dart';
 
@@ -121,6 +122,14 @@ class PendingPreview {
   final void Function() skip;
 }
 
+/// Longest text a message may carry, in UTF-16 units (what Dart's `length` counts). An edit that
+/// is longer is cut short by the receiver; the sender refuses it.
+const maxMessageChars = 4000;
+
+/// How long after sending a message its author may edit it (the sender's clock, see
+/// docs/V3_PLAN.md section 10.1).
+const editWindow = Duration(seconds: 900);
+
 class ChatMessage {
   ChatMessage({
     required this.seq,
@@ -133,7 +142,25 @@ class ChatMessage {
     this.ctl,
     this.data,
     this.ex = 0,
-  });
+    this.rp,
+    this.edited = false,
+    this.retracted = false,
+    Map<String, String>? reactions,
+  }) : reactions = reactions ?? <String, String>{};
+
+  /// Sequence number of the message this one replies to (`rp` in the payload), if any. Only the
+  /// number is kept: the app finds the quoted text in its own copy of the chat.
+  int? rp;
+
+  /// The text was replaced by an `edit` control (see message_controls.dart).
+  bool edited;
+
+  /// The author deleted this message (a `retract` control). Text, attachments, previews and the
+  /// reply link are gone; the chat shows a "Message deleted" line in its place.
+  bool retracted;
+
+  /// Who reacted, by username, with their emoji. One reaction per person.
+  Map<String, String> reactions;
 
   /// Seconds after [time] when this message is deleted on every device (0: it stays). Stamped by
   /// the sender from the chat's timer (`ex` in the encrypted payload).
@@ -145,8 +172,9 @@ class ChatMessage {
   /// Whether this message has expired by [now].
   bool expiredAt(DateTime now) => ex > 0 && !now.isBefore(time.add(Duration(seconds: ex)));
 
-  /// Username of the author (authenticated by MLS). Empty for messages stored by older versions.
-  final String sender;
+  /// Username of the author (authenticated by MLS). Empty for messages stored by older versions
+  /// (a message this account wrote is given its username when the local store is read).
+  String sender;
 
   /// Set on control messages: `rcpt` (receipt watermarks), `meta` (group name), `timer`
   /// (disappearing messages), `sys` (a line like "ana added bo"; the only kind that is shown).
@@ -164,12 +192,15 @@ class ChatMessage {
   /// Written by this account (on this device or another of its devices).
   final bool mine;
   final DateTime time;
-  final String text;
-  final List<Attachment> attachments;
-  final List<LinkPreview> previews;
+
+  /// Replaced by an `edit` control, cleared by a `retract` (see [retracted]).
+  String text;
+  List<Attachment> attachments;
+  List<LinkPreview> previews;
 
   /// Short description for the chat list and notifications.
   String get summary {
+    if (retracted) return ChatStrings.deleted;
     if (text.isNotEmpty || isSystem) return text;
     if (attachments.isEmpty) return '';
     final a = attachments.first;
@@ -193,6 +224,10 @@ class ChatMessage {
         if (ctl != null) 'c': ctl,
         if (data != null) 'd': data,
         if (ex > 0) 'ex': ex,
+        if (rp != null) 'rp': rp,
+        if (edited) 'ed': true,
+        if (retracted) 'rt': true,
+        if (reactions.isNotEmpty) 'rx': reactions,
       };
 
   factory ChatMessage.fromJson(Map<String, dynamic> j) => ChatMessage(
@@ -206,7 +241,107 @@ class ChatMessage {
         text: j['x'] as String,
         attachments: Attachment.listFromJson(j['a']),
         previews: LinkPreview.listFromJson(j['p']),
+        rp: j['rp'] is int && (j['rp'] as int) > 0 ? j['rp'] as int : null,
+        edited: j['ed'] == true,
+        retracted: j['rt'] == true,
+        reactions: _reactionsFromJson(j['rx']),
       );
+}
+
+/// The `rp` field of a payload or stored message: the sequence number replied to, or null.
+int? replyToFromJson(Object? rp) {
+  if (rp is! Map) return null;
+  final s = rp['s'];
+  return s is int && s > 0 ? s : null;
+}
+
+Map<String, String> _reactionsFromJson(Object? j) {
+  if (j is! Map) return <String, String>{};
+  return {
+    for (final e in j.entries)
+      if (e.key is String && e.value is String) e.key as String: e.value as String,
+  };
+}
+
+/// An `edit` control's newest text for one message, from [sender] (see message_controls.dart).
+class EditControl {
+  EditControl({required this.seq, required this.sender, required this.at, required this.text});
+  final int seq;
+  final String sender;
+
+  /// The edit's own timestamp (its `ts`), compared with the message's time for the window.
+  final DateTime at;
+  final String text;
+
+  Map<String, dynamic> toJson() => {'s': seq, 'u': sender, 't': at.millisecondsSinceEpoch, 'b': text};
+
+  static EditControl? tryFromJson(Object? j) {
+    if (j is! Map || j['s'] is! int || j['u'] is! String || j['t'] is! int || j['b'] is! String) return null;
+    return EditControl(
+      seq: j['s'] as int,
+      sender: j['u'] as String,
+      at: DateTime.fromMillisecondsSinceEpoch(j['t'] as int),
+      text: j['b'] as String,
+    );
+  }
+}
+
+/// A `react` control's latest state for one reactor on one message. [emoji] is null when the
+/// reaction was removed.
+class ReactControl {
+  ReactControl({required this.seq, this.emoji});
+  final int seq;
+  final String? emoji;
+
+  Map<String, dynamic> toJson() => {'s': seq, if (emoji != null) 'e': emoji};
+
+  static ReactControl? tryFromJson(Object? j) {
+    if (j is! Map || j['s'] is! int) return null;
+    return ReactControl(seq: j['s'] as int, emoji: j['e'] is String ? j['e'] as String : null);
+  }
+}
+
+/// Everything the message controls (`retract`, `edit`, `react`) say about one target message,
+/// kept by the target's sequence number so that they apply whichever arrives first.
+class TargetControls {
+  TargetControls();
+
+  /// Senders who asked to retract the target. It counts only when one of them wrote it.
+  final Set<String> retractedBy = {};
+
+  /// Every edit seen, by its own sequence number. Which one applies is decided when the target is
+  /// known (the author's newest edit inside the window).
+  final Map<int, EditControl> edits = {};
+
+  /// The newest reaction state per reactor.
+  final Map<String, ReactControl> reacts = {};
+
+  bool get isEmpty => retractedBy.isEmpty && edits.isEmpty && reacts.isEmpty;
+
+  Map<String, dynamic> toJson() => {
+        if (retractedBy.isNotEmpty) 'r': retractedBy.toList(),
+        if (edits.isNotEmpty) 'e': [for (final e in edits.values) e.toJson()],
+        if (reacts.isNotEmpty) 'x': {for (final e in reacts.entries) e.key: e.value.toJson()},
+      };
+
+  factory TargetControls.fromJson(Map<String, dynamic> j) {
+    final t = TargetControls();
+    for (final r in (j['r'] as List?) ?? const []) {
+      if (r is String) t.retractedBy.add(r);
+    }
+    for (final e in (j['e'] as List?) ?? const []) {
+      final edit = EditControl.tryFromJson(e);
+      if (edit != null) t.edits[edit.seq] = edit;
+    }
+    final x = j['x'];
+    if (x is Map) {
+      for (final e in x.entries) {
+        final r = ReactControl.tryFromJson(e.value);
+        if (e.key is String && r != null) t.reacts[e.key as String] = r;
+      }
+    }
+    return t;
+  }
 }
 
 /// One person's live typing in a chat: a draft (preview) or just "typing" (indicator).
@@ -261,8 +396,10 @@ class Conversation {
     this.sentDelivered = 0,
     this.sentRead = 0,
     Set<int>? sentSeqs,
+    Map<int, TargetControls>? targetControls,
     List<ChatMessage>? messages,
   })  : sentSeqs = sentSeqs ?? {},
+        targetControls = targetControls ?? {},
         chat = chat ?? ChatSettings(),
         members = members ?? [],
         messages = [] {
@@ -338,6 +475,10 @@ class Conversation {
   final List<ChatMessage> messages;
   final Set<int> _seqs = {};
 
+  /// The retract, edit and react controls seen in this chat, by the sequence number of the message
+  /// they are about. Kept and saved, so they apply whether the message arrives before or after them.
+  final Map<int, TargetControls> targetControls;
+
   /// A call started in this chat that is ringing on this device (live, never stored).
   IncomingCall? incomingCall;
 
@@ -374,10 +515,86 @@ class Conversation {
     if (!_seqs.add(m.seq)) return;
     if (messages.isEmpty || m.seq > messages.last.seq) {
       messages.add(m);
+    } else {
+      final at = messages.indexWhere((x) => x.seq > m.seq);
+      messages.insert(at < 0 ? messages.length : at, m);
+    }
+    _project(m);
+  }
+
+  /// The message with this sequence number, if it is held here.
+  ChatMessage? messageAt(int seq) {
+    for (final m in messages) {
+      if (m.seq == seq) return m;
+    }
+    return null;
+  }
+
+  /// A `retract` from [by] about the message [seq]. Applies only if [by] wrote that message.
+  void recordRetract(int seq, String by) {
+    _controlsFor(seq).retractedBy.add(by);
+    final m = messageAt(seq);
+    if (m != null) _project(m);
+  }
+
+  /// An `edit` control [controlSeq] from [by], sent at [at], about [seq].
+  void recordEdit(int seq, {required int controlSeq, required String by, required DateTime at, required String text}) {
+    _controlsFor(seq).edits[controlSeq] = EditControl(seq: controlSeq, sender: by, at: at, text: text);
+    final m = messageAt(seq);
+    if (m != null) _project(m);
+  }
+
+  /// A `react` control [controlSeq] from [by] about [seq]; [emoji] null removes the reaction. Only
+  /// the newest control per reactor counts, so a control that arrives late and is older is dropped.
+  void recordReact(int seq, {required int controlSeq, required String by, String? emoji}) {
+    final tc = _controlsFor(seq);
+    final cur = tc.reacts[by];
+    if (cur == null || controlSeq > cur.seq) {
+      tc.reacts[by] = ReactControl(seq: controlSeq, emoji: emoji);
+    }
+    final m = messageAt(seq);
+    if (m != null) _project(m);
+  }
+
+  TargetControls _controlsFor(int seq) => targetControls.putIfAbsent(seq, TargetControls.new);
+
+  /// Show the controls seen so far on [m]. Safe to run again: the result depends only on the
+  /// stored controls, not on the order they came in.
+  void _project(ChatMessage m) {
+    if (m.ctl != null) return;
+    final tc = targetControls[m.seq];
+    if (tc == null) return;
+    if (m.sender.isNotEmpty && tc.retractedBy.contains(m.sender)) {
+      m.retracted = true;
+    }
+    if (m.retracted) {
+      m.text = '';
+      m.attachments = const [];
+      m.previews = const [];
+      m.rp = null;
+      m.edited = false;
+      m.reactions = <String, String>{};
       return;
     }
-    final at = messages.indexWhere((x) => x.seq > m.seq);
-    messages.insert(at < 0 ? messages.length : at, m);
+    // The author's newest edit inside the window wins. Nobody else may edit the message.
+    EditControl? best;
+    if (m.sender.isNotEmpty) {
+      for (final e in tc.edits.values) {
+        if (e.sender != m.sender) continue;
+        if (e.at.difference(m.time) > editWindow) continue;
+        if (e.text.isEmpty && m.attachments.isEmpty) continue;
+        if (best == null || e.seq > best.seq) best = e;
+      }
+    }
+    if (best != null) {
+      m.text = best.text;
+      m.previews = const [];
+      m.edited = true;
+    }
+    m.reactions = {
+      for (final e in tc.reacts.entries)
+        if (e.value.emoji != null) e.key: e.value.emoji!,
+    };
   }
 
   /// Forget the messages held on this device. Their sequence numbers stay known, so the history
@@ -410,6 +627,8 @@ class Conversation {
         'archiveUntil': archiveUntil,
         'archiveSeq': archiveSeq,
         'sent': sentSeqs.toList(),
+        if (targetControls.isNotEmpty)
+          'mc': {for (final e in targetControls.entries) '${e.key}': e.value.toJson()},
       };
 
   factory Conversation.fromMeta(Map<String, dynamic> j) => Conversation(
@@ -433,6 +652,11 @@ class Conversation {
         sentDelivered: (j['sentD'] as int?) ?? 0,
         sentRead: (j['sentR'] as int?) ?? 0,
         sentSeqs: {...((j['sent'] as List?) ?? const []).cast<int>()},
+        targetControls: {
+          for (final e in ((j['mc'] as Map?) ?? const {}).entries)
+            if (int.tryParse(e.key as String) != null && e.value is Map)
+              int.parse(e.key as String): TargetControls.fromJson(Map<String, dynamic>.from(e.value as Map)),
+        },
       )
         ..unread = (j['unread'] as int?) ?? 0
         ..receipts.addAll({

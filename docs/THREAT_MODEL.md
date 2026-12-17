@@ -41,6 +41,17 @@
   Argon2 cost slows guessing, it does not make a short PIN strong. Hashes from the earlier build
   (HKDF) still open the lock and are replaced on the next correct unlock.
 
+## Replies, reactions, edits and deletes
+
+- The reply target, the emoji, the edited text and the deleted message are inside the encrypted
+  payload. The server cannot read any of them.
+- The post request carries `notify: true` only for an ordinary message. A reaction, edit, delete or
+  receipt is posted without it. So the server can tell ordinary messages from controls, which it
+  could not before. It cannot tell which control it is.
+- A delete also sends `DELETE` requests for the message's files and its archive row. The server
+  learns the file ids and the archive sequence number of the deleted message, not what it said.
+  This is the same as for expiry.
+
 ## Disappearing messages
 
 - The timer is agreed in the encrypted chat (a control message). The server sees only the log

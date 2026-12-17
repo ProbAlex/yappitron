@@ -33,7 +33,10 @@ extension YapAppSync on YapApp {
         if (raw != null) {
           final msgs = jsonDecode(utf8.decode(core.vaultOpen(_localKey!, 'msgs:$name:${c.id}', raw))) as List;
           for (final m in msgs.cast<Map<String, dynamic>>()) {
-            c.addMessage(ChatMessage.fromJson(m));
+            final cm = ChatMessage.fromJson(m);
+            // Stored before messages carried their author: our own are ours.
+            if (cm.sender.isEmpty && cm.mine) cm.sender = name;
+            c.addMessage(cm);
           }
         }
         _convs[c.id] = c;
@@ -263,6 +266,7 @@ extension YapAppSync on YapApp {
           ctl: ctl,
           data: j['cd'] is Map ? Map<String, dynamic>.from(j['cd'] as Map) : null,
           ex: j['ex'] is int ? (j['ex'] as int).clamp(0, maxTimerSeconds) : 0,
+          rp: replyToFromJson(j['rp']),
         );
         // Control messages (receipts, group name, timers) change state; only `sys` lines are shown.
         // A timed message already past its time is never shown (see app_state_expiry.dart).

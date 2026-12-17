@@ -8,18 +8,46 @@ extension YapAppArchive on YapApp {
   Uint8List _sealArchive(String conv, ChatMessage m) => core.vaultSeal(
         _histKey!,
         'arch:$conv:${m.seq}',
-        Uint8List.fromList(utf8.encode(jsonEncode({
-          'f': m.mine ? 'me' : 'them',
-          if (m.sender.isNotEmpty) 'u': m.sender,
-          if (m.ctl != null) 'c': m.ctl,
-          if (m.data != null) 'd': m.data,
-          if (m.ex > 0) 'ex': m.ex,
-          't': m.time.millisecondsSinceEpoch,
-          'x': m.text,
-          if (m.attachments.isNotEmpty) 'a': [for (final a in m.attachments) a.toJson()],
-          if (m.previews.isNotEmpty) 'p': [for (final p in m.previews) p.toJson()],
-        }))),
+        Uint8List.fromList(utf8.encode(jsonEncode(archiveRow(m)))),
       );
+
+  /// The archive's copy of [m] (before sealing). Controls are archived too, so a device that reads
+  /// the archive replays them and ends up with the same messages (see [_applyArchiveRow]).
+  static Map<String, dynamic> archiveRow(ChatMessage m) => {
+        'f': m.mine ? 'me' : 'them',
+        if (m.sender.isNotEmpty) 'u': m.sender,
+        if (m.ctl != null) 'c': m.ctl,
+        if (m.data != null) 'd': m.data,
+        if (m.ex > 0) 'ex': m.ex,
+        if (m.rp != null) 'rp': m.rp,
+        't': m.time.millisecondsSinceEpoch,
+        'x': m.text,
+        if (m.attachments.isNotEmpty) 'a': [for (final a in m.attachments) a.toJson()],
+        if (m.previews.isNotEmpty) 'p': [for (final p in m.previews) p.toJson()],
+      };
+
+  /// Apply one decrypted archive row for [c]. Returns whether anything changed. Rows are replayed
+  /// in sequence order, but every handler is order-independent, so the result is the same either way.
+  bool _applyArchiveRow(Conversation c, int seq, Map<String, dynamic> j) {
+    final m = ChatMessage(
+      seq: seq,
+      mine: j['f'] == 'me',
+      time: DateTime.fromMillisecondsSinceEpoch(j['t'] as int),
+      text: j['x'] as String,
+      attachments: Attachment.listFromJson(j['a']).take(maxAttachmentsPerMessage).toList(),
+      previews: LinkPreview.listFromJson(j['p']).take(3).toList(),
+      sender: j['u'] is String ? j['u'] as String : (j['f'] == 'me' ? username ?? '' : ''),
+      ctl: j['c'] is String ? j['c'] as String : null,
+      data: j['d'] is Map ? Map<String, dynamic>.from(j['d'] as Map) : null,
+      ex: j['ex'] is int ? j['ex'] as int : 0,
+      rp: j['rp'] is int ? j['rp'] as int : null,
+    );
+    // Past its timer: dropped, as it was dropped on this device or on the others.
+    if (_alreadyExpired(m)) return false;
+    if (m.ctl == null || m.isSystem) c.addMessage(m);
+    if (m.ctl != null) _applyControl(c, m);
+    return true;
+  }
 
   /// Upload what this device has read to the account's archive (sealed under the history key,
   /// which the server never sees) so devices added later can read it. Failures are retried.
@@ -69,29 +97,16 @@ extension YapAppArchive on YapApp {
         if (c.hasSeq(e.seq)) continue;
         try {
           final j = jsonDecode(utf8.decode(core.vaultOpen(_histKey!, 'arch:${c.id}:${e.seq}', e.data))) as Map<String, dynamic>;
-          final m = ChatMessage(
-            seq: e.seq,
-            mine: j['f'] == 'me',
-            time: DateTime.fromMillisecondsSinceEpoch(j['t'] as int),
-            text: j['x'] as String,
-            attachments: Attachment.listFromJson(j['a']).take(maxAttachmentsPerMessage).toList(),
-            previews: LinkPreview.listFromJson(j['p']).take(3).toList(),
-            sender: j['u'] is String ? j['u'] as String : (j['f'] == 'me' ? username ?? '' : ''),
-            ctl: j['c'] is String ? j['c'] as String : null,
-            data: j['d'] is Map ? Map<String, dynamic>.from(j['d'] as Map) : null,
-            ex: j['ex'] is int ? j['ex'] as int : 0,
-          );
-          // Past its timer: dropped, as it was dropped on this device or on the others.
-          if (_alreadyExpired(m)) continue;
-          if (m.ctl == null || m.isSystem) c.addMessage(m);
-          if (m.ctl != null) _applyControl(c, m);
-          changed = true;
+          if (_applyArchiveRow(c, e.seq, j)) changed = true;
         } on CoreException {
           // Not sealed under our key (or tampered with): skip it.
         }
       }
       if (batch.length < 200) break;
     }
-    if (changed) await _saveMessages(c);
+    if (changed) {
+      await _saveMessages(c);
+      await _saveConvs();
+    }
   }
 }
