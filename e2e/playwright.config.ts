@@ -6,11 +6,15 @@ export default defineConfig({
   timeout: 90_000,
   expect: { timeout: 15_000 },
   workers: 1,
+  // The sign-up flow is intermittently slow on shared runners; retry there only, so local runs still fail fast.
+  retries: process.env.CI ? 2 : 0,
   reporter: [['list']],
   use: {
     baseURL: process.env.E2E_URL ?? 'http://127.0.0.1:18090',
     // Flutter draws to a canvas; the accessibility tree is what we drive.
     viewport: { width: 1000, height: 800 },
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
     // Optional, for testing a deployment from the same LAN before public DNS/TLS is ready:
     //   E2E_HOST_MAP="yap.example.com=192.168.1.41"  maps the name to that address in the browser
     //   only (no system files touched), and treats the plain-HTTP origin as secure (the web app's

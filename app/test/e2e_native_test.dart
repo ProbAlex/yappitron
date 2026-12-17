@@ -462,7 +462,6 @@ void main() {
       () => diagnosing(() async {
         final (alice, bob, convId, _) = await chatting();
         final a = alice.conversation(convId)!;
-
         // A "photo" that is not decodable on purpose (this test is about bytes, not pixels), a
         // multi-chunk document with an easy-to-spot marker, and a tiny file.
         final photo = OutgoingFile(name: 'holiday.png', mime: 'image/png', bytes: pattern(70000, 1), width: 640, height: 480);
@@ -517,7 +516,7 @@ void main() {
           final raw = target.readAsBytesSync();
           raw[raw.length - 3] ^= 1;
           target.writeAsBytesSync(raw);
-          await expectLater(alice.loadAttachment(a.messages.last.attachments.single), throwsA(isA<ApiException>()));
+          await expectLater(() => alice.loadAttachment(a.messages.last.attachments.single), throwsA(isA<ApiException>()));
         }
 
         // Someone who is not in the conversation cannot download it.
