@@ -39,6 +39,14 @@ provide TLS. That proxy must:
   files have no version in their names, so a proxy that adds `max-age` or `immutable` would keep old
   builds on people's phones for days after an update.
 
+## Push notifications (optional)
+
+Push needs outbound HTTPS from the gateway to the push services: the browser vendors' push hosts
+(Mozilla, Google and Apple, depending on the browser), and for the native apps `fcm.googleapis.com`
+and `oauth2.googleapis.com`. Nothing else is needed, and nothing inbound. The gateway's container
+must be able to resolve those names. Pushes are never logged. Setup, including the Firebase service
+account for the apps, is in [PUSH.md](../../docs/PUSH.md).
+
 ## Group calls (optional)
 
 Calls run on a LiveKit SFU (`livekit/livekit-server:v1.14.0`, the `livekit` compose service). It

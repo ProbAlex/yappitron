@@ -101,12 +101,51 @@ See [CALLS.md](CALLS.md) for the flow.
 - **The SFU can see who is speaking.** Frame encryption does not cover the audio-level header extension, so the SFU sees speaking activity. This follows from the design; the browser suite does not test it.
 - **Browser state.** A call's keys live only in memory for the length of the call. Nothing about a call is written to local storage, and a ring is never stored.
 
+## Push notifications
+
+Set up as described in [PUSH.md](PUSH.md). A push says that a chat had a message or a call. It never
+carries text, a group name or a message id, and the default banner does not name the sender.
+
+**The gateway learns** (it holds these in the database, one row per device):
+
+- The push subscription: for a browser, the push service address and the browser's public key and
+  auth secret; for a native app, its Firebase token.
+- Whether the device has opted in to show the sender's username (`show_sender`).
+- Which chats the device has muted, and until when. This is the one piece of settings the server can
+  see, because it has to decide whether to send. Those chat ids are what the server already knows
+  about the chat's members, so this adds no new party, but it does say that this device muted this
+  chat. The alternative is a notification the device has to show anyway, which is worse.
+- Every push it sends: the device, the chat, the time, and whether it was a call. It sees whether a
+  message was sent with `notify`, but never the message.
+
+**A browser's push service learns** (Mozilla, Google or Apple, depending on the browser):
+
+- That a ping went to one browser, when, and how big it was.
+- The `Topic` header, which is a hash of the chat's id (so the id itself never leaves the gateway),
+  and the `Urgency` header (high for a call). Those two headers are not encrypted. The push service
+  can therefore group pings by chat, but it cannot tell who is in the chat or which chat it is.
+- Nothing else. The body is encrypted for the browser (RFC 8291); the push service cannot read the
+  sender's name even when the user turned it on.
+
+**Firebase and Apple learn**, for a native app:
+
+- The device token, when a ping was sent, and the chat id (in `data`, and as the collapse key).
+- Whether it was a call.
+- The notification text in clear: "New message", or "Incoming call", and the sender's username as the
+  title when the user turned `show_sender` on. Google (FCM) and Apple (APNs) therefore see the
+  username in that case, which the browser path does not reveal.
+
+**A network observer** on the gateway's link sees encrypted connections from the gateway to the push
+services, and when they happen. It learns that pings are being sent and roughly when, not what they
+say or which chat they are for. An observer on a phone's or browser's link sees the same thing for
+the device's own push connection.
+
 ## Known limits
 
 - **Web client**: the server delivers the JavaScript, so a compromised server could ship malicious code. Mitigations: strict CSP, self-hosted assets, published source.
 - **File sizes**: attachments are not padded, so a file's size is visible to the server and to anyone watching the network.
 - **Traffic analysis**: timing and size of live-typing frames can leak information. Frames are padded to size buckets; timing is batched at 200 ms.
-- **Third parties**: the SMTP relay sees recipient addresses and send times of verification emails. Push services (v0.2) will see that a notification was sent, not its content.
+- **Third parties**: the SMTP relay sees recipient addresses and send times of verification emails. Push services see that a ping was sent to a device, and when, and for native apps the notification text (see [Push notifications](#push-notifications)).
 - **Calls: device ids are stable.** The SFU identity is the device id, so the same device is recognisable across calls and rooms. Per-call pseudonyms would prevent that and are not implemented. Room names are still unlinkable to conversations.
 - **Calls: removal is not instant.** A token is valid for 10 minutes and the SFU keeps an open connection until it ends. The gateway issues new tokens only to joined members, so a removed member cannot rejoin, but one already in a call stays there until the call ends.
 - **Calls: group size** is limited to 10 by the SFU. That limit is not yet tested with an 11th join.

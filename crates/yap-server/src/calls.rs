@@ -188,6 +188,11 @@ pub async fn start_call(
         ));
     }
 
+    // Joining a call that is already ringing does not ring the others again.
+    if st.push.first_ring(conversation, &call_id) {
+        crate::push::spawn_call(&st, conversation, me.account);
+    }
+
     let room = st.secrets.call_room(conversation.as_bytes(), &call_id);
     let identity = me.device.to_string();
     Ok(axum::Json(json!({
