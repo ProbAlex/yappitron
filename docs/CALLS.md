@@ -92,36 +92,43 @@ Device ids are stable, so the same device is recognisable across calls. See
 
 ### Production state (2026-12-17)
 
-Calls are **staged but off** on the production home server. The SFU runs and the gateway is
-configured for it, but the media ports are not reachable from the internet yet, so turning the
-switch on now would show a call button that cannot connect.
+Calls are **on** in production (`YAP_CALLS=on` in the gateway's env file).
 
-Done on the home server, in the same compose file as the gateway:
+- **SFU:** a `yappitron-livekit` service (`livekit/livekit-server:v1.14.0`, config from
+  `deploy/home/livekit/livekit.yaml`) in the same compose file as the gateway. Its signalling port is
+  only on the compose network, and the gateway proxies it at `/rtc`. Caddy in front of the gateway
+  forwards the whole host, so `/rtc` needed no change there.
+- **Media port:** 27020, TCP and UDP, instead of 7881 and 7882. The VPS firewall and the cloud rules
+  in front of it already allowed that range for both protocols, and frp had no use for 27020. Opening
+  7881 and 7882 would have needed a change in the cloud console. The SFU's `udp_port` and `tcp_port`
+  are both 27020 (the advertised port must equal the bound one), published on loopback only.
+  If a game server ever needs 27020 on the VPS, move both numbers together.
+- **Tunnel:** a `yappitron-frpc` service (`fatedier/frpc:v0.71.0`, host network) maps the VPS's 27020
+  (tcp and udp) to the SFU. It is a separate client from the game stack's, which was left alone. Its
+  connection settings were copied on the server from that client's config; its own proxies are
+  `yappitron-livekit-tcp` and `yappitron-livekit-udp`. `NODE_IP` for the SFU is the VPS address.
+- **Secrets:** the SFU reads its own env file with only its key pair and `NODE_IP`, so it never sees the
+  gateway's server secret, SMTP or database settings. The same key pair is in the gateway's env file.
 
-- A `yappitron-livekit` service (`livekit/livekit-server:v1.14.0`, config from `deploy/home/livekit/livekit.yaml`).
-  Its signalling port is only on the compose network. Its media ports, 7881/tcp and 7882/udp, are
-  published on loopback only, for a tunnel client on the same host to reach.
-- The SFU reads its own env file with just its key pair and `NODE_IP` (the VPS address). It does not
-  get the gateway's env file, so it never sees the server secret, SMTP or database settings.
-- The key pair is also in the gateway's env file, with `YAP_CALLS=off` and `YAP_LIVEKIT_INTERNAL`.
-- Rehearsed on a throwaway gateway and database: with `YAP_CALLS=on` the gateway starts and joins
-  the SFU's network, and a secret under 32 characters is refused at startup.
-- Caddy in front of the gateway forwards the whole host, so `/rtc` needs no change there.
+What was checked: the browser call specs (`calls.spec.ts`: 1:1 video both ways with encrypted frames,
+mute, screen share, hang up, phone-sized screen, a three-person group call) ran from a developer
+machine against a throwaway gateway on the home server that used this SFU. Media crossed the internet
+through the VPS tunnel, so the port, the tunnel and the SFU were exercised together. Calls were also
+rehearsed with `YAP_CALLS=on` on a restored copy of the production database.
 
-What is left, and cannot be done from the home server:
+What was not checked: a call between real accounts on the production gateway, a real phone on a mobile
+network, and call quality under packet loss (UDP through frp travels over a TCP tunnel, so loss costs
+more than on a direct connection; TCP candidates on the same port are the fallback).
 
-1. **VPS:** let the frp server expose remote ports 7881 (tcp) and 7882 (udp), and open both in the
-   VPS firewall and in any cloud-level ingress rules.
-2. **Tunnel client on the home server:** a frp client with the two proxies from the example above,
-   pointing at `127.0.0.1:7881` and `127.0.0.1:7882`. Either add them to the existing client or run a
-   separate one for this stack.
-3. **Check from outside:** `7881/tcp` on the VPS should accept a connection, and a test call between
-   two accounts on different networks should show video both ways.
-4. **Switch on:** set `YAP_CALLS=on` in the gateway's env file and recreate only the gateway
-   (`docker compose up -d --no-deps yappitron-gateway`). Switching off again is the same edit.
+Known privacy gap: the frp server on the VPS logs each new connection (client IP and time) at its
+default log level, and the journal there is kept on disk. Call media connections to port 27020 are
+logged the same way. Setting `log.level = "warn"` in the frp server's config removes the lines, but it
+needs a restart of that server, which briefly drops every tunnel it carries (the game servers too), so
+it was left for the owner to do. See [THREAT_MODEL.md](THREAT_MODEL.md).
 
-To undo the staging: restore the compose and env copies named `*.pre-calls-<timestamp>` next to the
-originals, remove the `yappitron-livekit` container and its env file.
+To switch calls off again, set `YAP_CALLS=off` and recreate only the gateway. To undo the setup,
+restore the compose and env copies named `*.pre-calls-*` and `*.pre-enable-calls-*` next to the
+originals, remove the `yappitron-livekit` and `yappitron-frpc` containers and their config files.
 
 ## Building
 
