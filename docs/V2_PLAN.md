@@ -33,7 +33,7 @@ main  <-  preproduction  <-  feature/<name>   (one branch per feature, forked fr
 
 ## Production
 
-Deployed on 2026-12-17 from `main` (c7dbf86), with calls **off**.
+Deployed on 2026-12-17 from `main` (c7dbf86). Calls were switched on later the same day (see below).
 
 - Before the change: database dump, copies of the compose file and env file, the old gateway image
   tagged `pre-v2`, and a copy of the web directory. A second dump was taken just before the cutover.
@@ -50,8 +50,9 @@ Deployed on 2026-12-17 from `main` (c7dbf86), with calls **off**.
   `e2e*` suites against a local gateway.
 - Rolling back: retag the `pre-v2` image as `local`, restore the compose and env copies, restore the
   web copy. The migration only adds columns and tables, so the old gateway runs on the new schema.
-- Calls stay off until the VPS forwards the media ports. The SFU itself is already running on the
-  home server and the gateway is configured for it (see "Production state" in [CALLS.md](CALLS.md)).
+- Calls: the SFU and a dedicated frp client run on the home server and calls are on. The media port is
+  27020 (tcp and udp) because the VPS already allows it. Details and what was checked are in
+  "Production state" in [CALLS.md](CALLS.md).
 
 Wired on `feature/wiring`: disappearing messages (timer control message, `ex`, local expiry, `/prune`),
 auto-download rules (device-local), photo metadata stripping, markdown and link-confirm switches, PIN hash
