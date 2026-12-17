@@ -2,6 +2,7 @@
 // other work); the two must stay in step if the sign-up flow changes.
 import { expect, Browser, BrowserContext, Page } from '@playwright/test';
 import { readFileSync, existsSync } from 'node:fs';
+import { openNewChat } from './helpers';
 
 const MAIL_FILE = process.env.E2E_MAIL_FILE;
 const RESEND_KEY = process.env.E2E_RESEND_KEY;
@@ -133,7 +134,7 @@ export async function person(browser: Browser, label: string, origin: string): P
 
 /** Accepts a chat request from [from]: [from] writes first, then [to] opens the request and accepts. */
 export async function acceptChat(from: Person, to: Person, firstLine: string) {
-  await button(from.page, /New chat/).click();
+  await openNewChat(from.page);
   await fill(from.page, 'Their username', to.name);
   await button(from.page, 'Start chat').click();
   await fill(from.page, `Message ${to.name}`, firstLine);

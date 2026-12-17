@@ -1,6 +1,6 @@
 import { test, expect, Browser, BrowserContext, Page } from '@playwright/test';
 
-import { MAIL_FILE, RESEND_KEY, PASSWORD, emailFor, codeFor, fill, button, signup } from './helpers';
+import { MAIL_FILE, RESEND_KEY, PASSWORD, emailFor, codeFor, fill, button, openNewChat, signup } from './helpers';
 
 /** Any request to a host other than the app's own: there must never be one. */
 const foreignRequests: string[] = [];
@@ -47,7 +47,7 @@ test('two people chat end to end, with live typing', async ({ browser }) => {
   const bob = await newUser(browser, 'bob');
 
   // Alice starts a chat with Bob.
-  await button(alice.page, /New chat/).click();
+  await openNewChat(alice.page);
   await fill(alice.page, 'Their username', bob.name);
   await button(alice.page, 'Start chat').click();
   await expect(alice.page.getByRole('textbox', { name: `Message ${bob.name}` })).toBeVisible();
@@ -161,7 +161,7 @@ test('a photo and a file are sent through the browser, shown inline / downloadab
   }
 
   // An accepted conversation (same steps as the chat test).
-  await button(alice.page, /New chat/).click();
+  await openNewChat(alice.page);
   await fill(alice.page, 'Their username', bob.name);
   await button(alice.page, 'Start chat').click();
   await fill(alice.page, `Message ${bob.name}`, 'hi');

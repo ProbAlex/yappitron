@@ -3,7 +3,8 @@
 import { test, expect, Browser, Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { PASSWORD, emailFor, enterCode, fill, button } from './helpers';
+import { PASSWORD, emailFor, enterCode, fill, button, openNewChat } from './helpers';
+import { person } from './calls.helpers';
 
 test.skip(!process.env.E2E_SCREENSHOTS, 'set E2E_SCREENSHOTS=1 to take the screen screenshots');
 
@@ -95,3 +96,58 @@ for (const size of sizes) {
     });
   });
 }
+
+// The chat list with chats in it: Alice starts three chats, and Eve writes first, so she has a
+// message request. One page, resized from phone to desktop, so the people sign up only once.
+test.describe('chat list with chats', () => {
+  test.setTimeout(900_000);
+
+  test('four or more chats, phone then desktop', async ({ browser }: { browser: Browser }) => {
+    const origin = process.env.E2E_URL ?? 'http://127.0.0.1:18165';
+    const alice = await person(browser, 'ali', origin);
+    const bob = await person(browser, 'bob', origin);
+    const cy = await person(browser, 'cy', origin);
+    const dee = await person(browser, 'dee', origin);
+    const eve = await person(browser, 'eve', origin);
+    try {
+      const a = alice.page;
+      await a.emulateMedia({ colorScheme: SCHEME });
+      for (const [who, line] of [
+        [bob, 'dinner tonight?'],
+        [cy, 'the photos are up'],
+        [dee, 'running late, sorry'],
+      ] as const) {
+        await openNewChat(a);
+        await fill(a, 'Their username', who.name);
+        await button(a, 'Start chat').click();
+        await fill(a, `Message ${who.name}`, line);
+        await a.keyboard.press('Enter');
+        await expect(a.getByLabel(`You said: ${line}`)).toBeVisible();
+        await a.reload();
+      }
+
+      await openNewChat(eve.page);
+      await fill(eve.page, 'Their username', alice.name);
+      await button(eve.page, 'Start chat').click();
+      await fill(eve.page, `Message ${alice.name}`, 'are you free this weekend?');
+      await eve.page.keyboard.press('Enter');
+      await a.reload();
+      await expect(a.getByText('Message requests')).toBeVisible({ timeout: 60_000 });
+      for (const who of [bob, cy, dee]) {
+        await expect(a.getByText(who.name, { exact: true })).toBeVisible();
+      }
+
+      await a.setViewportSize(sizes[0].viewport);
+      await a.reload();
+      await expect(a.getByText('Message requests')).toBeVisible();
+      await shot(a, 'phone', 'chats');
+
+      await a.setViewportSize(sizes[1].viewport);
+      await a.reload();
+      await expect(a.getByText('Message requests')).toBeVisible();
+      await shot(a, 'desktop', 'chats');
+    } finally {
+      for (const p of [alice, bob, cy, dee, eve]) await p.ctx.close();
+    }
+  });
+});
