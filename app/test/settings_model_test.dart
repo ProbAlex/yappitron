@@ -102,14 +102,17 @@ void main() {
     });
 
     test('overrides round-trip, and null means inherit', () {
-      final c = ChatSettings(typingMode: TypingMode.off, sendRead: false, disappearAfterSeconds: 30, muted: true);
+      final c = ChatSettings(typingMode: TypingMode.off, sendRead: false, disappearAfterSeconds: 30);
       final back = ChatSettings.fromJson(c.toJson());
       expect(back.typingMode, TypingMode.off);
       expect(back.sendDelivered, isNull);
       expect(back.sendRead, isFalse);
       expect(back.disappearAfterSeconds, 30);
-      expect(back.muted, isTrue);
       expect(ChatSettings.fromJson(null).isDefault, isTrue);
+      // Mutes moved to the synced ChatPref. The old flag is still read (for the one-time migration)
+      // but not written any more.
+      expect(ChatSettings.fromJson({'muted': true}).muted, isTrue);
+      expect(ChatSettings(muted: true).toJson().containsKey('muted'), isFalse);
     });
 
     test('garbage in a stored chat is ignored', () {
@@ -145,11 +148,11 @@ void main() {
         id: 'c1',
         peer: 'bob',
         state: ConversationState.joined,
-        chat: ChatSettings(typingMode: TypingMode.off, muted: true),
+        chat: ChatSettings(typingMode: TypingMode.off),
       );
       final back = Conversation.fromMeta(c.metaJson());
       expect(back.chat.typingMode, TypingMode.off);
-      expect(back.chat.muted, isTrue);
+      expect(back.chat.muted, isFalse, reason: 'the old flag is not written any more');
     });
 
     test('clearMessages empties the chat but keeps its sequence numbers known', () {

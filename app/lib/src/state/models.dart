@@ -387,6 +387,13 @@ class Conversation {
     unread = 0;
   }
 
+  /// Remove the messages up to [seq] (a deleted chat's history). Their sequence numbers are kept
+  /// known, so they cannot come back from the log or the archive.
+  void dropMessagesUpTo(int seq) {
+    messages.removeWhere((m) => m.seq <= seq);
+    if (messages.isEmpty) unread = 0;
+  }
+
   Map<String, dynamic> metaJson() => {
         'id': id,
         'peer': peer,

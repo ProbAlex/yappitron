@@ -67,6 +67,8 @@ extension YapAppArchive on YapApp {
       for (final e in batch) {
         c.archiveSeq = e.seq;
         if (c.hasSeq(e.seq)) continue;
+        // Deleted chat: its history is not brought back (see app_state_chat_actions.dart).
+        if (e.seq <= settings.prefOf(c.id).deletedUpTo) continue;
         try {
           final j = jsonDecode(utf8.decode(core.vaultOpen(_histKey!, 'arch:${c.id}:${e.seq}', e.data))) as Map<String, dynamic>;
           final m = ChatMessage(
