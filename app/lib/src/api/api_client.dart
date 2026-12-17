@@ -537,6 +537,20 @@ class ApiClient {
 
   Future<void> unblock(String username) => _send('DELETE', '/api/v1/blocks/${Uri.encodeComponent(username)}');
 
+  /// Whether [username] (an exact match) can be contacted by this account. Returns the canonical
+  /// name, or null on a 404: a missing name, one that does not take this contact, one that has
+  /// blocked this account, or this account itself. [forGroup] asks about group invitations.
+  Future<String?> lookupUser(String username, {bool forGroup = false}) async {
+    final query = forGroup ? '?for=group' : '';
+    try {
+      final r = await _send('GET', '/api/v1/users/${Uri.encodeComponent(username)}$query');
+      return r['username'] as String;
+    } on ApiException catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
+
   /// The synced settings: `data` is the sealed blob, or null with version 0 when none is stored.
   Future<({int version, Uint8List? data})> getSettings() async {
     final r = await _send('GET', '/api/v1/account/settings');

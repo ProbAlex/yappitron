@@ -262,6 +262,62 @@ pub async fn take_key_packages(
     Ok(Json(json!({ "username": name, "devices": out })))
 }
 
+#[derive(Deserialize)]
+pub struct LookupQuery {
+    /// `group` asks whether the person takes group invitations. Left out, it asks about direct chats.
+    #[serde(rename = "for", default)]
+    purpose: Option<String>,
+}
+
+/// Exact-match check that a name can be contacted (the "New message" sheet asks before it adds a
+/// chip). `200` only when the account exists, takes that kind of contact from the caller, and has
+/// not blocked the caller. Everything else is the same `404` as a missing name, from the same query.
+pub async fn lookup_user(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+    Query(q): Query<LookupQuery>,
+) -> ApiResult<Json<Value>> {
+    let me = caller(&st, &headers).await?;
+    if !st.limiter.allow(
+        &format!("lookup:{}", me.account),
+        60,
+        Duration::from_secs(3600),
+    ) {
+        return Err(ApiError::TooManyRequests);
+    }
+    let by_group = match q.purpose.as_deref() {
+        None | Some("chat") => false,
+        Some("group") => true,
+        Some(_) => return Err(ApiError::BadRequest("for must be 'group' or left out")),
+    };
+    // Never log `name`: it is what the caller is looking for.
+    let Ok(name) = username::canonicalize(&name) else {
+        return Err(ApiError::NotFound("no such user"));
+    };
+    let row: Option<(Uuid, String, String, bool)> = sqlx::query_as(
+        "SELECT a.id, a.allow_requests, a.allow_groups,
+                EXISTS (SELECT 1 FROM blocks b WHERE b.account_id = a.id AND b.blocked_id = $2)
+           FROM accounts a WHERE a.username = $1",
+    )
+    .bind(&name)
+    .bind(me.account)
+    .fetch_optional(&st.db)
+    .await?;
+    let Some((id, allow_requests, allow_groups, blocked)) = row else {
+        return Err(ApiError::NotFound("no such user"));
+    };
+    let policy = if by_group {
+        allow_groups
+    } else {
+        allow_requests
+    };
+    if id == me.account || blocked || policy == "nobody" {
+        return Err(ApiError::NotFound("no such user"));
+    }
+    Ok(Json(json!({ "username": name })))
+}
+
 // ---------- conversations ----------
 
 #[derive(Deserialize)]
