@@ -12,6 +12,7 @@ import 'receipts/receipt_lifecycle.dart';
 import 'settings/app_lock.dart';
 import 'strings/auth.dart';
 import 'theme/theme.dart';
+import 'theme/haptics.dart';
 
 /// The Flutter theme mode for the person's theme preference. The settings screen only changes
 /// `app.settings.theme`; the app follows it.
@@ -38,6 +39,8 @@ class YapRoot extends StatelessWidget {
   }
 
   Widget _root(YapApp? app) {
+    // Haptics follow the setting (shared-file edit: keeps Haptics.enabled in step with the switch).
+    if (app != null) Haptics.enabled = app.settings.haptics;
     return MaterialApp(
       title: 'Yappitron',
       debugShowCheckedModeBanner: false,

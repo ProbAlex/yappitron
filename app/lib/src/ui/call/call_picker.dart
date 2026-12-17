@@ -10,7 +10,9 @@ import '../theme/theme.dart';
 final GlobalKey<NavigatorState> yapNavigatorKey = GlobalKey<NavigatorState>();
 
 /// Lists the screens that can be shared; resolves to the chosen id, or null when cancelled.
-Future<String?> pickScreenDialog(List<({String id, String name})> sources) async {
+Future<String?> pickScreenDialog(
+  List<({String id, String name})> sources,
+) async {
   final context = yapNavigatorKey.currentContext;
   if (context == null) return sources.first.id;
   return showDialog<String>(
@@ -24,7 +26,10 @@ Future<String?> pickScreenDialog(List<({String id, String name})> sources) async
           children: [
             for (final s in sources)
               ListTile(
-                leading: Icon(Icons.desktop_windows_outlined, color: context.yap.text),
+                leading: Icon(
+                  Icons.desktop_windows_outlined,
+                  color: context.yap.text,
+                ),
                 title: Text(s.name),
                 onTap: () => Navigator.of(context).pop(s.id),
               ),
@@ -32,7 +37,10 @@ Future<String?> pickScreenDialog(List<({String id, String name})> sources) async
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text(CallText.cancel)),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text(CallText.cancel),
+        ),
       ],
     ),
   );

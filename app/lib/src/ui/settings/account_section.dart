@@ -1,4 +1,4 @@
-// Account: the username, and deleting the account (with a typed confirmation).
+// Account: the username and server, and deleting the account (with a typed confirmation).
 
 import 'package:material_ui/material_ui.dart';
 
@@ -6,38 +6,50 @@ import '../../api/api_client.dart';
 import '../../state/app_state.dart';
 import '../strings/settings.dart';
 import '../theme/theme.dart';
-import '../theme/widgets.dart';
+import 'settings_group.dart';
 import 'settings_widgets.dart';
 
 class AccountSection extends StatelessWidget {
-  const AccountSection({super.key, required this.app});
+  const AccountSection({super.key, required this.app, this.largeTitle});
   final YapApp app;
+  final String? largeTitle;
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: app,
       builder: (context, _) {
-        return SettingsList(children: [
-          YapSettingsTile(
-            title: SettingsStrings.usernameLabel,
-            subtitle: '${app.username ?? ''}\n${SettingsStrings.usernameHelp}',
-            icon: Icons.alternate_email,
+        return SettingsList(largeTitle: largeTitle, children: [
+          SettingsGroup(
+            children: [
+              SettingsRow(
+                title: SettingsStrings.usernameLabel,
+                subtitle: '${app.username ?? ''}\n${SettingsStrings.usernameHelp}',
+                icon: Icons.alternate_email,
+              ),
+              SettingsRow(
+                title: SettingsStrings.serverLabel,
+                subtitle: app.serverUrl,
+                icon: Icons.dns_outlined,
+              ),
+            ],
           ),
-          YapSettingsTile(
-            title: SettingsStrings.serverLabel,
-            subtitle: app.serverUrl,
-            icon: Icons.dns_outlined,
-          ),
-          YapSettingsTile(
-            title: SettingsStrings.deleteAccountTitle,
-            subtitle: SettingsStrings.deleteAccountHelp,
-            icon: Icons.person_remove_outlined,
-            onTap: () => showModalBottomSheet<void>(
-              context: context,
-              isScrollControlled: true,
-              builder: (sheet) => _DeleteAccountSheet(app: app, rootContext: context),
-            ),
+          SettingsGroup(
+            destructive: true,
+            footer: SettingsStrings.deleteAccountHelp,
+            children: [
+              SettingsRow(
+                title: SettingsStrings.deleteAccountTitle,
+                icon: Icons.person_remove_outlined,
+                destructive: true,
+                onTap: () => showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  useSafeArea: true,
+                  builder: (sheet) => _DeleteAccountSheet(app: app, rootContext: context),
+                ),
+              ),
+            ],
           ),
         ]);
       },

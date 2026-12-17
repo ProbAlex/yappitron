@@ -9,7 +9,11 @@ import '../strings/calls.dart';
 import 'call_actions.dart';
 
 class CallHeaderActions extends StatelessWidget {
-  const CallHeaderActions({super.key, required this.app, required this.conversation});
+  const CallHeaderActions({
+    super.key,
+    required this.app,
+    required this.conversation,
+  });
 
   final YapApp app;
   final Conversation conversation;
@@ -17,7 +21,9 @@ class CallHeaderActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = conversation;
-    if (!app.callsEnabled || c.stale || c.state != ConversationState.joined) return const SizedBox.shrink();
+    if (!app.callsEnabled || c.stale || c.state != ConversationState.joined) {
+      return const SizedBox.shrink();
+    }
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
