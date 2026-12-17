@@ -20,7 +20,6 @@ class AboutSection extends StatelessWidget {
     final theme = Theme.of(context);
     final muted = context.yap.textMuted;
     return SettingsList(children: [
-      const YapSectionHeader(title: SettingsStrings.about),
       YapSettingsTile(title: SettingsStrings.versionLabel, subtitle: yappVersion, icon: Icons.info_outline),
       const YapSectionHeader(title: SettingsStrings.seesTitle),
       for (final line in SettingsStrings.seesList) _Bullet(line),

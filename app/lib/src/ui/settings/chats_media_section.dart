@@ -60,7 +60,6 @@ class ChatsSection extends StatelessWidget {
       builder: (context, _) {
         final s = app.settings;
         return SettingsList(children: [
-          const YapSectionHeader(title: SettingsStrings.timerTitle),
           ChoiceTile<int>(
             title: SettingsStrings.timerTitle,
             subtitle: SettingsStrings.timerHelp,
@@ -87,7 +86,6 @@ class ChatsSection extends StatelessWidget {
             value: s.confirmLinks,
             onChanged: (v) => app.updateSettings((x) => x.confirmLinks = v),
           ),
-          const YapSectionHeader(title: SettingsStrings.clearAllTitle),
           YapSettingsTile(
             title: SettingsStrings.clearAllTitle,
             subtitle: SettingsStrings.clearAllHelp,
@@ -127,7 +125,6 @@ class MediaSection extends StatelessWidget {
       builder: (context, _) {
         final s = app.settings;
         return SettingsList(children: [
-          const YapSectionHeader(title: SettingsStrings.media),
           YapSwitchTile(
             title: SettingsStrings.dlImagesTitle,
             subtitle: SettingsStrings.dlImagesHelp,

@@ -87,7 +87,6 @@ class SecuritySection extends StatelessWidget {
       listenable: Listenable.merge([app, device]),
       builder: (context, _) {
         return SettingsList(children: [
-          const YapSectionHeader(title: SettingsStrings.lockTitle),
           YapSwitchTile(
             title: SettingsStrings.lockTitle,
             subtitle: SettingsStrings.lockHelp,
@@ -113,7 +112,6 @@ class SecuritySection extends StatelessWidget {
               onChanged: (v) => device.setLockTimeout(v),
             ),
           ],
-          const YapSectionHeader(title: SettingsStrings.hideSwitcherTitle),
           YapSwitchTile(
             title: SettingsStrings.hideSwitcherTitle,
             subtitle: SettingsStrings.hideSwitcherHelp,
@@ -139,7 +137,6 @@ class SecuritySection extends StatelessWidget {
             icon: Icons.devices_outlined,
             onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DevicesScreen(app: app))),
           ),
-          const YapSectionHeader(title: SettingsStrings.signOutTitle),
           YapSettingsTile(
             title: SettingsStrings.signOutTitle,
             subtitle: SettingsStrings.signOutHelp,

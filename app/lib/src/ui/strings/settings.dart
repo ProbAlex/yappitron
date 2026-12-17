@@ -44,7 +44,7 @@ abstract final class SettingsStrings {
   static const groupsTitle = 'Who can add me to groups';
   static const groupsHelp = 'People I am already in a group with are not affected.';
   static const typingTitle = 'Typing';
-  static const typingHelp = 'People see the words as you type them, only if you choose Show as I type.';
+  static const typingHelp = 'Controls what people see while you type. Only the drafts I send are affected.';
   static const typingPreview = 'Show as I type';
   static const typingPreviewHelp = 'People see your draft as you type it.';
   static const typingIndicator = 'Show only that I am typing';
@@ -107,7 +107,7 @@ abstract final class SettingsStrings {
   static const dlFilesNever = 'Never';
   static String dlFilesUpTo(int mb) => 'Up to $mb MB';
   static const stripTitle = 'Remove location and camera details from photos';
-  static const stripHelp = 'Removes where and with what camera a photo was taken, from photos I send.';
+  static const stripHelp = 'Removes the location and camera model from photos I send.';
 
   // ---- appearance
   static const themeTitle = 'Theme';

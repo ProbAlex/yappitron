@@ -155,7 +155,6 @@ class _PrivacySectionState extends State<PrivacySection> {
         final s = app.settings;
         final ready = !_loading && _requests != null && _groups != null;
         return SettingsList(children: [
-          const YapSectionHeader(title: SettingsStrings.requestsTitle),
           ChoiceTile<Audience>(
             title: SettingsStrings.requestsTitle,
             subtitle: SettingsStrings.requestsHelp,
@@ -178,7 +177,6 @@ class _PrivacySectionState extends State<PrivacySection> {
             ],
             onChanged: (v) => _setAudience(groups: v),
           ),
-          const YapSectionHeader(title: SettingsStrings.typingTitle),
           ChoiceTile<TypingMode>(
             title: SettingsStrings.typingTitle,
             subtitle: SettingsStrings.typingHelp,
@@ -202,7 +200,6 @@ class _PrivacySectionState extends State<PrivacySection> {
             value: s.sendRead,
             onChanged: (v) => app.updateSettings((x) => x.sendRead = v),
           ),
-          const YapSectionHeader(title: SettingsStrings.previewsTitle),
           YapSwitchTile(
             title: SettingsStrings.previewsTitle,
             subtitle: SettingsStrings.previewsHelp,

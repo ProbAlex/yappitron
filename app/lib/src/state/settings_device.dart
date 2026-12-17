@@ -128,10 +128,9 @@ Future<void> applyScreenPrivacy(bool on) async {
   if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
   try {
     await _windowChannel.invokeMethod<void>('setSecure', {'enabled': on});
-  } on MissingPluginException {
-    // No native side in this build (tests, or an older app binary).
-  } on PlatformException {
-    // The window could not be changed; the setting still shows what the person chose.
+  } catch (_) {
+    // Best effort: no native side in this build (an older binary, or a test without the Flutter
+    // binding), or the window could not be changed. The setting still shows what was chosen.
   }
 }
 
@@ -161,7 +160,8 @@ class DeviceSettings extends ChangeNotifier {
     hideInSwitcher = (await _store.getString(_kHide)) != '0';
     blockScreenshots = (await _store.getString(_kNoCapture)) == '1';
     notifyListeners();
-    await applyScreenPrivacy(blockScreenshots);
+    // Only when on: the window is plain by default, and no platform call is needed for that.
+    if (blockScreenshots) await applyScreenPrivacy(true);
   }
 
   Future<void> setLockTimeout(LockTimeout v) async {

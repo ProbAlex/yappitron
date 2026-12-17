@@ -20,7 +20,6 @@ class AppearanceSection extends StatelessWidget {
       builder: (context, _) {
         final s = app.settings;
         return SettingsList(children: [
-          const YapSectionHeader(title: SettingsStrings.themeTitle),
           ChoiceTile<ThemePreference>(
             title: SettingsStrings.themeTitle,
             subtitle: SettingsStrings.themeHelp,
@@ -125,7 +124,6 @@ class CallsSection extends StatelessWidget {
       builder: (context, _) {
         final s = app.settings;
         return SettingsList(children: [
-          const YapSectionHeader(title: SettingsStrings.calls),
           YapSwitchTile(
             title: SettingsStrings.callCamTitle,
             subtitle: SettingsStrings.callsHelp,

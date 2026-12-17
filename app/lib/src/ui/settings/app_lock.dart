@@ -104,7 +104,7 @@ class _Cover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ColoredBox(
+    return Material(
       color: context.yap.canvas,
       child: Center(
         child: Text('Yappitron', style: Theme.of(context).textTheme.titleLarge?.copyWith(color: context.yap.textMuted)),
@@ -169,7 +169,8 @@ class _LockScreenState extends State<_LockScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return ColoredBox(
+    // Material gives the text fields an ancestor: this sits above the navigator, outside any page.
+    return Material(
       color: context.yap.canvas,
       child: Center(
         child: SingleChildScrollView(

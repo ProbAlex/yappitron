@@ -19,7 +19,6 @@ class AccountSection extends StatelessWidget {
       listenable: app,
       builder: (context, _) {
         return SettingsList(children: [
-          const YapSectionHeader(title: SettingsStrings.account),
           YapSettingsTile(
             title: SettingsStrings.usernameLabel,
             subtitle: '${app.username ?? ''}\n${SettingsStrings.usernameHelp}',
@@ -30,7 +29,6 @@ class AccountSection extends StatelessWidget {
             subtitle: app.serverUrl,
             icon: Icons.dns_outlined,
           ),
-          const YapSectionHeader(title: SettingsStrings.deleteAccountTitle),
           YapSettingsTile(
             title: SettingsStrings.deleteAccountTitle,
             subtitle: SettingsStrings.deleteAccountHelp,

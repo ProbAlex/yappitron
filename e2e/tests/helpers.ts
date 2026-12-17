@@ -1,0 +1,91 @@
+import { expect, Page, Browser } from '@playwright/test';
+import { readFileSync, existsSync } from 'node:fs';
+
+export const MAIL_FILE = process.env.E2E_MAIL_FILE;
+/** Deployed runs: read codes back from Resend (recipients are Resend's own test inboxes). */
+export const RESEND_KEY = process.env.E2E_RESEND_KEY;
+export const PASSWORD = 'correct horse battery staple';
+
+/** The address a test account signs up with. */
+export const emailFor = (username: string) =>
+  RESEND_KEY ? `delivered+${username}@resend.dev` : `${username}@example.test`;
+
+async function codeFromFile(to: string): Promise<string | undefined> {
+  if (!MAIL_FILE || !existsSync(MAIL_FILE)) return undefined;
+  const mails = readFileSync(MAIL_FILE, 'utf8').trim().split('\n').filter(Boolean)
+    .map((l) => JSON.parse(l)).filter((m) => m.to === to);
+  return mails.length ? /(\d{6})/.exec(mails[0].subject)![1] : undefined;
+}
+
+async function codeFromResend(to: string): Promise<string | undefined> {
+  const res = await fetch('https://api.resend.com/emails?limit=40', { headers: { authorization: `Bearer ${RESEND_KEY}` } });
+  if (!res.ok) return undefined; // Resend allows 2 requests/second; the caller retries
+  const { data } = (await res.json()) as { data: { to: string[]; subject: string }[] };
+  const mail = data.find((m) => m.to.includes(to));
+  return mail ? /code: (\d{6})/.exec(mail.subject)?.[1] : undefined;
+}
+
+/** The verification code emailed to `to`. */
+export async function codeFor(to: string): Promise<string> {
+  for (let i = 0; i < 80; i++) {
+    const code = RESEND_KEY ? await codeFromResend(to) : await codeFromFile(to);
+    if (code) return code;
+    await new Promise((r) => setTimeout(r, RESEND_KEY ? 1500 : 100));
+  }
+  throw new Error(`no email for ${to}`);
+}
+
+/**
+ * Type into a Flutter text field found by its accessible name. Flutter focuses (and with
+ * `autofocus`, re-creates) its hidden <input> asynchronously, so typed characters can be lost;
+ * check the field's value and retry.
+ */
+export async function fill(page: Page, name: string | RegExp, text: string) {
+  const field = page.getByRole('textbox', { name, exact: typeof name === 'string' });
+  await field.waitFor();
+  // A field that appears with `autofocus` takes focus by itself, and Flutter then attaches its
+  // text-input connection a moment later, resetting the DOM input to its own (empty) state.
+  // Typing during that window is lost. So: let autofocus finish, otherwise focus it ourselves,
+  // then give Flutter a beat to attach before typing.
+  try {
+    await expect(field).toBeFocused({ timeout: 1500 });
+  } catch {
+    await field.click();
+    await expect(field).toBeFocused();
+  }
+  await page.waitForTimeout(400);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await page.keyboard.press('Control+A');
+    await page.keyboard.type(text, { delay: 8 });
+    await page.waitForTimeout(300);
+    if ((await field.inputValue().catch(() => text)) === text) return;
+    await field.click();
+    await page.waitForTimeout(400);
+  }
+  throw new Error(`could not type into "${name}"`);
+}
+
+export const button = (page: Page, name: string | RegExp) =>
+  page.getByRole('button', { name, exact: typeof name === 'string' });
+
+export async function signup(page: Page, username: string) {
+  const email = emailFor(username);
+  await page.goto('/');
+  await button(page, 'Create an account').click();
+  await fill(page, 'Email address', email);
+  await button(page, 'Send me a code').click();
+  await fill(page, 'Verification code', await codeFor(email));
+  await button(page, 'Verify').click();
+  await fill(page, 'Username', username);
+  await fill(page, 'Password', PASSWORD);
+  await fill(page, 'Repeat password', PASSWORD);
+  await button(page, 'Create account').click();
+  // The first device of a new account is shown its recovery key exactly once and must confirm it
+  // was saved before going on.
+  await expect(page.getByText('Save your recovery key').first()).toBeVisible();
+  await page.getByRole('checkbox', { name: 'I have saved my recovery key' }).click();
+  await button(page, 'Continue').click();
+  // Signed in: the home screen shows the empty state.
+  await expect(page.getByText('No conversations yet').first()).toBeVisible();
+}
+
