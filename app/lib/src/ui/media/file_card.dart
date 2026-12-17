@@ -23,18 +23,54 @@ IconData fileIcon(String name, String mime) {
   return Icons.insert_drive_file_outlined;
 }
 
-class FileCard extends StatelessWidget {
+class FileCard extends StatefulWidget {
   const FileCard({super.key, required this.host, required this.attachment, required this.width});
   final MediaHost host;
   final Attachment attachment;
   final double width;
 
   @override
+  State<FileCard> createState() => _FileCardState();
+}
+
+class _FileCardState extends State<FileCard> {
+  /// Within the device's size rule the file downloads by itself; larger ones wait for a tap.
+  bool get _autoLoads => widget.attachment.size <= widget.host.autoLoad.filesMaxBytes;
+
+  bool _downloaded = false;
+  bool _disposed = false;
+
+  bool get _needsTap => !_autoLoads && !_downloaded;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_autoLoads) _download();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  Future<void> _download() async {
+    try {
+      await widget.host.load(widget.attachment);
+      if (!_disposed) setState(() => _downloaded = true);
+    } catch (_) {
+      // Left as it is: a tap tries again.
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final a = attachment;
+    final a = widget.attachment;
+    final width = widget.width;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final size = formatBytes(a.size);
+    final detail = _needsTap ? MediaStrings.tapToDownload(size) : size;
     return Semantics(
       button: true,
       label: MediaStrings.fileLabel(a.name, size),
@@ -45,7 +81,7 @@ class FileCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(14),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
-            onTap: () => host.save(context, a),
+            onTap: _needsTap ? _download : () => widget.host.save(context, a),
             child: Container(
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(14),
@@ -75,7 +111,7 @@ class FileCard extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(shown, maxLines: 1, style: style),
-                            Text(size, style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                            Text(detail, style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
                           ],
                         );
                       },

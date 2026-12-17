@@ -7,6 +7,7 @@ import '../../api/api_client.dart';
 import '../../state/app_state.dart';
 import '../../state/models.dart';
 import '../../state/settings.dart';
+import '../chat/timer_chip.dart';
 import '../settings/chat_settings_sheet.dart';
 import '../strings/groups.dart';
 import 'group_info_screen.dart';
@@ -34,7 +35,7 @@ class GroupAppBarTitle extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ChatTimerTitle(name: c.title, seconds: app.timerSecondsFor(c)),
             Text(GroupStrings.membersCount(count), style: Theme.of(context).textTheme.labelSmall),
           ],
         ),

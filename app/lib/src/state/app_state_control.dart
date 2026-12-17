@@ -24,10 +24,7 @@ extension YapAppControl on YapApp {
           c.nameSeq = m.seq;
         }
       case 'timer':
-        if (m.seq > c.timerSeq && d['s'] is int) {
-          c.timerSeconds = (d['s'] as int).clamp(0, 31536000);
-          c.timerSeq = m.seq;
-        }
+        applyTimerControl(c, m.seq, d);
       case 'sys':
         break;
       default:

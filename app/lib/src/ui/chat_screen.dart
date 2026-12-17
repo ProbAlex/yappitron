@@ -5,6 +5,7 @@ import '../api/api_client.dart';
 import '../state/app_state.dart';
 import '../state/models.dart';
 import 'attachments.dart';
+import 'chat/timer_chip.dart';
 import 'format.dart';
 import 'groups/group_chrome.dart';
 import 'strings/groups.dart';
@@ -109,7 +110,9 @@ class _ChatScreenState extends State<ChatScreen> {
         return Scaffold(
           appBar: AppBar(
             automaticallyImplyLeading: !widget.embedded,
-            title: c.isGroup ? GroupAppBarTitle(app: app, conversation: c) : Text(c.peer),
+            title: c.isGroup
+                ? GroupAppBarTitle(app: app, conversation: c)
+                : ChatTimerTitle(name: c.peer, seconds: app.timerSecondsFor(c)),
             actions: [ChatMenuButton(app: app, conversation: c)],
           ),
           body: Column(
@@ -359,7 +362,7 @@ class _Bubble extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Flexible(child: LinkText(message.text)),
+                    Flexible(child: LinkText(message.text, confirmLinks: host.confirmLinks)),
                     ReceiptTicks(conversation: conversation, message: message),
                   ],
                 ),

@@ -100,15 +100,12 @@ class ChatSettingsSheet extends StatelessWidget {
                     ],
                     onChanged: (v) => app.updateChatSettings(c, (x) => x.sendRead = v),
                   ),
-                  ChoiceTile<int?>(
+                  ChoiceTile<int>(
                     title: SettingsStrings.chatTimerTitle,
                     subtitle: SettingsStrings.chatTimerHelp,
-                    value: chat.disappearAfterSeconds,
-                    options: [
-                      const ChoiceOption(null, SettingsStrings.useDefault),
-                      for (final o in timerChoices) ChoiceOption<int?>(o.value, o.label),
-                    ],
-                    onChanged: (v) => app.updateChatSettings(c, (x) => x.disappearAfterSeconds = v),
+                    value: app.timerSecondsFor(c),
+                    options: timerChoices,
+                    onChanged: (v) => app.setChatTimer(c, v),
                   ),
                   YapSwitchTile(
                     title: SettingsStrings.chatMuteTitle,

@@ -794,6 +794,56 @@ void main() {
         alice2.dispose();
       }), skip: skip, timeout: const Timeout(Duration(seconds: 120)));
 
+  test('disappearing messages: the timer reaches the other side, a timed message is gone on both, and the server forgets it', () => diagnosing(() async {
+    // An hour of timer runs as one second here, so the message expires during the test.
+    ExpiryDebug.timerScale = 1 / 3600;
+    addTearDown(() => ExpiryDebug.timerScale = 1);
+    final (alice, _, _) = await signUp('alice');
+    final (bob, _, bobName) = await signUp('bob');
+
+    final convId = await alice.startConversation(bobName);
+    await eventually(() => bob.conversation(convId) != null, what: 'the request');
+    await bob.accept(bob.conversation(convId)!);
+    await eventually(() => alice.conversation(convId)!.state == ConversationState.joined, what: 'joined');
+    final aliceChat = alice.conversation(convId)!;
+    final bobChat = bob.conversation(convId)!;
+
+    // Alice turns the timer on: Bob's chat agrees, and a line says who did it.
+    await alice.setChatTimer(aliceChat, 3600);
+    await eventually(() => bobChat.timerSeconds == 3600, what: 'the timer reaches Bob');
+    expect(alice.timerSecondsFor(aliceChat), 3600);
+    await eventually(() => bobChat.messages.any((m) => m.isSystem), what: 'the line in the chat');
+    expect(bobChat.messages.where((m) => m.isSystem).single.text, contains('turned on disappearing messages: 1 hour'));
+    expect(bobChat.messages.any((m) => m.ctl == 'timer'), isFalse, reason: 'control messages are never shown');
+
+    await alice.send(aliceChat, 'this one is temporary');
+    await eventually(() => bobChat.messages.any((m) => m.text == 'this one is temporary'), what: 'the timed message');
+    final timed = aliceChat.messages.firstWhere((m) => m.text == 'this one is temporary');
+    expect(timed.ex, 1, reason: 'stamped with the timer, scaled');
+    final seq = timed.seq;
+
+    // Gone on both sides once its time has passed.
+    await eventually(() => !aliceChat.messages.any((m) => m.seq == seq), what: 'gone for Alice', seconds: 20);
+    await eventually(() => !bobChat.messages.any((m) => m.seq == seq), what: 'gone for Bob', seconds: 20);
+
+    // The server keeps neither the log entry nor the archive rows once everyone has acknowledged it.
+    await eventuallyAsync(
+      () async => await sql("SELECT count(*) FROM messages WHERE conversation_id = '$convId' AND seq = $seq") == '0',
+      what: 'the log entry pruned',
+      seconds: 20,
+    );
+    await eventuallyAsync(
+      () async => await sql("SELECT count(*) FROM archive WHERE conversation_id = '$convId' AND seq = $seq") == '0',
+      what: 'the archive rows deleted',
+      seconds: 20,
+    );
+
+    // The line and the timer are kept: they never expire.
+    expect(bobChat.messages.any((m) => m.isSystem), isTrue);
+    alice.dispose();
+    bob.dispose();
+  }), skip: skip ?? (pgContainer == null ? 'needs the local runner (YAP_E2E_PG)' : null), timeout: const Timeout(Duration(seconds: 120)));
+
 }
 
 bool _contains(Uint8List haystack, Uint8List needle) {

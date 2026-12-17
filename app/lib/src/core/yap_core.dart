@@ -45,6 +45,7 @@ abstract final class _M {
   static const vaultOpen = 41;
   static const blobSeal = 50;
   static const blobOpen = 51;
+  static const kdfSlow = 52;
 }
 
 const typingModePreview = 0;
@@ -141,6 +142,11 @@ class YapCore {
 
   /// A key derived from [secret] for one purpose; different labels give unrelated keys.
   Uint8List deriveKey(Uint8List secret, String label) => _call(_M.deriveKey, [secret, _s(label)]).first;
+
+  /// A memory-hard key from a low-entropy [secret] (the app lock PIN): Argon2id, 19 MiB, 2
+  /// passes, 32 bytes. [salt] must be at least 8 bytes. Slow on purpose (about a fraction of a
+  /// second on a phone).
+  Uint8List kdfSlow(Uint8List secret, Uint8List salt) => _call(_M.kdfSlow, [secret, salt]).first;
 
   // ----- live typing -----
 

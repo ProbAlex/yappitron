@@ -48,8 +48,11 @@ only for images, video and `text/*`. Everything is checked against its bytes bef
 | Text (txt, log, json, csv, code and config names) | Monospace preview in the same kind of card. |
 | Anything else (including SVG, PDF, audio, archives) | A file card: icon, name, size. Tap saves it. |
 
-Files of up to 10 MB that are photos load by themselves; larger ones wait for a tap, as before.
-Text and Markdown files up to 1 MB load by themselves (their preview needs the whole file).
+**What loads by itself** is a device setting (not synced; see `DeviceSettings` in
+`app/lib/src/state/settings_device.dart`). Defaults: photos up to 25 MB load by themselves; videos
+do not; other files, and text and Markdown previews, up to 10 MB do. Anything over the rule shows
+a card "Tap to download (4.2 MB)"; a tap loads it. A video that is downloaded still waits for a tap
+to play. Nothing is ever played by itself. The rules are shown in Settings, Chats and media.
 
 **Photos.** The frame is reserved from the stored width and height before the bytes arrive, so the
 list does not jump. A single photo is at most `min(75% of the chat column, 420 dp)` wide, is never
@@ -61,10 +64,34 @@ one message and show as the grid. Photos are decoded at the size they are drawn 
 screen density), so a huge original does not cost its full size in memory on screen. The viewer
 decodes at about twice the screen width.
 
+**Photo metadata.** With "Remove location and camera details from photos" on (the default), the
+sender's app removes metadata from a photo before encrypting it (`app/lib/src/state/strip_metadata.dart`,
+pure Dart, bytes in and bytes out, nothing re-encoded, so the pixels and the size stay):
+
+- JPEG: EXIF (GPS, camera, times, thumbnail) and XMP are dropped; comments and other application
+  segments too. The ICC colour profile (APP2), the JFIF header (APP0) and the Adobe marker (APP14,
+  which CMYK files need for their colours) are kept. The EXIF orientation is kept: when it is not 1,
+  a minimal EXIF block with only that tag is written.
+- PNG: text (tEXt, zTXt, iTXt), EXIF (eXIf) and time chunks are dropped; the colour chunks and
+  animation chunks stay. An EXIF orientation in a PNG is dropped (the app does not use it).
+- WebP: EXIF is cut to the orientation tag, XMP is dropped, and the VP8X flags and sizes are fixed.
+- GIF: comments and application extensions other than the NETSCAPE loop count are dropped.
+- Anything else, including every video, is sent unchanged. **Videos are not stripped yet**: their
+  location and device data go out as they are. Unreadable photos are sent unchanged too.
+
+A photo that changed is measured again, so its stored width and height stay right. The setting is
+device-independent (synced with the other settings) and only changes what this person sends.
+
 **Viewer.** Full screen. Pinch to zoom, double-tap to zoom in around the tapped point (double-tap
 again to return), swipe to move between the photos of the message (arrow keys and buttons on a wide
 window). When a photo is zoomed in, swiping pans it instead of turning the page. Save and close are
 in the top bar; Escape closes.
+
+**Disappearing messages.** When a timer is on, the sender's app removes the attachments it sent
+(`DELETE /api/v1/blobs/{id}`, uploader only) as the message expires. Receivers only drop their cached
+copy: the API has no way for a receiver to delete a file it did not upload. So an encrypted file
+stays on the server until the sender's device has expired it (or the conversation is deleted, or
+the account is deleted). If the sender never comes back, the file stays. Nothing else about it is kept.
 
 **Video.** Nothing plays by itself, and nothing plays with sound until the person taps play. The
 frame is 16:9 until the video is known. Controls: play and pause, a seek bar with the time, mute,
@@ -74,15 +101,16 @@ release); on the phone and desktop platforms that play inline they are written t
 folder that is deleted when the video is released. Names from messages are reduced to their last
 path part before they touch the disk.
 
-**Text and Markdown.** The first 200 KB of a file is shown, and the card says so when the file is
+**Text and Markdown.** With "Format Markdown files" off (Settings, Chats), a `.md` file is shown as plain text, like
+a `.txt` file. The first 200 KB of a file is shown, and the card says so when the file is
 longer. A file is shown as text only if its bytes are text: a NUL byte, or bytes that are not
 valid UTF-8, means it is shown as a plain file. The cut never splits a character. JSON is
 pretty-printed when the whole file is shown and parses. Plain text is selectable and scrolls
 sideways for long lines. Monospace text uses Liberation Mono (SIL Open Font License), bundled with
 the app, so the web build never fetches a font from elsewhere. Markdown uses GitHub-style rules: headings, lists, task lists, code
 blocks (monospace, scroll sideways), tables, block quotes, and links. A link opens only after the
-confirmation sheet shows its real address, and only if it is a web address (http or https, no
-credentials). Pictures inside Markdown are never fetched: they show as a placeholder with the
+confirmation sheet shows its real address (unless "Ask before opening links" is off in settings),
+and only if it is a web address (http or https, no credentials). Pictures inside Markdown are never fetched: they show as a placeholder with the
 host name, so the other site cannot learn who is reading. A Markdown card is at most 320 dp tall on a
 phone and 420 dp on a wide window, with a soft fade at its bottom when more is below. A short
 plain-text file gets a card only as tall as its lines.

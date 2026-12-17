@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 
 import '../../state/models.dart';
+import '../../state/settings_device.dart';
 
 /// Decrypted bytes of an attachment (downloaded and checked on first use).
 typedef BlobLoader = Future<Uint8List> Function(Attachment a);
@@ -14,15 +15,22 @@ typedef BlobLoader = Future<Uint8List> Function(Attachment a);
 typedef BlobSaver = Future<void> Function(BuildContext context, Attachment a);
 
 class MediaHost {
-  const MediaHost({required this.load, required this.save});
+  const MediaHost({
+    required this.load,
+    required this.save,
+    this.renderMarkdown = true,
+    this.confirmLinks = true,
+    this.autoLoad = const AutoLoadRules(),
+  });
   final BlobLoader load;
   final BlobSaver save;
+
+  /// Show Markdown files as formatted text (off: as plain text, like a .txt file).
+  final bool renderMarkdown;
+
+  /// Ask before a link opens (off: a tapped link opens at once).
+  final bool confirmLinks;
+
+  /// Which files load by themselves (see [AutoLoadRules]).
+  final AutoLoadRules autoLoad;
 }
-
-/// Files over this size are not fetched by themselves: the person taps to load them. Keeps a
-/// chat with many large photos from downloading all of them at once.
-const kAutoLoadBytes = 10 * 1024 * 1024;
-
-/// Text and markdown are read into memory whole before the preview is cut, so they load by
-/// themselves only when small.
-const kAutoLoadTextBytes = 1024 * 1024;

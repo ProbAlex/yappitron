@@ -99,14 +99,26 @@ Future<void> saveAttachment(BuildContext context, YapApp app, Attachment a) asyn
 }
 
 /// What the media widgets use to load and save attachments of [app].
-MediaHost mediaHostFor(YapApp app) => MediaHost(load: app.loadAttachment, save: (context, a) => saveAttachment(context, app, a));
+MediaHost mediaHostFor(YapApp app) => MediaHost(
+  load: app.loadAttachment,
+  save: (context, a) => saveAttachment(context, app, a),
+  renderMarkdown: app.settings.renderMarkdown,
+  confirmLinks: app.settings.confirmLinks,
+  autoLoad: app.device.autoLoadRules,
+);
 
 // ---------------------------------------------------------------- display
 
 /// All attachments of one message: photos as one image or a grid, then each other file with
 /// the widget for its kind. [width] is the width media may take in the chat column.
 class AttachmentGroup extends StatelessWidget {
-  const AttachmentGroup({super.key, required this.host, required this.attachments, required this.width, required this.mine});
+  const AttachmentGroup({
+    super.key,
+    required this.host,
+    required this.attachments,
+    required this.width,
+    required this.mine,
+  });
   final MediaHost host;
   final List<Attachment> attachments;
   final double width;
@@ -138,7 +150,7 @@ class AttachmentGroup extends StatelessWidget {
 
   Widget _one(Attachment a) => switch (classifyAttachment(a.name, a.mime)) {
     MediaKind.video => VideoCard(host: host, attachment: a, maxWidth: width),
-    MediaKind.markdown => DocumentCard(host: host, attachment: a, maxWidth: width, markdown: true),
+    MediaKind.markdown => DocumentCard(host: host, attachment: a, maxWidth: width, markdown: host.renderMarkdown),
     MediaKind.text => DocumentCard(host: host, attachment: a, maxWidth: width, markdown: false),
     MediaKind.image || MediaKind.file => FileCard(host: host, attachment: a, width: width),
   };

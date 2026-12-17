@@ -9,6 +9,7 @@ import '../../api/api_client.dart';
 import '../../state/models.dart';
 import '../../state/mime.dart';
 import '../strings/media.dart';
+import '../../state/settings_device.dart';
 import 'layout.dart';
 import 'media_host.dart';
 import 'image_viewer.dart';
@@ -50,15 +51,22 @@ class _ImageTileState extends State<ImageTile> {
 
   Attachment get a => widget.attachment;
 
+  /// Photos load by themselves when the device rule says so, and when they are not too large.
+  bool get _autoLoads => widget.host.autoLoad.images && a.size <= kAutoLoadImageBytes;
+
   @override
   void initState() {
     super.initState();
-    if (widget.autoLoad && a.size <= kAutoLoadBytes) {
+    if (widget.autoLoad && _autoLoads) {
       _bytes = widget.host.load(a);
     }
   }
 
-  void _retry() => setState(() => _bytes = widget.host.load(a));
+  void _retry() {
+    setState(() {
+      _bytes = widget.host.load(a);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -80,7 +88,7 @@ class _ImageTileState extends State<ImageTile> {
         TextButton.icon(
           onPressed: _retry,
           icon: const Icon(Icons.download_outlined),
-          label: Text(MediaStrings.loadPhoto(formatBytes(a.size))),
+          label: Text(MediaStrings.tapToDownload(formatBytes(a.size))),
         ),
       );
     } else {

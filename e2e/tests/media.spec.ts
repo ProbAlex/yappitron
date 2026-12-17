@@ -173,10 +173,13 @@ test('photo, video, Markdown, text and a link card arrive and look right on a ph
     for (const name of grid) await expect(bob.page.getByLabel(`Photo ${name}`)).toBeVisible();
     await expect(bob.page.getByLabel('They said: three from the walk')).toBeVisible();
 
-    // Video: shown with a play button, nothing plays by itself, and it plays when asked.
+    // Video: by default it waits for a tap to download (the device rule is off), nothing plays by
+    // itself, and once downloaded it plays when asked.
     await attach(alice.page, 'clip.webm', 'video/webm', clip, 'a short clip');
     await expect(bob.page.getByLabel('Video clip.webm')).toBeVisible();
     await expect(bob.page.getByRole('button', { name: 'Pause' })).toHaveCount(0);
+    await bob.page.getByRole('button', { name: /^Tap to download/ }).click();
+    await expect(bob.page.getByRole('button', { name: 'Play' }).last()).toBeVisible({ timeout: 20_000 });
     await bob.page.getByRole('button', { name: 'Play' }).last().click();
     await expect(bob.page.getByRole('button', { name: 'Pause' }).first()).toBeVisible({ timeout: 20_000 });
 

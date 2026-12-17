@@ -10,7 +10,8 @@ abstract final class SettingsStrings {
   static const continueAction = 'Continue';
   static const retry = 'Try again';
   static const loadFailed = 'Could not load this. Check your connection and try again.';
-  static const saveFailed = 'Could not save. Your change stays on this device and is sent again when you are back online.';
+  static const saveFailed =
+      'Could not save. Your change stays on this device and is sent again when you are back online.';
   static const menuEntry = 'Settings';
   static const chatSettingsMenu = 'Chat settings';
   static const onlyThisDevice = 'Stays on this device. It is not synced to your other devices.';
@@ -52,7 +53,8 @@ abstract final class SettingsStrings {
   static const typingOff = 'Do not show typing';
   static const typingOffHelp = 'People see nothing while you type. Your messages still arrive when you send them.';
   static const deliveredTitle = 'Send delivered receipts';
-  static const deliveredHelp = 'Others see a mark when I have received their message. When this is off, they see no delivered mark from me.';
+  static const deliveredHelp =
+      'Others see a mark when I have received their message. When this is off, they see no delivered mark from me.';
   static const readTitle = 'Send read receipts';
   static const readHelp = 'Others see when I have opened their chat. When this is off, they see no read mark from me.';
   static const previewsTitle = 'Link previews';
@@ -68,7 +70,8 @@ abstract final class SettingsStrings {
   static const previewsKeepOff = 'Keep off';
   static const previewsTurnOn = 'Turn on';
   static const blockedTitle = 'Blocked people';
-  static const blockedHelp = 'Blocked people are not told. A request they have sent you is declined. The server knows who has blocked whom; see About.';
+  static const blockedHelp =
+      'Blocked people are not told. A request they have sent you is declined. The server knows who has blocked whom; see About.';
   static const blockedNone = 'You have not blocked anyone.';
   static const blockAdd = 'Block someone';
   static const blockPromptTitle = 'Block someone';
@@ -80,34 +83,42 @@ abstract final class SettingsStrings {
   static const timerTitle = 'Disappearing messages by default';
   static const timerHelp = 'New chats start with this timer. You can change it in each chat.';
   static const enterSendsTitle = 'Enter sends the message';
-  static const enterSendsHelp = 'On a computer, Enter sends and Shift and Enter starts a new line. When this is off, Enter starts a new line.';
-  static const markdownTitle = 'Show formatting';
-  static const markdownHelp = 'Shows bold, italic and code in messages as formatting. When this is off, they show exactly as typed.';
+  static const enterSendsHelp =
+      'On a computer, Enter sends and Shift and Enter starts a new line. When this is off, Enter starts a new line.';
+  static const markdownTitle = 'Format Markdown files';
+  static const markdownHelp =
+      'Shows .md files with headings, lists and links formatted. When this is off, they show as plain text, like a .txt file.';
   static const confirmLinksTitle = 'Ask before opening links';
   static const confirmLinksHelp = 'Shows the full address first, so you can see where a link goes.';
   static const clearAllTitle = 'Clear all local history';
   static const clearAllHelp = 'Removes every message from this device. Your chats stay.';
   static const clearAllConfirmTitle = 'Clear every message on this device?';
-  static const clearAllConfirmBody = 'The messages are removed from this device only. Your other devices and the encrypted history backup keep their copies.';
+  static const clearAllConfirmBody =
+      'The messages are removed from this device only. Your other devices and the encrypted history backup keep their copies.';
   static const clearAction = 'Clear';
   static const cleared = 'Messages cleared on this device.';
   static const exportTitle = 'Export my data';
-  static const exportHelp = 'Saves a file with the text, times and senders of the chats on this device. File contents are not included.';
-  static const exportNote = 'Text, times and senders of the chats on this device, with file names and sizes. File contents are not included.';
+  static const exportHelp =
+      'Saves a file with the text, times and senders of the chats on this device. File contents are not included.';
+  static const exportNote =
+      'Text, times and senders of the chats on this device, with file names and sizes. File contents are not included.';
   static const exportSaved = 'Export saved.';
   static const exportFailed = 'Could not save the export.';
 
   // ---- media
   static const dlImagesTitle = 'Download photos automatically';
-  static const dlImagesHelp = 'Photos load on their own. When this is off, you tap each one to load it.';
+  static const dlImagesHelp =
+      'Photos up to 25 MB load on their own. Larger ones, or all of them when this is off, wait for a tap.';
   static const dlVideosTitle = 'Download videos automatically';
-  static const dlVideosHelp = 'Videos load on their own. When this is off, you tap each one to load it.';
+  static const dlVideosHelp =
+      'Videos load on their own. When this is off, you tap each one to download it. Nothing plays by itself.';
   static const dlFilesTitle = 'Download files automatically';
-  static const dlFilesHelp = 'Files up to this size load on their own. Larger files need a tap.';
+  static const dlFilesHelp =
+      'Files up to this size load on their own, and so do text and Markdown previews. Larger files wait for a tap.';
   static const dlFilesNever = 'Never';
   static String dlFilesUpTo(int mb) => 'Up to $mb MB';
   static const stripTitle = 'Remove location and camera details from photos';
-  static const stripHelp = 'Removes the location and camera model from photos I send.';
+  static const stripHelp = 'Removes location and camera details from the photos I send. Videos are not changed yet.';
 
   // ---- appearance
   static const themeTitle = 'Theme';
@@ -123,7 +134,8 @@ abstract final class SettingsStrings {
 
   // ---- security
   static const lockTitle = 'Lock with a PIN';
-  static const lockHelp = 'Asks for a PIN when the app opens, and after the time you choose in the background. '
+  static const lockHelp =
+      'Asks for a PIN when the app opens, and after the time you choose in the background. '
       'This keeps casual access out on this device. It is not encryption, and it does not replace your device passcode.';
   static const setPin = 'Set a PIN';
   static const changePin = 'Change PIN';
@@ -149,14 +161,17 @@ abstract final class SettingsStrings {
   static const lockSignOut = 'Sign out instead';
   static const lockSignOutHelp = 'Removes the PIN from this device and signs you out.';
   static const hideSwitcherTitle = 'Hide chats in the app switcher';
-  static const hideSwitcherHelp = 'On phones, the app shows a blank screen in the app switcher and while it is in the background.';
+  static const hideSwitcherHelp =
+      'On phones, the app shows a blank screen in the app switcher and while it is in the background.';
   static const noCaptureTitle = 'Block screenshots (Android)';
   static const noCaptureHelp = 'Stops screenshots and screen recording of Yappitron. Other systems do not offer this.';
   static const recoveryTitle = 'Recovery key';
-  static const recoveryHelp = 'The recovery key cannot be shown again. You can make a new one, and the old one stops working at once.';
+  static const recoveryHelp =
+      'The recovery key cannot be shown again. You can make a new one, and the old one stops working at once.';
   static const recoveryAction = 'Make a new recovery key';
   static const recoveryConfirmTitle = 'Make a new recovery key?';
-  static const recoveryConfirmBody = 'The current recovery key stops working. The new one is shown once, so write it down before you close it.';
+  static const recoveryConfirmBody =
+      'The current recovery key stops working. The new one is shown once, so write it down before you close it.';
   static const devicesTitle = 'Linked devices';
   static const devicesHelp = 'See which devices are signed in, and remove the ones you no longer use.';
   static const signOutTitle = 'Sign out on this device';
@@ -177,8 +192,10 @@ abstract final class SettingsStrings {
   static const deleteAccountTitle = 'Delete account';
   static const deleteAccountHelp = 'Removes your account from the server. This cannot be undone.';
   static const deleteSheetTitle = 'Delete your account?';
-  static const deleteWhat = 'Removed from the server: your account and username, your devices and sign-ins, your encrypted history backup, your blocks, your synced settings and the files you sent.';
-  static const deleteWhatChats = 'Everyone in your chats sees that you left. A chat that nobody is in any more is deleted.';
+  static const deleteWhat =
+      'Removed from the server: your account and username, your devices and sign-ins, your encrypted history backup, your blocks, your synced settings and the files you sent.';
+  static const deleteWhatChats =
+      'Everyone in your chats sees that you left. A chat that nobody is in any more is deleted.';
   static const deleteWhatOthers = 'Copies of your messages on other people\'s devices stay on their devices.';
   static const deleteWhatHere = 'This device is cleared as well, and you are signed out.';
   static const deleteWhatNever = 'This cannot be undone.';
@@ -209,7 +226,8 @@ abstract final class SettingsStrings {
 
   // ---- chat settings sheet
   static const chatSheetTitle = 'Chat settings';
-  static const chatSheetHelp = 'These apply to this chat on this device only. They are not synced to your other devices. '
+  static const chatSheetHelp =
+      'These apply to this chat on this device only. They are not synced to your other devices. '
       'Each one only changes what I send.';
   static const useDefault = 'Use my default';
   static const on = 'On';
@@ -224,15 +242,10 @@ abstract final class SettingsStrings {
   static const chatClearTitle = 'Clear this chat on this device';
   static const chatClearHelp = 'Removes the messages in this chat from this device only.';
   static const chatClearConfirmTitle = 'Clear this chat?';
-  static const chatClearConfirmBody = 'The messages are removed from this device only. Your other devices and the encrypted history backup keep their copies.';
+  static const chatClearConfirmBody =
+      'The messages are removed from this device only. Your other devices and the encrypted history backup keep their copies.';
   static const chatCleared = 'This chat is cleared on this device.';
 
   // ---- timer and duration choices
-  static const timerOff = 'Off';
-  static const timer30s = '30 seconds';
-  static const timer5m = '5 minutes';
-  static const timer1h = '1 hour';
-  static const timer1d = '1 day';
-  static const timer1w = '1 week';
   static const chatTimerNever = 'Messages stay';
 }

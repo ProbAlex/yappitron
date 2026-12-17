@@ -165,6 +165,7 @@ extension YapAppSync on YapApp {
       await _saveConvs();
       notifyListeners();
       unawaited(_flushArchive());
+      unawaited(_sweepExpired());
     } on ApiException {
       // Offline or session expired; the realtime layer reconnects and we refresh again.
     }
@@ -261,16 +262,19 @@ extension YapAppSync on YapApp {
           sender: who,
           ctl: ctl,
           data: j['cd'] is Map ? Map<String, dynamic>.from(j['cd'] as Map) : null,
+          ex: j['ex'] is int ? (j['ex'] as int).clamp(0, maxTimerSeconds) : 0,
         );
         // Control messages (receipts, group name, timers) change state; only `sys` lines are shown.
-        if ((ctl == null || m.isSystem) && !c.hasSeq(e.seq)) {
+        // A timed message already past its time is never shown (see app_state_expiry.dart).
+        final expired = _alreadyExpired(m);
+        if ((ctl == null || m.isSystem) && !c.hasSeq(e.seq) && !expired) {
           c.addMessage(m);
           if (!mine && ctl == null && openConversationId != c.id && !c.chat.muted) c.unread++;
         }
         if (ctl != null) _applyControl(c, m);
         if (!mine && ctl == null) _noteIncoming(c, e.seq);
         // Receipts are never archived: they only matter while the people involved are around.
-        if (ctl != 'rcpt') _archiveQueue.add((conv: c.id, message: m));
+        if (ctl != 'rcpt' && !expired) _archiveQueue.add((conv: c.id, message: m));
         if (!mine && ctl == null) c.typers.remove(who);
       } on CoreException catch (ex) {
         if (!ex.isOwnMessage) {
@@ -297,6 +301,7 @@ extension YapAppSync on YapApp {
     await _saveConvs();
     _rt?.sendAck(c.id, c.lastSeq);
     notifyListeners();
+    _armExpiry();
     unawaited(_flushArchive());
   }
 

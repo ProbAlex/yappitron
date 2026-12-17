@@ -8,17 +8,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../state/app_state.dart';
 import '../strings/settings.dart';
+import '../strings/timer.dart';
 import '../theme/widgets.dart';
 import 'settings_widgets.dart';
 
-/// Choices for "New chats start with this timer" (seconds; 0 means messages stay).
-const timerChoices = [
-  ChoiceOption(0, SettingsStrings.timerOff),
-  ChoiceOption(30, SettingsStrings.timer30s),
-  ChoiceOption(300, SettingsStrings.timer5m),
-  ChoiceOption(3600, SettingsStrings.timer1h),
-  ChoiceOption(86400, SettingsStrings.timer1d),
-  ChoiceOption(604800, SettingsStrings.timer1w),
+/// Choices for a disappearing-message timer (seconds; 0 means messages stay). Used by the default
+/// for new chats and by each chat's settings.
+final timerChoices = [
+  for (final s in const [0, 3600, 86400, 604800, 2419200]) ChoiceOption(s, TimerStrings.label(s)),
 ];
 
 class ChatsSection extends StatelessWidget {
@@ -59,46 +56,48 @@ class ChatsSection extends StatelessWidget {
       listenable: app,
       builder: (context, _) {
         final s = app.settings;
-        return SettingsList(children: [
-          ChoiceTile<int>(
-            title: SettingsStrings.timerTitle,
-            subtitle: SettingsStrings.timerHelp,
-            value: s.disappearAfterSeconds,
-            options: timerChoices,
-            onChanged: (v) => app.updateSettings((x) => x.disappearAfterSeconds = v),
-          ),
-          const YapSectionHeader(title: SettingsStrings.chats),
-          YapSwitchTile(
-            title: SettingsStrings.enterSendsTitle,
-            subtitle: SettingsStrings.enterSendsHelp,
-            value: s.enterToSend,
-            onChanged: (v) => app.updateSettings((x) => x.enterToSend = v),
-          ),
-          YapSwitchTile(
-            title: SettingsStrings.markdownTitle,
-            subtitle: SettingsStrings.markdownHelp,
-            value: s.renderMarkdown,
-            onChanged: (v) => app.updateSettings((x) => x.renderMarkdown = v),
-          ),
-          YapSwitchTile(
-            title: SettingsStrings.confirmLinksTitle,
-            subtitle: SettingsStrings.confirmLinksHelp,
-            value: s.confirmLinks,
-            onChanged: (v) => app.updateSettings((x) => x.confirmLinks = v),
-          ),
-          YapSettingsTile(
-            title: SettingsStrings.clearAllTitle,
-            subtitle: SettingsStrings.clearAllHelp,
-            icon: Icons.delete_sweep_outlined,
-            onTap: () => _clearAll(context),
-          ),
-          YapSettingsTile(
-            title: SettingsStrings.exportTitle,
-            subtitle: SettingsStrings.exportHelp,
-            icon: Icons.download_outlined,
-            onTap: () => _export(context),
-          ),
-        ]);
+        return SettingsList(
+          children: [
+            ChoiceTile<int>(
+              title: SettingsStrings.timerTitle,
+              subtitle: SettingsStrings.timerHelp,
+              value: s.disappearAfterSeconds,
+              options: timerChoices,
+              onChanged: (v) => app.updateSettings((x) => x.disappearAfterSeconds = v),
+            ),
+            const YapSectionHeader(title: SettingsStrings.chats),
+            YapSwitchTile(
+              title: SettingsStrings.enterSendsTitle,
+              subtitle: SettingsStrings.enterSendsHelp,
+              value: s.enterToSend,
+              onChanged: (v) => app.updateSettings((x) => x.enterToSend = v),
+            ),
+            YapSwitchTile(
+              title: SettingsStrings.markdownTitle,
+              subtitle: SettingsStrings.markdownHelp,
+              value: s.renderMarkdown,
+              onChanged: (v) => app.updateSettings((x) => x.renderMarkdown = v),
+            ),
+            YapSwitchTile(
+              title: SettingsStrings.confirmLinksTitle,
+              subtitle: SettingsStrings.confirmLinksHelp,
+              value: s.confirmLinks,
+              onChanged: (v) => app.updateSettings((x) => x.confirmLinks = v),
+            ),
+            YapSettingsTile(
+              title: SettingsStrings.clearAllTitle,
+              subtitle: SettingsStrings.clearAllHelp,
+              icon: Icons.delete_sweep_outlined,
+              onTap: () => _clearAll(context),
+            ),
+            YapSettingsTile(
+              title: SettingsStrings.exportTitle,
+              subtitle: SettingsStrings.exportHelp,
+              icon: Icons.download_outlined,
+              onTap: () => _export(context),
+            ),
+          ],
+        );
       },
     );
   }
@@ -114,43 +113,47 @@ final fileSizeChoices = [
   ChoiceOption(100, SettingsStrings.dlFilesUpTo(100)),
 ];
 
+/// The automatic download rules are device-local (not synced): they change this device only.
 class MediaSection extends StatelessWidget {
   const MediaSection({super.key, required this.app});
   final YapApp app;
 
   @override
   Widget build(BuildContext context) {
+    final d = app.device;
     return ListenableBuilder(
-      listenable: app,
+      listenable: Listenable.merge([app, d]),
       builder: (context, _) {
         final s = app.settings;
-        return SettingsList(children: [
-          YapSwitchTile(
-            title: SettingsStrings.dlImagesTitle,
-            subtitle: SettingsStrings.dlImagesHelp,
-            value: s.autoDownloadImages,
-            onChanged: (v) => app.updateSettings((x) => x.autoDownloadImages = v),
-          ),
-          YapSwitchTile(
-            title: SettingsStrings.dlVideosTitle,
-            subtitle: SettingsStrings.dlVideosHelp,
-            value: s.autoDownloadVideos,
-            onChanged: (v) => app.updateSettings((x) => x.autoDownloadVideos = v),
-          ),
-          ChoiceTile<int>(
-            title: SettingsStrings.dlFilesTitle,
-            subtitle: SettingsStrings.dlFilesHelp,
-            value: s.autoDownloadFilesMaxMb,
-            options: fileSizeChoices,
-            onChanged: (v) => app.updateSettings((x) => x.autoDownloadFilesMaxMb = v),
-          ),
-          YapSwitchTile(
-            title: SettingsStrings.stripTitle,
-            subtitle: SettingsStrings.stripHelp,
-            value: s.stripPhotoMetadata,
-            onChanged: (v) => app.updateSettings((x) => x.stripPhotoMetadata = v),
-          ),
-        ]);
+        return SettingsList(
+          children: [
+            YapSwitchTile(
+              title: SettingsStrings.dlImagesTitle,
+              subtitle: SettingsStrings.dlImagesHelp,
+              value: d.autoDownloadImages,
+              onChanged: (v) => d.setAutoDownloadImages(v),
+            ),
+            YapSwitchTile(
+              title: SettingsStrings.dlVideosTitle,
+              subtitle: SettingsStrings.dlVideosHelp,
+              value: d.autoDownloadVideos,
+              onChanged: (v) => d.setAutoDownloadVideos(v),
+            ),
+            ChoiceTile<int>(
+              title: SettingsStrings.dlFilesTitle,
+              subtitle: SettingsStrings.dlFilesHelp,
+              value: d.autoDownloadFilesMaxMb,
+              options: fileSizeChoices,
+              onChanged: (v) => d.setAutoDownloadFilesMaxMb(v),
+            ),
+            YapSwitchTile(
+              title: SettingsStrings.stripTitle,
+              subtitle: SettingsStrings.stripHelp,
+              value: s.stripPhotoMetadata,
+              onChanged: (v) => app.updateSettings((x) => x.stripPhotoMetadata = v),
+            ),
+          ],
+        );
       },
     );
   }

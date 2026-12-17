@@ -866,3 +866,29 @@ pub fn group_exporter_secrets_match_per_label_and_epoch() {
     bob.apply_commit(GID, &commit).unwrap();
     assert_ne!(old, s(&bob, "yappitron call v1"), "rotates with membership");
 }
+
+pub fn kdf_slow_is_deterministic_salted_and_strict() {
+    let pin = b"1234";
+    let salt = b"0123456789abcdef";
+    let a = rpc(method::KDF_SLOW, &[pin, salt]).unwrap().remove(0);
+    assert_eq!(a.len(), 32);
+    assert_eq!(
+        a,
+        rpc(method::KDF_SLOW, &[pin, salt]).unwrap()[0],
+        "same PIN and salt, same key"
+    );
+    assert_ne!(
+        a,
+        rpc(method::KDF_SLOW, &[pin, b"fedcba9876543210"]).unwrap()[0],
+        "a different salt gives a different key"
+    );
+    assert_ne!(
+        a,
+        rpc(method::KDF_SLOW, &[b"4321", salt]).unwrap()[0],
+        "a wrong PIN gives another key"
+    );
+    assert!(
+        rpc(method::KDF_SLOW, &[pin, b"short"]).is_err(),
+        "salts shorter than 8 bytes are refused"
+    );
+}

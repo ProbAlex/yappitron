@@ -58,12 +58,13 @@ extension YapAppMessaging on YapApp {
       }
     }
     _checkCanSend(c);
+    final prepared = settings.stripPhotoMetadata ? await _stripFiles(files) : files;
     final uploaded = <String>[];
     final atts = <Attachment>[];
     busy.add(c.id);
     notifyListeners();
     try {
-      for (final f in files) {
+      for (final f in prepared) {
         final key = randomBytes(32);
         final id = await api.uploadBlob(c.id, core.blobSeal(key, f.bytes));
         uploaded.add(id);
@@ -82,6 +83,28 @@ extension YapAppMessaging on YapApp {
     }
   }
 
+
+  /// The files with their metadata removed (photos only; see strip_metadata.dart). A photo that
+  /// changed is measured again, so the width and height in the message stay right.
+  Future<List<OutgoingFile>> _stripFiles(List<OutgoingFile> files) async {
+    final out = <OutgoingFile>[];
+    for (final f in files) {
+      final clean = stripImageMetadata(f.bytes);
+      if (identical(clean, f.bytes)) {
+        out.add(f);
+        continue;
+      }
+      final size = await imageSize(clean);
+      out.add(OutgoingFile(
+        name: f.name,
+        mime: f.mime,
+        bytes: clean,
+        width: size?.$1 ?? f.width,
+        height: size?.$2 ?? f.height,
+      ));
+    }
+    return out;
+  }
 
   void _checkCanSend(Conversation c) {
     if (c.stale) {
@@ -112,6 +135,8 @@ extension YapAppMessaging on YapApp {
   }) async {
     _checkCanSend(c);
     final now = DateTime.now();
+    // Ordinary messages carry the chat's timer (see app_state_expiry.dart); control messages never expire.
+    final ex = ctl == null ? _exFor(c) : 0;
     final payload = jsonEncode({
       'v': 2,
       'ts': now.millisecondsSinceEpoch,
@@ -121,6 +146,7 @@ extension YapAppMessaging on YapApp {
       if (previews.isNotEmpty) 'pv': [for (final p in previews) p.toJson()],
       'ctl': ?ctl,
       'cd': ?data,
+      if (ex > 0) 'ex': ex,
     });
     final ct = core.convEncrypt(_device!, uuidBytes(c.id), Uint8List.fromList(utf8.encode(payload)));
     await _saveDevice();
@@ -135,6 +161,7 @@ extension YapAppMessaging on YapApp {
       sender: username ?? '',
       ctl: ctl,
       data: data,
+      ex: ex,
     );
     if (ctl == null || m.isSystem) c.addMessage(m);
     c.sentSeqs.add(seq);
@@ -147,6 +174,7 @@ extension YapAppMessaging on YapApp {
     await _saveConvs();
     _rt?.sendAck(c.id, c.lastSeq);
     notifyListeners();
+    _armExpiry();
     unawaited(_flushArchive());
     return m;
   }

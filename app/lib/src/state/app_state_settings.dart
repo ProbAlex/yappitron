@@ -44,6 +44,7 @@ extension YapAppSettings on YapApp {
         // Unreadable cache: start from the defaults. The server copy is fetched on the next refresh.
       }
     }
+    await _takeLegacyAutoLoad();
     final old = await store.getString('prefs.linkPreviews.$name');
     if (old != null) {
       if (sealed == null) {
@@ -61,7 +62,9 @@ extension YapAppSettings on YapApp {
     if (name == null || key == null) return;
     final body = jsonEncode({'v': settings.version, 'd': _sync.dirty.toList(), 's': settings.toJson()});
     await store.putBytes(
-        'settings.$name', core.vaultSeal(key, 'settings:$name', Uint8List.fromList(utf8.encode(body))));
+      'settings.$name',
+      core.vaultSeal(key, 'settings:$name', Uint8List.fromList(utf8.encode(body))),
+    );
   }
 
   // ------------------------------------------------------ changing settings
@@ -119,6 +122,14 @@ extension YapAppSettings on YapApp {
     }
   }
 
+  /// The automatic download rules used to be synced. They are device-local now: an old copy's
+  /// values are taken over once (see DeviceSettings.importLegacyAutoLoad).
+  Future<void> _takeLegacyAutoLoad() async {
+    final old = settings.legacyAutoLoad;
+    if (old == null) return;
+    await device.importLegacyAutoLoad(images: old.images, videos: old.videos, filesMb: old.filesMb);
+  }
+
   /// Take the server copy at [version], with this device's dirty keys laid over it. An unreadable
   /// server copy ([remote] null) is replaced by this device's copy.
   void _adoptRemote(int version, Map<String, dynamic>? remote) {
@@ -133,6 +144,7 @@ extension YapAppSettings on YapApp {
       if (local.containsKey(k)) merged[k] = local[k];
     }
     settings = AppSettings.fromJson(merged, version: version);
+    unawaited(_takeLegacyAutoLoad());
   }
 
   Map<String, dynamic>? _openSettings(Uint8List key, Uint8List sealed) {
@@ -253,7 +265,9 @@ extension YapAppSettings on YapApp {
                 'from': m.mine ? me : c.peer,
                 'text': m.text,
                 if (m.attachments.isNotEmpty)
-                  'files': [for (final a in m.attachments) {'name': a.name, 'type': a.mime, 'size': a.size}],
+                  'files': [
+                    for (final a in m.attachments) {'name': a.name, 'type': a.mime, 'size': a.size},
+                  ],
                 if (m.previews.isNotEmpty) 'links': [for (final p in m.previews) p.url],
               },
           ],

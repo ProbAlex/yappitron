@@ -37,6 +37,7 @@ native!(
     vault_seals_and_binds_to_key_and_context,
     blob_seals_files_through_the_byte_api,
     derive_key_separates_purposes,
+    kdf_slow_is_deterministic_salted_and_strict,
     api_errors_are_returned_not_panicked,
     api_password_login_through_the_byte_api,
 );
