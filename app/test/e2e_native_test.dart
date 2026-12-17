@@ -512,7 +512,9 @@ void main() {
             expect(_contains(bytes, photo.bytes.sublist(100, 164)), isFalse, reason: 'plaintext pixels found in ${f.path}');
           }
           // A file changed on disk is detected, not shown as if it were fine.
-          final target = files.firstWhere((f) => f.lengthSync() == 9 + 2 + 16);
+          // The one that is opened below (two of the files have the same size, so pick it by id).
+          final tamperId = a.messages.last.attachments.single.id.replaceAll('-', '');
+          final target = File('$blobDir/${tamperId.substring(0, 2)}/$tamperId');
           final raw = target.readAsBytesSync();
           raw[raw.length - 3] ^= 1;
           target.writeAsBytesSync(raw);
