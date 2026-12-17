@@ -11,8 +11,44 @@ import '../theme/theme.dart';
 import 'call_screen.dart';
 import 'incoming_call.dart';
 
-class CallsOverlay extends StatelessWidget {
+/// The call layer needs an [Overlay] of its own: it sits above the navigator (whose overlay is
+/// below it), and tooltips, menus and the like look for the nearest overlay above them. Without one
+/// a tooltip throws when the mouse rests on a call button, and the page stops taking clicks.
+class CallsOverlay extends StatefulWidget {
   const CallsOverlay({super.key, required this.app, required this.child});
+
+  final YapApp app;
+  final Widget child;
+
+  @override
+  State<CallsOverlay> createState() => _CallsOverlayState();
+}
+
+class _CallsOverlayState extends State<CallsOverlay> {
+  late final OverlayEntry _entry = OverlayEntry(
+    builder: (context) => _CallLayers(app: widget.app, child: widget.child),
+  );
+
+  @override
+  void didUpdateWidget(CallsOverlay old) {
+    super.didUpdateWidget(old);
+    // The entry's builder reads the widget, so a new child or app needs a rebuild of the entry.
+    _entry.markNeedsBuild();
+  }
+
+  @override
+  void dispose() {
+    _entry.remove();
+    _entry.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Overlay(initialEntries: [_entry]);
+}
+
+class _CallLayers extends StatelessWidget {
+  const _CallLayers({required this.app, required this.child});
 
   final YapApp app;
   final Widget child;

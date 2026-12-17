@@ -64,13 +64,16 @@ export async function expectSeen(page: Page, text: string, timeout = 30_000) {
     .toBe(true);
 }
 
-/** A call tile with this name and state, e.g. "bob, camera on, microphone off" (see participant_tile.dart). */
+/**
+ * A call tile with this name and state, e.g. "bob, camera on, microphone off" (see participant_tile.dart).
+ * Flutter merges all the tiles into one accessibility line ("bob, microphone off alice You, camera on,
+ * microphone on"), so the states are matched only when they follow this name directly, in the tile's
+ * own vocabulary. That keeps another tile's "microphone on" from satisfying this one.
+ */
 export async function expectTile(page: Page, name: string, state: string, timeout = 30_000) {
+  const tile = new RegExp(`${name}(?:, (?:shared screen|sharing screen|camera on|microphone on|microphone off|speaking))*?, ${state}`);
   await expect
-    .poll(async () => (await page.locator('body').ariaSnapshot()).split('\n').some((l) => l.includes(`${name}, `) && l.includes(state)), {
-      timeout,
-      message: `tile "${name}" with "${state}"`,
-    })
+    .poll(async () => tile.test(await page.locator('body').ariaSnapshot()), { timeout, message: `tile "${name}" with "${state}"` })
     .toBe(true);
 }
 

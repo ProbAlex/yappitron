@@ -4,7 +4,7 @@
 import { test, expect, type Browser } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { acceptChat, button, control, expectGone, expectSeen, expectTile, mediaReport, person, openChat, type Person } from './calls.helpers';
+import { acceptChat, button, control, expectGone, fill, expectSeen, expectTile, mediaReport, person, openChat, type Person } from './calls.helpers';
 
 const enabled = process.env.YAP_E2E_CALLS === '1';
 const origin = new URL(process.env.E2E_URL ?? 'http://127.0.0.1:18090').origin;
@@ -79,18 +79,30 @@ test.describe('calls', () => {
     await expectTile(alice.page, bob.name, 'microphone', 45_000);
     await expectTile(bob.page, alice.name, 'microphone', 45_000);
 
-    // Media flows both ways: video frames decoded and audio bytes received, and a <video> is playing.
-    for (const p of [alice, bob]) {
+    // Media flows both ways. Alice started a video call; Bob joined from the banner, which joins with
+    // the camera off. So Bob sees Alice's video and hears her; Alice hears Bob and sees his video
+    // only once he turns the camera on.
+    const flowing = async (p: Person, video: boolean) => {
       await expect
         .poll(async () => {
           const r = await mediaReport(p.page);
-          return r.inbound.some((i) => i.kind === 'video' && i.framesDecoded > 0) && r.inbound.some((i) => i.kind === 'audio' && i.bytesReceived > 0);
+          const audio = r.inbound.some((i) => i.kind === 'audio' && i.bytesReceived > 0);
+          const frames = r.inbound.some((i) => i.kind === 'video' && i.framesDecoded > 0);
+          return audio && (!video || frames);
         }, { timeout: 60_000 })
         .toBe(true);
-      await expect
-        .poll(async () => (await mediaReport(p.page)).videos.some((v) => v.w > 0 && v.h > 0 && !v.paused), { timeout: 30_000 })
-        .toBe(true);
-    }
+    };
+    await flowing(bob, true);
+    await flowing(alice, false);
+    await expect
+      .poll(async () => (await mediaReport(bob.page)).videos.some((v) => v.w > 0 && v.h > 0 && !v.paused), { timeout: 30_000 })
+      .toBe(true);
+    await control(bob.page, 'Turn camera on').click();
+    await expectTile(alice.page, bob.name, 'camera on', 30_000);
+    await flowing(alice, true);
+    await expect
+      .poll(async () => (await mediaReport(alice.page)).videos.some((v) => v.w > 0 && v.h > 0 && !v.paused), { timeout: 30_000 })
+      .toBe(true);
     // The calls' frame encryption worker is what decodes the frames.
     for (const p of [alice, bob]) expect((await mediaReport(p.page)).workers).toBeGreaterThan(0);
     await shot(alice, 'call-1to1-desktop-alice');
@@ -135,8 +147,53 @@ test.describe('calls', () => {
     await control(bob.page, 'Leave call').click();
   });
 
-  test('three people in a group call', async () => {
-    test.skip(true, 'the client has no group creation yet (feature/groups); the group grid is covered by widget tests');
+  test('three people in a group call', async ({ browser }: { browser: Browser }) => {
+    test.setTimeout(300_000);
+    const a = await person(browser, 'alice', origin);
+    const b = await person(browser, 'bob', origin);
+    const c = await person(browser, 'carol', origin);
+    try {
+      const title = 'Trio';
+      await button(a.page, 'Start a group').click();
+      for (const other of [b, c]) {
+        await fill(a.page, 'Add a username', other.name);
+        await a.page.keyboard.press('Enter');
+      }
+      await expect(a.page.getByText('2 people chosen.')).toBeVisible();
+      await fill(a.page, 'Group name (optional)', title);
+      await button(a.page, 'Create group').click();
+      await expect(a.page.getByRole('textbox', { name: 'Message the group' })).toBeVisible();
+      for (const p of [b, c]) {
+        await button(p.page, `Accept ${title}`).click();
+        await p.page.getByRole('button', { name: new RegExp(`^${title}`) }).first().click();
+        await expect(p.page.getByRole('textbox', { name: 'Message the group' })).toBeEnabled();
+      }
+
+      // Alice rings the group; both accept from their banner.
+      await button(a.page, 'Start voice call').click();
+      for (const p of [b, c]) {
+        await expectSeen(p.page, `${a.name} is calling`);
+        await button(p.page, 'Join').click();
+      }
+      // Everyone sees the two others, named by username, in a call that says it is encrypted.
+      for (const [p, others] of [[a, [b, c]], [b, [a, c]], [c, [a, b]]] as [Person, Person[]][]) {
+        await expectSeen(p.page, 'Encrypted end to end');
+        for (const o of others) await expectTile(p.page, o.name, 'microphone', 60_000);
+      }
+      // Audio flows to each of them from the other two.
+      for (const p of [a, b, c]) {
+        await expect
+          .poll(async () => (await mediaReport(p.page)).inbound.filter((i) => i.kind === 'audio' && i.bytesReceived > 0).length, { timeout: 60_000 })
+          .toBeGreaterThanOrEqual(2);
+      }
+      await shot(a, 'call-group-desktop-alice');
+      for (const p of [c, b, a]) await control(p.page, 'Leave call').click();
+      for (const p of [a, b, c]) await expectGone(p.page, 'Encrypted end to end');
+    } finally {
+      await a.ctx.close();
+      await b.ctx.close();
+      await c.ctx.close();
+    }
   });
 
   test('a participant with the wrong key does not render video', async () => {
