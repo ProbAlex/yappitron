@@ -415,10 +415,16 @@ a no-op when unconfigured.
 
 | Branch | What | Status |
 |:--|:--|:--|
-| `fix/iphone-media` | M0: HEIC and large photos, silent failures, Diagnostics, WebKit lane | not started |
-| `feature/design-v2` | design system rewrite, tokens, font, palettes, shared widgets, boot screen | not started |
-| `feature/push-server` | push tables, VAPID, Web Push and FCM senders, routes | not started |
-| `feature/user-lookup` | `GET /users/{username}` | not started |
-| `feature/messages-core` | retract, react, edit, reply, undo send (state only) | not started |
-| `feature/chats-core` | delete chat, mute until, pin, mark unread, block state (state only) | not started |
-| `feature/voice-core` | recorder and player layers, voice attachment, wave peaks (no screens) | not started |
+| `fix/iphone-media` | M0: HEIC and large photos, silent failures, Diagnostics, WebKit lane | built, in final verification |
+| `feature/design-v2` | design system rewrite, tokens, font, palettes, shared widgets, boot screen | merged |
+| `feature/push-server` | push tables, VAPID, Web Push and FCM senders, routes | merged |
+| `feature/user-lookup` | `GET /users/{username}` | merged |
+| `feature/messages-core` | retract, react, edit, reply, undo send (state only) | merged |
+| `feature/chats-core` | delete chat, mute until, pin, mark unread, block state (state only) | merged |
+| `feature/voice-core` | recorder and player layers, voice attachment, wave peaks (no screens) | built, in final verification |
+| `feature/shell-home` | chats header, compose button, filters, rows, swipe actions | in progress |
+| `feature/shell-settings` | settings, appearance, sign-in and sign-up, devices | in progress |
+| `feature/shell-calls` | call screens | in progress |
+| `feature/push-client` | service worker, Web Push and FCM client, settings section | in progress |
+| `feature/shell-chat` | chat screen, composer, bubbles, ghost bubble, media cards | waits for iphone-media |
+| later | action menu, new-message sheet, voice UI, extras (search, gallery, invite links), polish, deploy | not started |
