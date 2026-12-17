@@ -11,6 +11,7 @@ import '../state/app_state.dart';
 import '../state/image_size.dart';
 import '../state/mime.dart';
 import '../state/models.dart';
+import 'media/chrome.dart';
 import 'media/classify.dart';
 import 'media/document_card.dart';
 import 'media/file_card.dart';
@@ -72,43 +73,144 @@ Future<OutgoingFile> _outgoing(String name, Uint8List bytes) async {
 }
 
 /// Ask for a caption and confirmation before sending [files]. Returns the caption, or null.
+///
+/// The person can take files out before sending. That changes [files] in place: the caller sends
+/// the same list after this returns (see ChatScreen._attach). Sending with nothing left is not
+/// possible: the button is off, and the dialog returns null.
 Future<String?> confirmSend(BuildContext context, List<OutgoingFile> files, String peer, String initialCaption) {
   final caption = TextEditingController(text: initialCaption);
   return showDialog<String>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: Text(ChatStrings.sendTo(peer)),
-      content: SizedBox(
-        width: 420,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setDialog) => AlertDialog(
+        title: Text(ChatStrings.sendTo(peer)),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (files.isEmpty)
+                Text(MediaStrings.chooseAtLeastOne)
+              else
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 260),
+                  child: SingleChildScrollView(
+                    child: Wrap(
+                      spacing: YapSpace.sm,
+                      runSpacing: YapSpace.sm,
+                      children: [
+                        for (final f in files)
+                          AttachmentChip(file: f, onRemove: () => setDialog(() => files.remove(f))),
+                      ],
+                    ),
+                  ),
+                ),
+              const SizedBox(height: YapSpace.sm),
+              TextField(
+                controller: caption,
+                decoration: const InputDecoration(labelText: ChatStrings.captionLabel),
+                maxLines: 3,
+                minLines: 1,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text(ChatStrings.cancel)),
+          FilledButton(
+            onPressed: files.isEmpty ? null : () => Navigator.pop(context, caption.text),
+            child: const Text(ChatStrings.send),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// A chosen file, shown before it is sent: a thumbnail for a picture, the kind's badge for any
+/// other file, its name and size, and a button to take it out. [progress] (0 to 1) draws an upload
+/// bar along the bottom when it is given.
+class AttachmentChip extends StatelessWidget {
+  const AttachmentChip({super.key, required this.file, this.onRemove, this.progress});
+
+  final OutgoingFile file;
+
+  /// Takes the file out of the send (null: it stays).
+  final VoidCallback? onRemove;
+
+  /// Upload progress, 0 to 1, or null when nothing is being sent.
+  final double? progress;
+
+  static const double _thumb = 40;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.yap;
+    final text = Theme.of(context).textTheme;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final picture = file.mime.startsWith('image/') && file.mime != 'image/svg+xml';
+    final badge = FileKindBadge(name: file.name, mime: file.mime, size: _thumb);
+    final thumb = picture
+        ? ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Image.memory(
+              file.bytes,
+              width: _thumb,
+              height: _thumb,
+              fit: BoxFit.cover,
+              cacheWidth: (_thumb * dpr).round(),
+              errorBuilder: (_, _, _) => badge,
+            ),
+          )
+        : badge;
+    final p = progress;
+    return Semantics(
+      container: true,
+      label: MediaStrings.fileLabel(file.name, formatBytes(file.bytes.length)),
+      child: Container(
+        width: 220,
+        padding: const EdgeInsets.fromLTRB(6, 6, 2, 6),
+        decoration: BoxDecoration(color: c.surfaceRaised, borderRadius: BorderRadius.circular(14)),
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final f in files.take(6))
-              ListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(fileIcon(f.name, f.mime)),
-                title: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                subtitle: Text(formatBytes(f.bytes.length)),
-              ),
-            if (files.length > 6) Text(ChatStrings.moreFiles(files.length - 6)),
-            const SizedBox(height: YapSpace.sm),
-            TextField(
-              controller: caption,
-              decoration: const InputDecoration(labelText: ChatStrings.captionLabel),
-              maxLines: 3,
-              minLines: 1,
+            Row(
+              children: [
+                thumb,
+                const SizedBox(width: YapSpace.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.labelLarge),
+                      Text(formatBytes(file.bytes.length), style: text.labelSmall?.copyWith(color: c.textMuted)),
+                    ],
+                  ),
+                ),
+                if (onRemove != null)
+                  IconButton(
+                    tooltip: MediaStrings.removeAttachment,
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: onRemove,
+                  ),
+              ],
             ),
+            if (p != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 6, 6, 0),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: LinearProgressIndicator(value: p.clamp(0, 1), minHeight: 3, color: c.accent),
+                ),
+              ),
           ],
         ),
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text(ChatStrings.cancel)),
-        FilledButton(onPressed: () => Navigator.pop(context, caption.text), child: const Text(ChatStrings.send)),
-      ],
-    ),
-  );
+    );
+  }
 }
 
 // ---------------------------------------------------------------- saving
@@ -146,10 +248,14 @@ class AttachmentGroup extends StatelessWidget {
     required this.attachments,
     required this.width,
     required this.mine,
+    this.gallery,
   });
   final MediaHost host;
   final List<Attachment> attachments;
   final double width;
+
+  /// Every picture and video of the chat, for paging in the viewer (null: this message's photos).
+  final List<Attachment>? gallery;
 
   /// Written by this account: the items line up with the right-hand edge of the chat.
   final bool mine;
@@ -170,7 +276,7 @@ class AttachmentGroup extends StatelessWidget {
       crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (photos.isNotEmpty) ImageGroup(host: host, images: photos, maxWidth: width),
+        if (photos.isNotEmpty) ImageGroup(host: host, images: photos, maxWidth: width, gallery: gallery),
         for (final a in others) Padding(padding: const EdgeInsets.only(top: 4), child: _one(a)),
       ],
     );

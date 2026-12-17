@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yappitron/src/state/attachment_failure.dart';
 import 'package:yappitron/src/state/diagnostics.dart';
 import 'package:yappitron/src/state/models.dart';
+import 'package:yappitron/src/ui/theme/theme.dart';
 import 'package:yappitron/src/ui/media/media_host.dart';
 import 'package:yappitron/src/ui/media/video_card.dart';
 import 'package:yappitron/src/ui/strings/media.dart';
@@ -16,6 +17,7 @@ import 'package:yappitron/src/ui/strings/media.dart';
 Attachment _clip(int size) => Attachment(id: 'v1', key: Uint8List(32), name: 'clip.mp4', mime: 'video/mp4', size: size);
 
 Widget _card(MediaHost host, Attachment a) => MaterialApp(
+  theme: yapTheme(Brightness.light),
   home: Scaffold(
     body: Center(
       child: VideoCard(host: host, attachment: a, maxWidth: 300),

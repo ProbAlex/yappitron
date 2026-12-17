@@ -9,12 +9,7 @@ import '../theme/theme.dart';
 /// (delivered), two ticks in the accent colour (read). Shows nothing for other messages and in
 /// groups (see [SeenBySummary]).
 class ReceiptTicks extends StatelessWidget {
-  const ReceiptTicks({
-    super.key,
-    required this.conversation,
-    required this.message,
-    this.onBubble = false,
-  });
+  const ReceiptTicks({super.key, required this.conversation, required this.message, this.onBubble = false});
 
   final Conversation conversation;
   final ChatMessage message;
@@ -40,8 +35,8 @@ class ReceiptTicks extends StatelessWidget {
       label: label,
       container: true,
       child: Padding(
-        padding: const EdgeInsets.only(left: YapSpace.xs),
-        child: ExcludeSemantics(child: Icon(icon, size: 16, color: color)),
+        padding: const EdgeInsets.only(left: YapSpace.xxs),
+        child: ExcludeSemantics(child: Icon(icon, size: 14, color: color)),
       ),
     );
   }

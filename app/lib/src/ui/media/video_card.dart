@@ -12,6 +12,9 @@ import '../../state/diagnostics.dart';
 import '../../state/models.dart';
 import '../../state/mime.dart';
 import '../strings/media.dart';
+import '../theme/skeleton.dart';
+import '../theme/theme.dart';
+import 'chrome.dart';
 import 'layout.dart';
 import 'media_host.dart';
 import 'video_file.dart';
@@ -209,7 +212,7 @@ class _VideoCardState extends State<VideoCard> {
     showDialog<void>(
       context: context,
       builder: (context) => Dialog.fullscreen(
-        backgroundColor: Theme.of(context).colorScheme.inverseSurface,
+        backgroundColor: inkColor,
         child: Stack(
           children: [
             Center(
@@ -220,7 +223,7 @@ class _VideoCardState extends State<VideoCard> {
               right: 8,
               child: IconButton(
                 tooltip: MediaStrings.exitFullScreen,
-                color: Theme.of(context).colorScheme.onInverseSurface,
+                color: YapColors.dark.text,
                 icon: const Icon(Icons.fullscreen_exit),
                 onPressed: () => Navigator.pop(context),
               ),
@@ -234,33 +237,30 @@ class _VideoCardState extends State<VideoCard> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final ratio = kVideoRatio;
-    final frame = boxForRatio(widget.maxWidth, ratio);
-    final c = _video?.controller;
-    final ready = _stage == _Stage.ready && c != null && c.value.isInitialized;
+    final c = context.yap;
+    final frame = boxForRatio(widget.maxWidth, kVideoRatio);
+    final ctrl = _video?.controller;
+    final ready = _stage == _Stage.ready && ctrl != null && ctrl.value.isInitialized;
 
     final Widget picture;
     if (ready) {
       picture = GestureDetector(
         onTap: _togglePlay,
         child: ColoredBox(
-          color: scheme.scrim,
+          color: inkColor,
           child: Center(
-            child: AspectRatio(aspectRatio: _ratioOf(c), child: VideoPlayer(c)),
+            child: AspectRatio(aspectRatio: _ratioOf(ctrl), child: VideoPlayer(ctrl)),
           ),
         ),
       );
     } else {
-      picture = ColoredBox(
-        color: scheme.surfaceContainerHighest,
-        child: Center(child: _stateView(context)),
-      );
+      picture = ColoredBox(color: c.surfaceRaised, child: _stateView(context));
     }
 
     final caption = inlineVideoSupported
         ? formatBytes(a.size)
         : '${formatBytes(a.size)} · ${MediaStrings.videoOpensOutside}';
+    final radius = BorderRadius.circular(kMediaRadius);
     return Semantics(
       container: true,
       label: MediaStrings.videoLabel(a.name),
@@ -268,24 +268,40 @@ class _VideoCardState extends State<VideoCard> {
         width: frame.width,
         child: DecoratedBox(
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: scheme.outlineVariant),
+            color: c.surface,
+            borderRadius: radius,
+            border: Border.all(color: c.divider),
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: radius,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SizedBox(width: frame.width, height: frame.height, child: picture),
-                if (ready) _VideoControls(controller: c, onFullScreen: _fullScreen),
-                Container(
-                  color: scheme.surfaceContainerHigh,
-                  padding: const EdgeInsets.fromLTRB(10, 2, 2, 2),
+                SizedBox(
+                  width: frame.width,
+                  height: frame.height,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      picture,
+                      // The length once the player knows it, the size before that.
+                      if (!ready)
+                        Positioned(
+                          left: 10,
+                          bottom: 10,
+                          child: MediaChip(label: formatBytes(a.size), icon: Icons.movie_outlined),
+                        ),
+                    ],
+                  ),
+                ),
+                if (ready) _VideoControls(controller: ctrl, onFullScreen: _fullScreen),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
                   child: Row(
                     children: [
-                      Icon(Icons.movie_outlined, size: 18, color: scheme.onSurfaceVariant),
-                      const SizedBox(width: 6),
+                      Icon(Icons.movie_outlined, size: 18, color: c.textMuted),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           '${a.name} · $caption',
@@ -312,50 +328,87 @@ class _VideoCardState extends State<VideoCard> {
   }
 
   /// What the picture area shows when the video is not playing: progress, the reason it cannot be
-  /// shown, a download button, or the play button.
+  /// shown, a download button, or the play button. Behind all of them, a skeleton while bytes arrive.
   Widget _stateView(BuildContext context) {
     final problem = _problem;
     if (problem != null) return _problemView(context, problem);
     if (_downloading) {
-      return _progress(context, MediaStrings.videoDownloading(formatBytes(a.size)));
-    }
-    if (_stage == _Stage.loading) return _progress(context, null);
-    if (_needsTap) {
-      return TextButton.icon(
-        onPressed: _download,
-        icon: const Icon(Icons.download_outlined),
-        label: Text(MediaStrings.tapToDownload(formatBytes(a.size))),
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          const YapSkeleton(height: double.infinity, radius: BorderRadius.zero),
+          _progress(context, MediaStrings.videoDownloading(formatBytes(a.size))),
+        ],
       );
     }
-    return Semantics(
-      button: true,
-      label: MediaStrings.playVideo,
-      child: IconButton.filled(
-        tooltip: MediaStrings.playVideo,
-        iconSize: 32,
-        icon: const Icon(Icons.play_arrow),
-        onPressed: _play,
-      ),
-    );
+    if (_stage == _Stage.loading) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          const YapSkeleton(height: double.infinity, radius: BorderRadius.zero),
+          _progress(context, null),
+        ],
+      );
+    }
+    if (_needsTap) {
+      return Center(
+        child: TextButton.icon(
+          onPressed: _download,
+          icon: const Icon(Icons.download_outlined),
+          label: Text(MediaStrings.tapToDownload(formatBytes(a.size))),
+        ),
+      );
+    }
+    return Center(child: _playButton());
   }
 
+  /// The play button: a round piece of glass over the poster.
+  Widget _playButton() => InkGlass(
+    borderRadius: BorderRadius.circular(999),
+    opacity: 0.5,
+    child: SizedBox(
+      width: 60,
+      height: 60,
+      child: IconButton(
+        tooltip: MediaStrings.playVideo,
+        iconSize: 34,
+        color: YapColors.dark.text,
+        icon: const Icon(Icons.play_arrow_rounded),
+        onPressed: _play,
+      ),
+    ),
+  );
+
+  /// A glass ring with an indeterminate spinner, and the text under it when there is some.
+  /// The download has no progress figure to show, so the spinner does not pretend to know one.
   Widget _progress(BuildContext context, String? text) {
-    final spinner = const SizedBox(width: 32, height: 32, child: CircularProgressIndicator(strokeWidth: 2));
-    if (text == null) return spinner;
-    return Padding(
-      padding: const EdgeInsets.all(12),
+    final ring = InkGlass(
+      borderRadius: BorderRadius.circular(999),
+      opacity: 0.5,
+      child: SizedBox(
+        width: 60,
+        height: 60,
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: CircularProgressIndicator(strokeWidth: 2.5, color: YapColors.dark.text),
+        ),
+      ),
+    );
+    if (text == null) return Center(child: ring);
+    return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          spinner,
-          const SizedBox(height: 8),
-          Text(text, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall),
+          ring,
+          const SizedBox(height: 10),
+          MediaChip(label: text),
         ],
       ),
     );
   }
 
   Widget _problemView(BuildContext context, _Problem p) {
+    final c = context.yap;
     final message = switch (p) {
       _Problem.network => MediaStrings.videoNetworkError,
       _Problem.decrypt => MediaStrings.videoCouldNotDecrypt,
@@ -366,24 +419,32 @@ class _VideoCardState extends State<VideoCard> {
     // Retry only where another attempt can help: not for a file that is too large, and not for a
     // format this browser cannot play before anything is downloaded.
     final canRetry = p == _Problem.network || p == _Problem.decrypt || (p == _Problem.unsupported && _playAttempted);
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(8),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(message, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall),
-          Wrap(
-            alignment: WrapAlignment.center,
-            children: [
-              if (canRetry) TextButton(onPressed: _retry, child: const Text(MediaStrings.tryAgain)),
-              TextButton.icon(
-                onPressed: () => widget.host.save(context, a),
-                icon: const Icon(Icons.download, size: 18),
-                label: const Text(MediaStrings.saveVideo),
-              ),
-            ],
-          ),
-        ],
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.videocam_off_outlined, size: 28, color: c.textMuted),
+            const SizedBox(height: 6),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: c.textMuted),
+            ),
+            Wrap(
+              alignment: WrapAlignment.center,
+              children: [
+                if (canRetry) TextButton(onPressed: _retry, child: const Text(MediaStrings.tryAgain)),
+                TextButton.icon(
+                  onPressed: () => widget.host.save(context, a),
+                  icon: const Icon(Icons.download, size: 18),
+                  label: const Text(MediaStrings.saveVideo),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -410,11 +471,10 @@ class _VideoControls extends StatelessWidget {
   }
 
   Widget _bar(BuildContext context, VideoPlayerValue v) {
-    final scheme = Theme.of(context).colorScheme;
     final total = v.duration.inMilliseconds;
     final pos = v.position.inMilliseconds.clamp(0, total > 0 ? total : 0);
     return ColoredBox(
-      color: scheme.surfaceContainerHigh,
+      color: context.yap.surface,
       child: Row(
         children: [
           IconButton(
