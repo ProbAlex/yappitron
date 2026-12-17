@@ -24,7 +24,7 @@ main  <-  preproduction  <-  feature/<name>   (one branch per feature, forked fr
 | `feature/ci` | GitHub Actions running `scripts/check.sh` stages on pull requests | merged |
 | `feature/design` | design system doc, theme tokens, shared widgets | merged |
 | `feature/groups` | core remove/leave/roster, signed typing frames v2, server group API | merged (server, core and app: create, invite, remove, leave, rename, typing rows, group info) |
-| `feature/settings` | privacy policy, blocks, synced settings blob, account deletion, settings UI | merged (server + client); some toggles are stored but not yet wired (see below) |
+| `feature/settings` | privacy policy, blocks, synced settings blob, account deletion, settings UI | merged (server + client); the stored toggles are wired by `feature/wiring` |
 | `feature/receipts` | delivered + read receipts, ticks, "seen by" in groups | merged |
 | `feature/media` | link cards, responsive images, inline video, markdown/text preview | merged |
 | `feature/redesign` | every screen on the design system | merged (every screen on the design system) |
