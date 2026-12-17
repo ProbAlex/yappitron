@@ -110,8 +110,8 @@ class ChatSettingsSheet extends StatelessWidget {
                   YapSwitchTile(
                     title: SettingsStrings.chatMuteTitle,
                     subtitle: SettingsStrings.chatMuteHelp,
-                    value: chat.muted,
-                    onChanged: (v) => app.updateChatSettings(c, (x) => x.muted = v),
+                    value: app.isMuted(c.id),
+                    onChanged: (v) => v ? app.muteChat(c.id, null) : app.unmuteChat(c.id),
                   ),
                   YapSettingsTile(
                     title: SettingsStrings.chatClearTitle,

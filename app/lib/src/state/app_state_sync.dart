@@ -118,6 +118,7 @@ extension YapAppSync on YapApp {
   Future<void> _refresh() async {
     if (_device == null || _deviceState != DeviceState.approved || _histKey == null) return;
     unawaited(_pullSettings()); // synced settings are checked on every (re)connect
+    unawaited(refreshBlocks().catchError((Object _) {})); // and the block list
     try {
       for (final w in await api.welcomes()) {
         await _handleWelcome(w.id, w.conversationId, w.data, w.joinSeq);
@@ -162,6 +163,12 @@ extension YapAppSync on YapApp {
       for (final c in _convs.values.toList()) {
         await _finalizeDepartures(c);
       }
+      // A delete made before a restart, whose undo window did not finish, commits now.
+      if (pendingDelete == null) {
+        final intent = await _readIntent();
+        if (intent != null) await _commitDeleteNow(intent);
+      }
+      await _retryArchiveErasures();
       await _saveConvs();
       notifyListeners();
       unawaited(_flushArchive());
@@ -243,6 +250,7 @@ extension YapAppSync on YapApp {
       return;
     }
     final gid = uuidBytes(c.id);
+    final hidden = e.kind == 1 && e.seq <= settings.prefOf(c.id).deletedUpTo;
     if (e.kind == 1) {
       try {
         final out = core.convDecrypt(_device!, gid, e.data);
@@ -264,25 +272,33 @@ extension YapAppSync on YapApp {
           data: j['cd'] is Map ? Map<String, dynamic>.from(j['cd'] as Map) : null,
           ex: j['ex'] is int ? (j['ex'] as int).clamp(0, maxTimerSeconds) : 0,
         );
-        // Control messages (receipts, group name, timers) change state; only `sys` lines are shown.
-        // A timed message already past its time is never shown (see app_state_expiry.dart).
-        final expired = _alreadyExpired(m);
-        if ((ctl == null || m.isSystem) && !c.hasSeq(e.seq) && !expired) {
-          c.addMessage(m);
-          if (!mine && ctl == null && openConversationId != c.id && !c.chat.muted) c.unread++;
+        // A deleted chat: everything up to its marker is dropped here (not added, counted, archived
+        // or notified). Only state messages still apply, so a replayed group name or timer is kept.
+        if (hidden) {
+          if (ctl != null && ctl != 'call') _applyControl(c, m);
+        } else {
+          // Control messages (receipts, group name, timers) change state; only `sys` lines are shown.
+          // A timed message already past its time is never shown (see app_state_expiry.dart).
+          final expired = _alreadyExpired(m);
+          if ((ctl == null || m.isSystem) && !c.hasSeq(e.seq) && !expired) {
+            c.addMessage(m);
+            if (!mine && ctl == null && openConversationId != c.id && !isMuted(c.id) && !isHiddenFromBlocked(m)) {
+              c.unread++;
+            }
+          }
+          if (ctl != null) _applyControl(c, m, live: live);
+          if (!mine && ctl == null) _noteIncoming(c, e.seq);
+          // Receipts and call signals are never archived: they only matter while the people involved are around.
+          if (ctl != 'rcpt' && ctl != 'call' && !expired) _archiveQueue.add((conv: c.id, message: m));
         }
-        if (ctl != null) _applyControl(c, m, live: live);
-        if (!mine && ctl == null) _noteIncoming(c, e.seq);
-        // Receipts and call signals are never archived: they only matter while the people involved are around.
-        if (ctl != 'rcpt' && ctl != 'call' && !expired) _archiveQueue.add((conv: c.id, message: m));
         if (!mine && ctl == null) c.typers.remove(who);
       } on CoreException catch (ex) {
-        if (!ex.isOwnMessage) {
+        if (!ex.isOwnMessage && !hidden) {
           c.addMessage(ChatMessage(
               seq: e.seq, mine: false, time: DateTime.now(), text: 'This message could not be decrypted.'));
         }
       } on FormatException {
-        c.addMessage(ChatMessage(seq: e.seq, mine: false, time: DateTime.now(), text: '(unsupported message)'));
+        if (!hidden) c.addMessage(ChatMessage(seq: e.seq, mine: false, time: DateTime.now(), text: '(unsupported message)'));
       }
     } else {
       try {

@@ -44,6 +44,8 @@ part 'app_state_groups.dart';
 part 'app_state_settings.dart';
 part 'app_state_receipts.dart';
 part 'app_state_lookup.dart';
+part 'app_state_chat_actions.dart';
+part 'app_state_blocking.dart';
 
 /// Largest file that can be sent (the server enforces its own limit too).
 const maxAttachmentBytes = 100 * 1024 * 1024;
@@ -176,8 +178,25 @@ class YapApp extends ChangeNotifier {
   /// Sync bookkeeping for the synced settings copy (see app_state_settings.dart).
   final _SettingsSync _sync = _SettingsSync();
 
-  /// Accounts this person has blocked (fetched from the server; see app_state_settings.dart).
-  List<String> blockedUsers = const [];
+  /// Accounts this person has blocked (fetched from the server; see app_state_blocking.dart).
+  Set<String> blockedUsernames = <String>{};
+
+  /// Accounts this person has blocked, sorted. Kept for the settings screen.
+  List<String> get blockedUsers => blockedUsernames.toList()..sort();
+
+  /// Clock for mutes and pins. Tests replace it.
+  DateTime Function() clock = DateTime.now;
+  DateTime _now() => clock();
+
+  /// How long "Delete chat" waits before it commits, so Undo can take it back. Tests set it to zero
+  /// or a long time.
+  Duration deleteUndoWindow = defaultDeleteUndoWindow;
+
+  /// The chat being deleted, while its undo window is open (or after a restart, until it commits).
+  PendingDelete? pendingDelete;
+  Timer? _deleteTimer;
+
+  final _pushMuteChanges = StreamController<void>.broadcast();
 
   /// The link preview being fetched for the message being sent, if any (shown by the composer).
   final pendingPreview = ValueNotifier<PendingPreview?>(null);
@@ -205,6 +224,26 @@ class YapApp extends ChangeNotifier {
   @visibleForTesting
   void debugAddConversation(Conversation c) => _convs[c.id] = c;
 
+  /// Tests only: the key that seals this device's local copies (normally set at sign-in).
+  @visibleForTesting
+  void debugSetLocalKey(Uint8List key) => _localKey = key;
+
+  /// Tests only: one log entry, as the realtime layer would hand it over (not queued).
+  @visibleForTesting
+  Future<void> debugApplyLogEntry(String conversationId, int seq, Uint8List data) =>
+      _applyEntry(_convs[conversationId]!, LogEntryDto(seq: seq, kind: 1, data: data));
+
+  /// Tests only: synced settings arriving from another device (the same path as a 409 or a pull).
+  @visibleForTesting
+  Future<void> debugApplyRemoteSettings(AppSettings remote) {
+    _adoptRemote(remote.version, remote.toJson());
+    return _enforceDeleted();
+  }
+
+  /// Tests only: the settings keys this device has not sent yet.
+  @visibleForTesting
+  Set<String> get debugDirtySettingKeys => _sync.dirty;
+
   String get serverUrl => _serverUrl;
 
   /// This installation's device id on the server.
@@ -213,6 +252,19 @@ class YapApp extends ChangeNotifier {
   /// True when the device is approved but has lost its history key (it must be restored with the
   /// recovery key).
   bool get needsHistoryKey => _deviceState == DeviceState.approved && _histKey == null;
+
+  /// The home list's chats in order: pinned first (newest pin first), then by last activity.
+  /// Deleted chats, chats waiting out their undo window and declined requests are left out.
+  List<Conversation> get chatList => orderChats(_visibleChats(), settings, blocked: blockedUsernames);
+
+  /// Every chat this device holds that is not deleted or declined, unordered.
+  Iterable<Conversation> _visibleChats() => _convs.values.where((c) =>
+      c.state != ConversationState.declined &&
+      c.id != pendingDelete?.conversationId &&
+      !isChatDeleted(c, settings.prefOf(c.id), blocked: blockedUsernames));
+
+  /// The chats for one home-screen filter, in [chatList] order.
+  List<Conversation> chatsFor(ChatFilter filter) => filterChats(chatList, filter, settings);
 
   List<Conversation> get conversations {
     final list = _convs.values.toList();
@@ -241,6 +293,8 @@ class YapApp extends ChangeNotifier {
     _disposed = true;
     _approvalTimer?.cancel();
     _expiryTimer?.cancel();
+    _deleteTimer?.cancel();
+    _pushMuteChanges.close();
     _receiptTimer.cancel();
     for (final s in _subs) {
       s.cancel();

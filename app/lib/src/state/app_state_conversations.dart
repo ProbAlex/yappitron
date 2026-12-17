@@ -8,6 +8,7 @@ extension YapAppConversations on YapApp {
   void markRead(Conversation c) {
     // Opening a chat is what reads it, even when nothing is unread (see app_state_receipts.dart).
     scheduleReceipts(c);
+    if (settings.prefOf(c.id).markedUnread) unawaited(clearMarkedUnread(c.id));
     if (c.unread == 0) return;
     c.unread = 0;
     _saveConvs();

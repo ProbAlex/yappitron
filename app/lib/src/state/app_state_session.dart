@@ -110,6 +110,8 @@ extension YapAppSession on YapApp {
     await _attachDevice(name);
     await _loadLocal(name);
     await _loadSettingsLocal(name);
+    await migrateLegacyMutes();
+    unawaited(_enforceDeleted());
     if (_deviceState == DeviceState.pending || _histKey == null) {
       await _beginAwaitingApproval();
     } else {
@@ -153,6 +155,10 @@ extension YapAppSession on YapApp {
   Future<void> _teardownSession() async {
     _approvalTimer?.cancel();
     _approvalTimer = null;
+    // A delete still in its undo window keeps its stored intent: it commits on the next start.
+    _deleteTimer?.cancel();
+    _deleteTimer = null;
+    pendingDelete = null;
     _receiptTimer.cancel();
     for (final s in _subs) {
       await s.cancel();
@@ -169,7 +175,7 @@ extension YapAppSession on YapApp {
     settings = AppSettings();
     _lookupCache.clear();
     _sync.reset();
-    blockedUsers = const [];
+    blockedUsernames = <String>{};
     await _rt?.close();
     _rt = null;
     if (_device != null) core.deviceFree(_device!);

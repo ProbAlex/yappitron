@@ -11,6 +11,7 @@ import 'package:yappitron/src/state/app_state.dart';
 import 'package:yappitron/src/state/ids.dart';
 import 'package:yappitron/src/state/call_session.dart';
 import 'package:yappitron/src/state/models.dart';
+import 'package:yappitron/src/state/settings.dart';
 
 import 'calls_fakes.dart';
 
@@ -118,11 +119,8 @@ void main() {
   });
 
   group('ringing', () {
-    Conversation chat({bool muted = false, ConversationState state = ConversationState.joined}) {
-      final c = Conversation(id: 'chat-1', peer: 'bea', state: state);
-      c.chat.muted = muted;
-      return c;
-    }
+    Conversation chat({ConversationState state = ConversationState.joined}) =>
+        Conversation(id: 'chat-1', peer: 'bea', state: state);
 
     ChatMessage ring({
       String? id,
@@ -163,11 +161,18 @@ void main() {
       expect(c.incomingCall, isNull, reason: 'my own other device');
     });
 
-    test('a muted chat, a chat that is not accepted, or a call already in progress does not ring', () {
+    test('a muted chat, a blocked sender, a chat that is not accepted, or a call already in progress does not ring', () {
       final app = appFor(1);
-      final muted = chat(muted: true);
+      // Muted in the synced settings (the old per-chat flag is migrated into them).
+      final muted = chat();
+      app.settings.chatPrefs[muted.id] = const ChatPref(muteUntil: -1);
       app.callsOnControl(muted, ring(), live: true);
       expect(muted.incomingCall, isNull);
+      final blocked = chat();
+      app.blockedUsernames = {'bea'};
+      app.callsOnControl(blocked, ring(), live: true);
+      expect(blocked.incomingCall, isNull, reason: 'a blocked person does not ring');
+      app.blockedUsernames = {};
       final invited = chat(state: ConversationState.invited);
       app.callsOnControl(invited, ring(), live: true);
       expect(invited.incomingCall, isNull);

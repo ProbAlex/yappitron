@@ -117,17 +117,20 @@ extension YapAppGroups on YapApp {
 
   /// Leave the group. A line says so first (while still a member); then the server marks this
   /// account `left`, and this device forgets the chat.
-  Future<void> leaveGroup(Conversation c) => _exclusive(() async {
-        if (!c.isGroup) throw ApiException(0, GroupStrings.notAGroup);
-        final me = username!;
-        if (c.state == ConversationState.joined && !c.stale) {
-          await _send(c, ctl: 'sys', body: GroupStrings.sysLeft(me), data: {'e': 'left', 'u': me});
-        }
-        await api.leave(c.id);
-        _forgetConversation(c.id);
-        await _saveConvs();
-        notifyListeners();
-      });
+  Future<void> leaveGroup(Conversation c) => _exclusive(() => _leaveNow(c));
+
+  /// The body of [leaveGroup]. Must run inside the event queue (see [_exclusive]).
+  Future<void> _leaveNow(Conversation c) async {
+    if (!c.isGroup) throw ApiException(0, GroupStrings.notAGroup);
+    final me = username!;
+    if (c.state == ConversationState.joined && !c.stale) {
+      await _send(c, ctl: 'sys', body: GroupStrings.sysLeft(me), data: {'e': 'left', 'u': me});
+    }
+    await api.leave(c.id);
+    _forgetConversation(c.id);
+    await _saveConvs();
+    notifyListeners();
+  }
 
   /// Rename the group (or clear the name with an empty string). The name is inside the
   /// encrypted log, never on the server.
