@@ -39,7 +39,12 @@ class IncomingCallBanner extends StatelessWidget {
         side: BorderSide(color: colors.divider),
       ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(YapSpace.lg, YapSpace.xl, YapSpace.lg, YapSpace.lg),
+        padding: const EdgeInsets.fromLTRB(
+          YapSpace.lg,
+          YapSpace.xl,
+          YapSpace.lg,
+          YapSpace.lg,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -69,7 +74,9 @@ class IncomingCallBanner extends StatelessWidget {
                     style: OutlinedButton.styleFrom(
                       foregroundColor: colors.danger,
                       side: BorderSide(color: colors.danger, width: 1.5),
-                      minimumSize: const Size.fromHeight(YapSpace.tapTarget + 4),
+                      minimumSize: const Size.fromHeight(
+                        YapSpace.tapTarget + 4,
+                      ),
                     ),
                     child: const Text(CallText.decline),
                   ),
@@ -77,11 +84,14 @@ class IncomingCallBanner extends StatelessWidget {
                 const SizedBox(width: YapSpace.sm),
                 Expanded(
                   child: FilledButton(
-                    onPressed: () => joinRingingCallFromUi(context, app, c, video: false),
+                    onPressed: () =>
+                        joinRingingCallFromUi(context, app, c, video: false),
                     style: FilledButton.styleFrom(
                       backgroundColor: colors.success,
                       foregroundColor: colors.onSuccess,
-                      minimumSize: const Size.fromHeight(YapSpace.tapTarget + 4),
+                      minimumSize: const Size.fromHeight(
+                        YapSpace.tapTarget + 4,
+                      ),
                     ),
                     child: const Text(CallText.accept),
                   ),
@@ -105,8 +115,12 @@ class _RingingAvatar extends StatefulWidget {
   State<_RingingAvatar> createState() => _RingingAvatarState();
 }
 
-class _RingingAvatarState extends State<_RingingAvatar> with SingleTickerProviderStateMixin {
-  late final AnimationController _pulse = AnimationController(vsync: this, duration: YapMotion.breath);
+class _RingingAvatarState extends State<_RingingAvatar>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: YapMotion.breath,
+  );
 
   @override
   void didChangeDependencies() {
@@ -160,7 +174,11 @@ class _RingingAvatarState extends State<_RingingAvatar> with SingleTickerProvide
                   border: Border.all(color: colors.success, width: 2),
                 ),
                 alignment: Alignment.center,
-                child: YapAvatar(name: widget.name, size: size, semanticLabel: widget.name),
+                child: YapAvatar(
+                  name: widget.name,
+                  size: size,
+                  semanticLabel: widget.name,
+                ),
               ),
             ],
           );

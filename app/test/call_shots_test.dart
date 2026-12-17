@@ -30,7 +30,9 @@ Future<void> _loadFonts() async {
     final loader = FontLoader(family);
     for (final f in files) {
       final bytes = File(f).readAsBytesSync();
-      loader.addFont(Future.value(ByteData.view(Uint8List.fromList(bytes).buffer)));
+      loader.addFont(
+        Future.value(ByteData.view(Uint8List.fromList(bytes).buffer)),
+      );
     }
     await loader.load();
   }
@@ -41,7 +43,8 @@ Future<void> _loadFonts() async {
     'assets/fonts/Figtree-SemiBold.ttf',
     'assets/fonts/Figtree-Bold.ttf',
   ]);
-  final icons = '${Platform.environment['HOME']}/dev/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf';
+  final icons =
+      '${Platform.environment['HOME']}/dev/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf';
   if (File(icons).existsSync()) {
     await load('MaterialIcons', [icons]);
   }
@@ -56,16 +59,22 @@ void main() {
   });
 
   ChatMessage hello(String dev, String who) => ChatMessage(
-        seq: 1,
-        mine: false,
-        time: DateTime.now(),
-        text: '',
-        sender: who,
-        ctl: 'call',
-        data: {'id': _callId, 'e': 'hello', 'dev': dev},
-      );
+    seq: 1,
+    mine: false,
+    time: DateTime.now(),
+    text: '',
+    sender: who,
+    ctl: 'call',
+    data: {'id': _callId, 'e': 'hello', 'dev': dev},
+  );
 
-  Future<void> shoot(WidgetTester tester, Size size, Brightness brightness, String name, Widget child) async {
+  Future<void> shoot(
+    WidgetTester tester,
+    Size size,
+    Brightness brightness,
+    String name,
+    Widget child,
+  ) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -81,7 +90,9 @@ void main() {
     // Live things loop (the speaking glow), so settle by time, not by waiting for no frames.
     await tester.pump(const Duration(milliseconds: 300));
     await tester.runAsync(() async {
-      final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(key),
+      );
       final image = await boundary.toImage(pixelRatio: 1);
       final data = await image.toByteData(format: ui.ImageByteFormat.png);
       Directory(_outDir).createSync(recursive: true);
@@ -89,54 +100,150 @@ void main() {
     });
   }
 
-  ({YapApp app, CallSession session}) callOf(int people, {bool speakingOne = false}) {
-    final app = YapApp(core: core, store: MemoryStore(), serverUrl: 'http://127.0.0.1:9');
-    final chat = Conversation(id: 'c', peer: 'bea', state: ConversationState.joined);
-    final names = ['maya', 'jon', 'ines', 'sam', 'lee', 'ada', 'tomas', 'kai', 'noor'];
-    final peers = <CallPeer>[CallPeer(identity: 'me', isLocal: true, micOn: true)];
+  ({YapApp app, CallSession session}) callOf(
+    int people, {
+    bool speakingOne = false,
+  }) {
+    final app = YapApp(
+      core: core,
+      store: MemoryStore(),
+      serverUrl: 'http://127.0.0.1:9',
+    );
+    final chat = Conversation(
+      id: 'c',
+      peer: 'bea',
+      state: ConversationState.joined,
+    );
+    final names = [
+      'maya',
+      'jon',
+      'ines',
+      'sam',
+      'lee',
+      'ada',
+      'tomas',
+      'kai',
+      'noor',
+    ];
+    final peers = <CallPeer>[
+      CallPeer(identity: 'me', isLocal: true, micOn: true),
+    ];
     for (var i = 0; i < people - 1; i++) {
       app.callsOnControl(chat, hello('dev-$i', names[i]), live: true);
-      peers.add(CallPeer(identity: 'dev-$i', isLocal: false, micOn: i % 3 != 2, speaking: speakingOne && i == 1));
+      peers.add(
+        CallPeer(
+          identity: 'dev-$i',
+          isLocal: false,
+          micOn: i % 3 != 2,
+          speaking: speakingOne && i == 1,
+        ),
+      );
     }
     final media = FakeCallMedia()..peerList = peers;
-    final session = CallSession(
-      conversationId: 'c',
-      callId: _callId,
-      callIdBytes: Uint8List(16),
-      groupId: Uint8List(16),
-      startedByMe: true,
-      media: media,
-    )..state = CallState.connected
-      ..mic = true;
+    final session =
+        CallSession(
+            conversationId: 'c',
+            callId: _callId,
+            callIdBytes: Uint8List(16),
+            groupId: Uint8List(16),
+            startedByMe: true,
+            media: media,
+          )
+          ..state = CallState.connected
+          ..mic = true;
     app.calls.session = session;
     return (app: app, session: session);
   }
 
   for (final brightness in [Brightness.light, Brightness.dark]) {
     final mode = brightness.name;
-    testWidgets('call shots, phone, 4 people, $mode', skip: !write, (tester) async {
+    testWidgets('call shots, phone, 4 people, $mode', skip: !write, (
+      tester,
+    ) async {
       final s = callOf(4, speakingOne: true);
-      await shoot(tester, const Size(390, 844), brightness, 'call-phone-4-$mode',
-          CallScreen(app: s.app, session: s.session, title: 'Friends'));
+      await shoot(
+        tester,
+        const Size(390, 844),
+        brightness,
+        'call-phone-4-$mode',
+        CallScreen(app: s.app, session: s.session, title: 'Friends'),
+      );
     });
-    testWidgets('call shots, phone, 2 people, $mode', skip: !write, (tester) async {
+    testWidgets('call shots, phone, 2 people, $mode', skip: !write, (
+      tester,
+    ) async {
       final s = callOf(2);
-      await shoot(tester, const Size(390, 844), brightness, 'call-phone-2-$mode',
-          CallScreen(app: s.app, session: s.session, title: 'Bea'));
+      await shoot(
+        tester,
+        const Size(390, 844),
+        brightness,
+        'call-phone-2-$mode',
+        CallScreen(app: s.app, session: s.session, title: 'Bea'),
+      );
     });
-    testWidgets('call shots, desktop, 10 people, $mode', skip: !write, (tester) async {
+    testWidgets('call shots, desktop, 10 people, $mode', skip: !write, (
+      tester,
+    ) async {
       final s = callOf(10, speakingOne: true);
-      await shoot(tester, const Size(1280, 800), brightness, 'call-desktop-10-$mode',
-          CallScreen(app: s.app, session: s.session, title: 'Friends'));
+      await shoot(
+        tester,
+        const Size(1280, 800),
+        brightness,
+        'call-desktop-10-$mode',
+        CallScreen(app: s.app, session: s.session, title: 'Friends'),
+      );
     });
-    testWidgets('incoming shots, phone and desktop, $mode', skip: !write, (tester) async {
-      final app = YapApp(core: core, store: MemoryStore(), serverUrl: 'http://127.0.0.1:9');
-      final chat = Conversation(id: 'c', peer: 'bea', state: ConversationState.joined);
-      chat.incomingCall = IncomingCall(callId: _callId, from: 'bea', at: DateTime.now());
-      await shoot(tester, const Size(390, 844), brightness, 'incoming-phone-$mode',
-          Scaffold(body: Align(alignment: Alignment.bottomCenter, child: Padding(padding: const EdgeInsets.all(12), child: IncomingCallBanner(app: app, conversation: chat)))));
-      await shoot(tester, const Size(1280, 800), brightness, 'incoming-desktop-$mode',
-          Scaffold(body: Align(alignment: Alignment.topRight, child: Padding(padding: const EdgeInsets.all(16), child: SizedBox(width: incomingCardWidth, child: IncomingCallBanner(app: app, conversation: chat))))));
+    testWidgets('incoming shots, phone and desktop, $mode', skip: !write, (
+      tester,
+    ) async {
+      final app = YapApp(
+        core: core,
+        store: MemoryStore(),
+        serverUrl: 'http://127.0.0.1:9',
+      );
+      final chat = Conversation(
+        id: 'c',
+        peer: 'bea',
+        state: ConversationState.joined,
+      );
+      chat.incomingCall = IncomingCall(
+        callId: _callId,
+        from: 'bea',
+        at: DateTime.now(),
+      );
+      await shoot(
+        tester,
+        const Size(390, 844),
+        brightness,
+        'incoming-phone-$mode',
+        Scaffold(
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: IncomingCallBanner(app: app, conversation: chat),
+            ),
+          ),
+        ),
+      );
+      await shoot(
+        tester,
+        const Size(1280, 800),
+        brightness,
+        'incoming-desktop-$mode',
+        Scaffold(
+          body: Align(
+            alignment: Alignment.topRight,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: SizedBox(
+                width: incomingCardWidth,
+                child: IncomingCallBanner(app: app, conversation: chat),
+              ),
+            ),
+          ),
+        ),
+      );
     });
   }
 }

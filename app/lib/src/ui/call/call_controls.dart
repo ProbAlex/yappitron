@@ -37,7 +37,10 @@ class CallControls extends StatelessWidget {
       borderRadius: const BorderRadius.all(Radius.circular(YapRadius.pill)),
       child: GlassBar(
         bottomHairline: false,
-        padding: const EdgeInsets.symmetric(horizontal: YapSpace.md, vertical: YapSpace.sm),
+        padding: const EdgeInsets.symmetric(
+          horizontal: YapSpace.md,
+          vertical: YapSpace.sm,
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [

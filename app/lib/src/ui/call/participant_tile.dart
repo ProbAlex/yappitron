@@ -69,11 +69,19 @@ class ParticipantTile extends StatelessWidget {
             lk.VideoTrackRenderer(
               video!,
               fit: isScreen ? lk.VideoViewFit.contain : lk.VideoViewFit.cover,
-              mirrorMode: isLocal && !isScreen ? lk.VideoViewMirrorMode.mirror : lk.VideoViewMirrorMode.off,
+              mirrorMode: isLocal && !isScreen
+                  ? lk.VideoViewMirrorMode.mirror
+                  : lk.VideoViewMirrorMode.off,
               key: ValueKey(video!.mediaStreamTrack.id),
             )
           else
-            Center(child: YapAvatar(name: name, size: YapAvatar.xl, semanticLabel: name)),
+            Center(
+              child: YapAvatar(
+                name: name,
+                size: YapAvatar.xl,
+                semanticLabel: name,
+              ),
+            ),
           if (showName)
             Positioned(
               left: YapSpace.sm,
@@ -92,7 +100,11 @@ class ParticipantTile extends StatelessWidget {
                         child: Text(
                           name,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: colors.text, fontSize: 13, fontWeight: FontWeight.w600),
+                          style: TextStyle(
+                            color: colors.text,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                     ],
@@ -107,10 +119,18 @@ class ParticipantTile extends StatelessWidget {
               child: ExcludeSemantics(
                 child: _Chip(
                   children: [
-                    Icon(Icons.warning_amber_rounded, size: 14, color: colors.warning),
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      size: 14,
+                      color: colors.warning,
+                    ),
                     const SizedBox(width: YapSpace.xxs),
                     Flexible(
-                      child: Text(CallText.cannotDecrypt, overflow: TextOverflow.ellipsis, style: TextStyle(color: colors.text, fontSize: 12)),
+                      child: Text(
+                        CallText.cannotDecrypt,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: colors.text, fontSize: 12),
+                      ),
                     ),
                   ],
                 ),
@@ -143,7 +163,10 @@ class _Chip extends StatelessWidget {
     final colors = context.yap;
     return Container(
       constraints: const BoxConstraints(maxWidth: 220),
-      padding: const EdgeInsets.symmetric(horizontal: YapSpace.sm, vertical: YapSpace.xxs + 1),
+      padding: const EdgeInsets.symmetric(
+        horizontal: YapSpace.sm,
+        vertical: YapSpace.xxs + 1,
+      ),
       decoration: BoxDecoration(
         color: colors.canvas.withValues(alpha: 0.72),
         borderRadius: const BorderRadius.all(Radius.circular(YapRadius.pill)),

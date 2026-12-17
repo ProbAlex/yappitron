@@ -38,6 +38,24 @@ const double _scrollRowHeight = 180;
 /// Space under the stage for the floating control bar.
 const double _barReserve = 96;
 
+/// What the stage shows, decided from the call's state alone (see [callStageFor]).
+enum CallStage { connecting, alone, split, grid, shared }
+
+/// The stage for a call: a screen someone shares comes first; then the people in the call. One
+/// person alone is the self view; one other person makes a split; more make a grid.
+CallStage callStageFor({
+  required bool connecting,
+  required int remoteCount,
+  required bool sharing,
+}) {
+  if (sharing) return CallStage.shared;
+  if (remoteCount == 0) {
+    return connecting ? CallStage.connecting : CallStage.alone;
+  }
+  if (remoteCount == 1) return CallStage.split;
+  return CallStage.grid;
+}
+
 /// When each call first connected, for the timer. Kept beside the session, which the UI does not own.
 final Expando<DateTime> _connectedAt = Expando<DateTime>('callConnectedAt');
 
@@ -66,7 +84,11 @@ class CallScreen extends StatelessWidget {
 }
 
 class _CallView extends StatefulWidget {
-  const _CallView({required this.app, required this.session, required this.title});
+  const _CallView({
+    required this.app,
+    required this.session,
+    required this.title,
+  });
 
   final YapApp app;
   final CallSession session;
@@ -93,13 +115,17 @@ class _CallViewState extends State<_CallView> {
       ScreenClass.of(context) != ScreenClass.compact &&
       !(debugAssistiveOverride ?? _assistiveTech());
 
-  bool _assistiveTech() => SemanticsBinding.instance.semanticsEnabled || MediaQuery.accessibleNavigationOf(context);
+  bool _assistiveTech() =>
+      SemanticsBinding.instance.semanticsEnabled ||
+      MediaQuery.accessibleNavigationOf(context);
 
   void _reveal() {
     if (!_barVisible) setState(() => _barVisible = true);
     _hideTimer?.cancel();
     _hideTimer = null;
-    if (_autoHide) _hideTimer = Timer(_hideAfter, () => setState(() => _barVisible = false));
+    if (_autoHide) {
+      _hideTimer = Timer(_hideAfter, () => setState(() => _barVisible = false));
+    }
   }
 
   @override
@@ -126,7 +152,9 @@ class _CallViewState extends State<_CallView> {
             if (p.screen != null) p,
         ].firstOrNull ??
         (local?.screen != null ? local : null);
-    if (session.state == CallState.connected) _connectedAt[session] ??= DateTime.now();
+    if (session.state == CallState.connected) {
+      _connectedAt[session] ??= DateTime.now();
+    }
 
     return Material(
       color: colors.canvas,
@@ -142,7 +170,12 @@ class _CallViewState extends State<_CallView> {
                   behavior: HitTestBehavior.translucent,
                   onPointerDown: (_) => _reveal(),
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(YapSpace.sm, YapSpace.xs, YapSpace.sm, _barReserve),
+                    padding: const EdgeInsets.fromLTRB(
+                      YapSpace.sm,
+                      YapSpace.xs,
+                      YapSpace.sm,
+                      _barReserve,
+                    ),
                     child: _stage(
                       context,
                       local: local,
@@ -191,16 +224,12 @@ class _CallViewState extends State<_CallView> {
                 ),
               ),
             ),
-            if (session.notice == CallFailure.noMicrophone)
+            if (_noticeCard(session, app) case final card?)
               Positioned(
                 left: YapSpace.lg,
                 right: YapSpace.lg,
                 top: 72,
-                child: _PermissionCard(
-                  title: CallText.errMicDeniedTitle,
-                  body: CallText.errMicDenied,
-                  onRetry: () => app.toggleMic(),
-                ),
+                child: card,
               ),
           ],
         ),
@@ -215,71 +244,108 @@ class _CallViewState extends State<_CallView> {
     required CallPeer? sharing,
     required List<CallPeer> all,
   }) {
-    final session = widget.session;
-    if (sharing != null) {
-      final screenTrack = sharing.screen!;
-      final others = [
-        for (final p in all)
-          if (p != sharing) p,
-      ];
-      return Column(
-        children: [
-          Expanded(
-            child: ParticipantTile(
-              name: sharing.isLocal ? CallText.youLabel : _nameOf(sharing),
-              video: screenTrack,
-              isScreen: true,
-              isLocal: sharing.isLocal,
-            ),
-          ),
-          if (others.isNotEmpty) ...[
-            const SizedBox(height: YapSpace.sm),
-            SizedBox(height: 104, child: _strip(others)),
-          ],
-        ],
-      );
-    }
-    if (remote.isEmpty) {
-      if (session.state == CallState.connecting) {
-        return const _Connecting();
-      }
-      // Alone in the call: the self view fills the stage, with a line saying why.
-      return Column(
-        children: [
-          if (local != null) Expanded(child: _tile(local)) else const Spacer(),
-          const SizedBox(height: YapSpace.sm),
-          Text(
-            CallText.waitingForOthers,
-            style: TextStyle(color: context.yap.textMuted),
-            textAlign: TextAlign.center,
-          ),
-        ],
-      );
-    }
-    if (remote.length == 1 && local != null) {
-      // Two people: both pictures get half the stage, stacked on a phone and side by side on a desktop.
-      return _grid(context, [local, remote.single]);
-    }
-    // Three or more: the others in a grid, and my own picture in the corner, above the controls.
-    final wide = ScreenClass.of(context) != ScreenClass.compact;
-    final pipW = wide ? 200.0 : 120.0;
-    final pipH = wide ? 150.0 : 160.0;
-    return Stack(
-      children: [
-        Padding(
-          padding: EdgeInsets.only(bottom: local == null ? 0 : pipH + YapSpace.sm),
-          child: _grid(context, remote),
-        ),
-        if (local != null)
-          Positioned(
-            right: 0,
-            bottom: 0,
-            width: pipW,
-            height: pipH,
-            child: _tile(local),
-          ),
-      ],
+    final stage = callStageFor(
+      connecting: widget.session.state == CallState.connecting,
+      remoteCount: remote.length,
+      sharing: sharing != null,
     );
+    switch (stage) {
+      case CallStage.shared:
+        final others = [
+          for (final p in all)
+            if (p != sharing) p,
+        ];
+        return Column(
+          children: [
+            Expanded(
+              child: ParticipantTile(
+                name: sharing!.isLocal ? CallText.youLabel : _nameOf(sharing),
+                video: sharing.screen!,
+                isScreen: true,
+                isLocal: sharing.isLocal,
+              ),
+            ),
+            if (others.isNotEmpty) ...[
+              const SizedBox(height: YapSpace.sm),
+              SizedBox(height: 104, child: _strip(others)),
+            ],
+          ],
+        );
+      case CallStage.connecting:
+        return const _Connecting();
+      case CallStage.alone:
+        // Alone in the call: the self view fills the stage, with a line saying why.
+        return Column(
+          children: [
+            if (local != null)
+              Expanded(child: _tile(local))
+            else
+              const Spacer(),
+            const SizedBox(height: YapSpace.sm),
+            Text(
+              CallText.waitingForOthers,
+              style: TextStyle(color: context.yap.textMuted),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        );
+      case CallStage.split:
+        // Two people: both pictures get half the stage, stacked on a phone and side by side on a desktop.
+        return _grid(context, [?local, ...remote]);
+      case CallStage.grid:
+        // Three or more: the others in a grid, and my own picture floats over its bottom corner.
+        final wide = ScreenClass.of(context) != ScreenClass.compact;
+        final dense = all.length >= 5 && !wide;
+        final pipW = wide ? 200.0 : (dense ? 96.0 : 120.0);
+        final pipH = wide ? 150.0 : (dense ? 128.0 : 160.0);
+        return Stack(
+          children: [
+            _grid(context, remote),
+            if (local != null)
+              Positioned(
+                right: YapSpace.xs,
+                bottom: YapSpace.xs,
+                width: pipW,
+                height: pipH,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: ParticipantTile.radius,
+                    boxShadow: [
+                      BoxShadow(
+                        color: context.yap.canvas.withValues(alpha: 0.6),
+                        blurRadius: 12,
+                      ),
+                    ],
+                  ),
+                  child: _tile(local),
+                ),
+              ),
+          ],
+        );
+    }
+  }
+
+  /// What went wrong on the call, in plain words. A refused microphone and a refused camera get a
+  /// card with Retry. The state layer has no camera-only failure, so an unknown failure with the
+  /// camera off is shown as a refused camera.
+  Widget? _noticeCard(CallSession session, YapApp app) {
+    final notice = session.notice;
+    if (notice == null) return null;
+    if (notice == CallFailure.noMicrophone) {
+      return _PermissionCard(
+        title: CallText.errMicDeniedTitle,
+        body: CallText.errMicDenied,
+        onRetry: () => app.toggleMic(),
+      );
+    }
+    if (notice == CallFailure.unknown && !session.camera) {
+      return _PermissionCard(
+        title: CallText.errCameraDeniedTitle,
+        body: CallText.errCameraDenied,
+        onRetry: () => app.toggleCamera(),
+      );
+    }
+    return _PermissionCard(body: callFailureText(notice));
   }
 
   Widget _tile(CallPeer p) => ParticipantTile(
@@ -320,15 +386,14 @@ class _CallViewState extends State<_CallView> {
         ];
         if (fits) {
           return Column(
-            children: [
-              for (final row in rows) Expanded(child: row),
-            ],
+            children: [for (final row in rows) Expanded(child: row)],
           );
         }
         return SingleChildScrollView(
           child: Column(
             children: [
-              for (final row in rows) SizedBox(height: _scrollRowHeight, child: row),
+              for (final row in rows)
+                SizedBox(height: _scrollRowHeight, child: row),
             ],
           ),
         );
@@ -349,7 +414,8 @@ class _CallViewState extends State<_CallView> {
   );
 
   String _nameOf(CallPeer p) =>
-      widget.app.callNameFor(widget.session.callId, p.identity) ?? CallText.participant;
+      widget.app.callNameFor(widget.session.callId, p.identity) ??
+      CallText.participant;
 }
 
 /// The top bar: minimise, the chat name, the encryption badge, and the call timer.
@@ -374,7 +440,12 @@ class _Header extends StatelessWidget {
       opacity: 0.6,
       bottomHairline: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(YapSpace.xs, YapSpace.xs, YapSpace.lg, YapSpace.xs),
+        padding: const EdgeInsets.fromLTRB(
+          YapSpace.xs,
+          YapSpace.xs,
+          YapSpace.lg,
+          YapSpace.xs,
+        ),
         child: Row(
           children: [
             IconButton(
@@ -403,13 +474,20 @@ class _Header extends StatelessWidget {
                   else
                     Row(
                       children: [
-                        Icon(Icons.lock_outline, size: 13, color: colors.success),
+                        Icon(
+                          Icons.lock_outline,
+                          size: 13,
+                          color: colors.success,
+                        ),
                         const SizedBox(width: YapSpace.xxs),
                         Flexible(
                           child: Text(
                             CallText.encrypted,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: colors.success, fontSize: 12),
+                            style: TextStyle(
+                              color: colors.success,
+                              fontSize: 12,
+                            ),
                           ),
                         ),
                       ],
@@ -496,19 +574,23 @@ class _Connecting extends StatelessWidget {
           ),
         ),
         const SizedBox(height: YapSpace.sm),
-        Text(CallText.connecting, style: TextStyle(color: context.yap.textMuted), textAlign: TextAlign.center),
+        Text(
+          CallText.connecting,
+          style: TextStyle(color: context.yap.textMuted),
+          textAlign: TextAlign.center,
+        ),
       ],
     );
   }
 }
 
-/// A plain explanation with one button, for a permission that was refused.
+/// A plain explanation, with a Retry button when there is something to retry (a refused permission).
 class _PermissionCard extends StatelessWidget {
-  const _PermissionCard({required this.title, required this.body, required this.onRetry});
+  const _PermissionCard({this.title, required this.body, this.onRetry});
 
-  final String title;
+  final String? title;
   final String body;
-  final VoidCallback onRetry;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -526,14 +608,21 @@ class _PermissionCard extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: YapSpace.xs),
-            Text(body, style: TextStyle(color: colors.textMuted)),
-            const SizedBox(height: YapSpace.sm),
-            Align(
-              alignment: Alignment.centerRight,
-              child: FilledButton(onPressed: onRetry, child: const Text(CallText.retry)),
-            ),
+            if (title != null) ...[
+              Text(title!, style: Theme.of(context).textTheme.titleSmall),
+              const SizedBox(height: YapSpace.xs),
+            ],
+            Text(body, style: TextStyle(color: colors.warning)),
+            if (onRetry != null) ...[
+              const SizedBox(height: YapSpace.sm),
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton(
+                  onPressed: onRetry,
+                  child: const Text(CallText.retry),
+                ),
+              ),
+            ],
           ],
         ),
       ),
