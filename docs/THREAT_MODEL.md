@@ -10,6 +10,9 @@
 ## The server necessarily knows
 
 - Usernames, and which accounts have accepted contact with each other.
+- **Who has blocked whom.** A block is stored as a pair of account ids (and is removed when either account is deleted). The server therefore knows a person's full block list, though not when each block was made. The blocked person is not told they were blocked: a waiting request from them is declined, which looks like any other decline.
+- Each account's privacy flags (`allow_requests`, `allow_groups`: `everyone` or `nobody`). They are stored in plain text because the server must enforce them.
+- The size and version number of each account's synced settings (their content is sealed by the client under the history key, so the server cannot read it).
 - Which devices are connected at a given moment (held in RAM, never persisted).
 - Message sizes and the order in which ciphertexts arrive.
 - That an attachment exists, its size, its conversation and uploading account. Not its content, name, type or dimensions.

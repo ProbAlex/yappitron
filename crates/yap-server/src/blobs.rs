@@ -53,7 +53,7 @@ impl BlobStore {
         }
     }
 
-    fn path(&self, id: Uuid) -> PathBuf {
+    pub(crate) fn path(&self, id: Uuid) -> PathBuf {
         let s = id.simple().to_string();
         self.dir.join(&s[..2]).join(s)
     }
