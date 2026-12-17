@@ -110,6 +110,14 @@ class LinkPreview {
       j is List ? [for (final p in j) ?tryFromJson(p)] : const [];
 }
 
+/// A link preview that is being fetched for the message being sent. [skip] sends the message
+/// without the card.
+class PendingPreview {
+  PendingPreview({required this.url, required this.skip});
+  final String url;
+  final void Function() skip;
+}
+
 class ChatMessage {
   ChatMessage({
     required this.seq,

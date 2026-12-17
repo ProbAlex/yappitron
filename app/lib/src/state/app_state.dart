@@ -134,6 +134,9 @@ class YapApp extends ChangeNotifier {
   /// the gateway learns that address (never who it is sent to). See docs/MEDIA.md.
   bool linkPreviews = false;
 
+  /// The link preview being fetched for the message being sent, if any (shown by the composer).
+  final pendingPreview = ValueNotifier<PendingPreview?>(null);
+
   /// Conversations with an upload in progress.
   final Set<String> busy = {};
 
@@ -187,6 +190,7 @@ class YapApp extends ChangeNotifier {
     }
     _rt?.close();
     api.close();
+    pendingPreview.dispose();
     super.dispose();
   }
 }

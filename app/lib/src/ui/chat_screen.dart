@@ -7,6 +7,8 @@ import '../state/models.dart';
 import 'attachments.dart';
 import 'format.dart';
 import 'home_screen.dart' show isTouchPlatform;
+import 'media/layout.dart';
+import 'media/links.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key, required this.app, required this.conversationId, this.embedded = false});
@@ -116,6 +118,10 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
               Expanded(child: _Messages(app: app, conversation: c, scroll: _scroll)),
               if (app.busy.contains(c.id)) const LinearProgressIndicator(),
+              ValueListenableBuilder<PendingPreview?>(
+                valueListenable: app.pendingPreview,
+                builder: (context, pending, _) => pending == null ? const SizedBox.shrink() : PreviewBuildingChip(pending: pending),
+              ),
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -195,31 +201,48 @@ class _Messages extends StatelessWidget {
     final msgs = c.messages;
     // Newest at the bottom: the list is reversed so the viewport stays anchored there.
     final extra = draft == null ? 0 : 1;
-    return ListView.builder(
-      controller: scroll,
-      reverse: true,
-      padding: const EdgeInsets.all(12),
-      itemCount: msgs.length + extra,
-      itemBuilder: (context, i) {
-        if (draft != null && i == 0) return _LiveDraft(peer: c.peer, text: draft);
-        final m = msgs[msgs.length - 1 - (i - extra)];
-        final prev = (msgs.length - 2 - (i - extra)) >= 0 ? msgs[msgs.length - 2 - (i - extra)] : null;
-        return _Bubble(app: app, message: m, showTime: prev == null || m.time.difference(prev.time).inMinutes >= 5);
-      },
+    return LayoutBuilder(
+      builder: (context, constraints) => ListView.builder(
+        controller: scroll,
+        reverse: true,
+        padding: const EdgeInsets.all(12),
+        itemCount: msgs.length + extra,
+        itemBuilder: (context, i) {
+          if (draft != null && i == 0) return _LiveDraft(peer: c.peer, text: draft);
+          final m = msgs[msgs.length - 1 - (i - extra)];
+          final prev = (msgs.length - 2 - (i - extra)) >= 0 ? msgs[msgs.length - 2 - (i - extra)] : null;
+          // Keyed by the message: a list item must never reuse the state (loaded bytes, video
+          // players) of another message that happened to sit in the same slot.
+          return _Bubble(
+            key: ValueKey('msg-${m.seq}'),
+            app: app,
+            message: m,
+            showTime: prev == null || m.time.difference(prev.time).inMinutes >= 5,
+            columnWidth: constraints.maxWidth,
+          );
+        },
+      ),
     );
   }
 }
 
+/// One message. Photos and files, the text (in a bubble), then link cards: each is its own
+/// block, aligned to the side the message is on. [columnWidth] is the width of the chat column,
+/// which media and bubbles are sized against.
 class _Bubble extends StatelessWidget {
-  const _Bubble({required this.app, required this.message, required this.showTime});
+  const _Bubble({super.key, required this.app, required this.message, required this.showTime, required this.columnWidth});
   final YapApp app;
   final ChatMessage message;
   final bool showTime;
+  final double columnWidth;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final mine = message.mine;
+    final align = mine ? Alignment.centerRight : Alignment.centerLeft;
+    final media = mediaMaxWidth(columnWidth);
+    final host = mediaHostFor(app);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -228,36 +251,41 @@ class _Bubble extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Text(shortTime(message.time), textAlign: TextAlign.center, style: Theme.of(context).textTheme.labelSmall),
           ),
-        Align(
-          alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-          child: Semantics(
-            label: '${mine ? 'You' : 'They'} said: ${message.summary}',
-            child: Container(
-              margin: const EdgeInsets.symmetric(vertical: 2),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-              constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.75),
-              decoration: BoxDecoration(
-                color: mine ? scheme.primaryContainer : scheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.only(
-                  topLeft: const Radius.circular(18),
-                  topRight: const Radius.circular(18),
-                  bottomLeft: Radius.circular(mine ? 18 : 4),
-                  bottomRight: Radius.circular(mine ? 4 : 18),
+        if (message.attachments.isNotEmpty)
+          Align(
+            alignment: align,
+            child: AttachmentGroup(host: host, attachments: message.attachments, width: media),
+          ),
+        if (message.text.isNotEmpty)
+          Align(
+            alignment: align,
+            child: Semantics(
+              label: '${mine ? 'You' : 'They'} said: ${message.text}',
+              child: Container(
+                margin: const EdgeInsets.symmetric(vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                constraints: BoxConstraints(maxWidth: columnWidth * kMediaColumnFraction),
+                decoration: BoxDecoration(
+                  color: mine ? scheme.primaryContainer : scheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.only(
+                    topLeft: const Radius.circular(18),
+                    topRight: const Radius.circular(18),
+                    bottomLeft: Radius.circular(mine ? 18 : 4),
+                    bottomRight: Radius.circular(mine ? 4 : 18),
+                  ),
                 ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (message.attachments.isNotEmpty) AttachmentList(app: app, attachments: message.attachments),
-                  if (message.text.isNotEmpty) LinkText(message.text),
-                  for (final p in message.previews)
-                    Padding(padding: const EdgeInsets.only(top: 6), child: LinkPreviewCard(app: app, preview: p)),
-                ],
+                child: LinkText(message.text),
               ),
             ),
           ),
-        ),
+        for (final p in message.previews)
+          Align(
+            alignment: align,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 2),
+              child: LinkCard(host: host, preview: p, width: media),
+            ),
+          ),
       ],
     );
   }
