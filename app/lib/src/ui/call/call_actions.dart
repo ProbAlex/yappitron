@@ -7,7 +7,12 @@ import '../../api/api_client.dart';
 import '../../state/app_state.dart';
 import '../../state/models.dart';
 
-Future<void> startCallFromUi(BuildContext context, YapApp app, Conversation c, {required bool video}) async {
+Future<void> startCallFromUi(
+  BuildContext context,
+  YapApp app,
+  Conversation c, {
+  required bool video,
+}) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   try {
     await app.startCall(c, video: video);
@@ -17,7 +22,12 @@ Future<void> startCallFromUi(BuildContext context, YapApp app, Conversation c, {
   }
 }
 
-Future<void> joinRingingCallFromUi(BuildContext context, YapApp app, Conversation c, {required bool video}) async {
+Future<void> joinRingingCallFromUi(
+  BuildContext context,
+  YapApp app,
+  Conversation c, {
+  required bool video,
+}) async {
   final ring = c.incomingCall;
   if (ring == null) return;
   final messenger = ScaffoldMessenger.maybeOf(context);

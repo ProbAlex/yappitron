@@ -1,5 +1,9 @@
-// The settings screen. On a phone it is a list of sections, each opening its own page. On a
-// tablet or desktop it is two panes: the sections on the left, the chosen one on the right.
+// The settings screen. On a phone it is a large-title list of sections, each opening its own page
+// with a back button. On a tablet or desktop it is two panes: the sections on the left, the chosen
+// one on the right.
+//
+// The sections are one list of descriptors, [settingsSections]. To add a section, add one entry
+// there and one section widget; the list, the phone pages and the wide layout pick it up.
 
 import 'package:material_ui/material_ui.dart';
 
@@ -13,55 +17,109 @@ import 'appearance_section.dart';
 import 'chats_media_section.dart';
 import 'privacy_section.dart';
 import 'security_section.dart';
+import 'settings_group.dart';
+import 'settings_widgets.dart';
 
-enum SettingsSection { privacy, chats, media, appearance, security, calls, account, about }
+/// One row of the section list and the body it opens.
+class SettingsSectionInfo {
+  const SettingsSectionInfo({
+    required this.id,
+    required this.title,
+    required this.help,
+    required this.icon,
+    required this.tone,
+    required this.build,
+  });
 
-extension _SectionInfo on SettingsSection {
-  String get title => switch (this) {
-        SettingsSection.privacy => SettingsStrings.privacy,
-        SettingsSection.chats => SettingsStrings.chats,
-        SettingsSection.media => SettingsStrings.media,
-        SettingsSection.appearance => SettingsStrings.appearance,
-        SettingsSection.security => SettingsStrings.security,
-        SettingsSection.calls => SettingsStrings.calls,
-        SettingsSection.account => SettingsStrings.account,
-        SettingsSection.about => SettingsStrings.about,
-      };
+  /// Stable id. It names the row key (`settings-<id>`) and the screenshots.
+  final String id;
+  final String title;
 
-  String get navHelp => switch (this) {
-        SettingsSection.privacy => SettingsStrings.privacyNav,
-        SettingsSection.chats => SettingsStrings.chatsNav,
-        SettingsSection.media => SettingsStrings.mediaNav,
-        SettingsSection.appearance => SettingsStrings.appearanceNav,
-        SettingsSection.security => SettingsStrings.securityNav,
-        SettingsSection.calls => SettingsStrings.callsNav,
-        SettingsSection.account => SettingsStrings.accountNav,
-        SettingsSection.about => SettingsStrings.aboutNav,
-      };
+  /// One line under the title in the list.
+  final String help;
+  final IconData icon;
+  final SettingsTone tone;
 
-  IconData get icon => switch (this) {
-        SettingsSection.privacy => Icons.shield_outlined,
-        SettingsSection.chats => Icons.chat_bubble_outline,
-        SettingsSection.media => Icons.perm_media_outlined,
-        SettingsSection.appearance => Icons.palette_outlined,
-        SettingsSection.security => Icons.lock_outline,
-        SettingsSection.calls => Icons.call_outlined,
-        SettingsSection.account => Icons.person_outline,
-        SettingsSection.about => Icons.info_outline,
-      };
+  /// The section body. [largeTitle] is set on phones, where the body is its own page.
+  final Widget Function(YapApp app, String? largeTitle) build;
 }
 
+/// Every section, in the order the list shows them.
+final List<SettingsSectionInfo> settingsSections = [
+  SettingsSectionInfo(
+    id: 'privacy',
+    title: SettingsStrings.privacy,
+    help: SettingsStrings.privacyNav,
+    icon: Icons.shield_outlined,
+    tone: SettingsTone.accent,
+    build: (app, t) => PrivacySection(app: app, largeTitle: t),
+  ),
+  SettingsSectionInfo(
+    id: 'chats',
+    title: SettingsStrings.chats,
+    help: SettingsStrings.chatsNav,
+    icon: Icons.chat_bubble_outline,
+    tone: SettingsTone.success,
+    build: (app, t) => ChatsSection(app: app, largeTitle: t),
+  ),
+  SettingsSectionInfo(
+    id: 'media',
+    title: SettingsStrings.media,
+    help: SettingsStrings.mediaNav,
+    icon: Icons.perm_media_outlined,
+    tone: SettingsTone.warning,
+    build: (app, t) => MediaSection(app: app, largeTitle: t),
+  ),
+  SettingsSectionInfo(
+    id: 'appearance',
+    title: SettingsStrings.appearance,
+    help: SettingsStrings.appearanceNav,
+    icon: Icons.palette_outlined,
+    tone: SettingsTone.accent,
+    build: (app, t) => AppearanceSection(app: app, largeTitle: t),
+  ),
+  SettingsSectionInfo(
+    id: 'security',
+    title: SettingsStrings.security,
+    help: SettingsStrings.securityNav,
+    icon: Icons.lock_outline,
+    tone: SettingsTone.muted,
+    build: (app, t) => SecuritySection(app: app, largeTitle: t),
+  ),
+  SettingsSectionInfo(
+    id: 'calls',
+    title: SettingsStrings.calls,
+    help: SettingsStrings.callsNav,
+    icon: Icons.call_outlined,
+    tone: SettingsTone.success,
+    build: (app, t) => CallsSection(app: app, largeTitle: t),
+  ),
+  SettingsSectionInfo(
+    id: 'account',
+    title: SettingsStrings.account,
+    help: SettingsStrings.accountNav,
+    icon: Icons.person_outline,
+    tone: SettingsTone.accent,
+    build: (app, t) => AccountSection(app: app, largeTitle: t),
+  ),
+  SettingsSectionInfo(
+    id: 'about',
+    title: SettingsStrings.about,
+    help: SettingsStrings.aboutNav,
+    icon: Icons.info_outline,
+    tone: SettingsTone.muted,
+    build: (app, t) => AboutSection(app: app, largeTitle: t),
+  ),
+  // NOTIFICATIONS: the push client adds its section here, one descriptor, id 'notifications'.
+];
+
+/// The section with [id], or null.
+SettingsSectionInfo? settingsSectionById(String id) =>
+    settingsSections.where((s) => s.id == id).firstOrNull;
+
 /// The body for one section. Each one listens to [app] itself.
-Widget sectionBody(YapApp app, SettingsSection section) => switch (section) {
-      SettingsSection.privacy => PrivacySection(app: app),
-      SettingsSection.chats => ChatsSection(app: app),
-      SettingsSection.media => MediaSection(app: app),
-      SettingsSection.appearance => AppearanceSection(app: app),
-      SettingsSection.security => SecuritySection(app: app),
-      SettingsSection.calls => CallsSection(app: app),
-      SettingsSection.account => AccountSection(app: app),
-      SettingsSection.about => AboutSection(app: app),
-    };
+Widget sectionBody(YapApp app, SettingsSectionInfo section, {String? largeTitle}) =>
+    section.build(app, largeTitle);
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.app});
@@ -72,11 +130,11 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  SettingsSection _selected = SettingsSection.privacy;
+  String _selected = settingsSections.first.id;
 
   YapApp get app => widget.app;
 
-  void _openPage(SettingsSection section) {
+  void _openPage(SettingsSectionInfo section) {
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => _SectionPage(app: app, section: section),
     ));
@@ -85,33 +143,111 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return Adaptive(
-      compact: (_) => _PhoneList(onOpen: _openPage),
-      medium: (_) => _TwoPane(app: app, selected: _selected, onSelect: (s) => setState(() => _selected = s)),
-      expanded: (_) => _TwoPane(app: app, selected: _selected, onSelect: (s) => setState(() => _selected = s)),
+      compact: (_) => _PhoneList(app: app, onOpen: _openPage),
+      medium: (_) => _TwoPane(app: app, selected: _selected, onSelect: (id) => setState(() => _selected = id)),
+      expanded: (_) => _TwoPane(app: app, selected: _selected, onSelect: (id) => setState(() => _selected = id)),
     );
   }
 }
 
+/// The profile card at the top of the list: the avatar, the username and the encryption line.
+class SettingsProfileCard extends StatelessWidget {
+  const SettingsProfileCard({super.key, required this.username});
+  final String username;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.yap;
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(YapSpace.lg, YapSpace.sm, YapSpace.lg, 0),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: c.surface,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: c.divider, width: 0.6),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(YapSpace.lg),
+          child: Row(
+            children: [
+              YapAvatar(name: username, size: YapAvatar.large),
+              const SizedBox(width: YapSpace.lg),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      username.isEmpty ? '?' : username,
+                      style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: YapSpace.xxs),
+                    Row(
+                      children: [
+                        ExcludeSemantics(child: Icon(Icons.lock_outline, size: 14, color: c.success)),
+                        const SizedBox(width: YapSpace.xs),
+                        Flexible(
+                          child: Text(
+                            SettingsStrings.profileEncrypted,
+                            style: theme.textTheme.bodySmall?.copyWith(color: c.textMuted),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The section rows, in [settingsSections] order. [selected] marks one row (wide layout).
+List<Widget> _sectionRows(
+  BuildContext context, {
+  required ValueChanged<SettingsSectionInfo> onTap,
+  String? selected,
+}) {
+  return [
+    SettingsGroup(
+      children: [
+        for (final s in settingsSections)
+          SettingsRow(
+            key: ValueKey('settings-${s.id}'),
+            title: s.title,
+            subtitle: s.help,
+            icon: s.icon,
+            tone: s.tone,
+            selected: s.id == selected,
+            onTap: () => onTap(s),
+          ),
+        // NOTIFICATIONS: the push client's row goes here when it lands (see settingsSections).
+      ],
+    ),
+  ];
+}
+
 class _PhoneList extends StatelessWidget {
-  const _PhoneList({required this.onOpen});
-  final ValueChanged<SettingsSection> onOpen;
+  const _PhoneList({required this.app, required this.onOpen});
+  final YapApp app;
+  final ValueChanged<SettingsSectionInfo> onOpen;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text(SettingsStrings.settings)),
-      body: ListView(
-        padding: const EdgeInsets.only(bottom: YapSpace.xxl),
-        children: [
-          for (final s in SettingsSection.values)
-            YapSettingsTile(
-              key: ValueKey('settings-${s.name}'),
-              title: s.title,
-              subtitle: s.navHelp,
-              icon: s.icon,
-              onTap: () => onOpen(s),
-            ),
-        ],
+      body: ListenableBuilder(
+        listenable: app,
+        builder: (context, _) => SettingsList(
+          largeTitle: SettingsStrings.settings,
+          children: [
+            SettingsProfileCard(username: app.username ?? ''),
+            ..._sectionRows(context, onTap: onOpen),
+          ],
+        ),
       ),
     );
   }
@@ -120,42 +256,37 @@ class _PhoneList extends StatelessWidget {
 class _TwoPane extends StatelessWidget {
   const _TwoPane({required this.app, required this.selected, required this.onSelect});
   final YapApp app;
-  final SettingsSection selected;
-  final ValueChanged<SettingsSection> onSelect;
+  final String selected;
+  final ValueChanged<String> onSelect;
 
   @override
   Widget build(BuildContext context) {
+    final section = settingsSectionById(selected) ?? settingsSections.first;
     return Scaffold(
       appBar: AppBar(title: const Text(SettingsStrings.settings)),
       body: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SizedBox(
-            width: 280,
-            child: ListView(
-              padding: const EdgeInsets.symmetric(vertical: YapSpace.sm),
-              children: [
-                for (final s in SettingsSection.values)
-                  ListTile(
-                    key: ValueKey('settings-${s.name}'),
-                    selected: s == selected,
-                    selectedTileColor: context.yap.accentSoft,
-                    leading: Icon(s.icon),
-                    title: Text(s.title),
-                    subtitle: Text(s.navHelp, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    onTap: () => onSelect(s),
+            width: 300,
+            child: ListenableBuilder(
+              listenable: app,
+              builder: (context, _) => ListView(
+                padding: const EdgeInsets.only(bottom: YapSpace.xxl),
+                children: [
+                  SettingsProfileCard(username: app.username ?? ''),
+                  ..._sectionRows(
+                    context,
+                    selected: selected,
+                    onTap: (s) => onSelect(s.id),
                   ),
-              ],
+                ],
+              ),
             ),
           ),
           VerticalDivider(width: 1, color: context.yap.divider),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: KeyedSubtree(key: ValueKey(selected), child: sectionBody(app, selected))),
-              ],
-            ),
+            child: KeyedSubtree(key: ValueKey(selected), child: sectionBody(app, section)),
           ),
         ],
       ),
@@ -166,13 +297,11 @@ class _TwoPane extends StatelessWidget {
 class _SectionPage extends StatelessWidget {
   const _SectionPage({required this.app, required this.section});
   final YapApp app;
-  final SettingsSection section;
+  final SettingsSectionInfo section;
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(section.title)),
-      body: sectionBody(app, section),
-    );
+    // The section draws its own large title and back button (see SettingsList).
+    return Scaffold(body: sectionBody(app, section, largeTitle: section.title));
   }
 }

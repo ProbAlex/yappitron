@@ -1,4 +1,4 @@
-import { test, expect, Browser, BrowserContext, Page } from '@playwright/test';
+import { test, expect, Browser, BrowserContext, Page, FileChooser } from '@playwright/test';
 import { readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -119,10 +119,17 @@ function startArticleServer(): Promise<{ base: string; close: () => void }> {
   });
 }
 
-async function attach(page: Page, name: string, mimeType: string, buffer: Buffer, caption: string) {
-  const chooser = page.waitForEvent('filechooser');
+/** The attach menu: pictures and videos go through "Photo or video", anything else through "File". */
+async function chooseKind(page: Page, mimeType: string): Promise<FileChooser> {
   await button(page, 'Attach a photo, video or file').click();
-  await (await chooser).setFiles({ name, mimeType, buffer });
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('menuitem', { name: /^(image|video)\//.test(mimeType) ? 'Photo or video' : 'File' }).click();
+  return chooser;
+}
+
+async function attach(page: Page, name: string, mimeType: string, buffer: Buffer, caption: string) {
+  const chooser = await chooseKind(page, mimeType);
+  await chooser.setFiles({ name, mimeType, buffer });
   await expect(page.getByText('Send to').first()).toBeVisible();
   await fill(page, 'Caption (optional)', caption);
   await button(page, 'Send').click();
@@ -159,18 +166,18 @@ test('photo, video, Markdown, text and a link card arrive and look right on a ph
     // Photo.
     await attach(alice.page, 'photo.png', 'image/png', photo, 'from the trail');
     await expect(bob.page.getByLabel('They said: from the trail')).toBeVisible();
-    await expect(bob.page.getByLabel('Photo photo.png')).toBeVisible();
+    // Opaque PNGs are sent as JPEG (see photo_plan.dart), so the name changes with them.
+    await expect(bob.page.getByLabel('Photo photo.jpg')).toBeVisible();
 
     // Several photos in one message: a grid.
     const grid = ['grid-1.png', 'grid-2.png', 'grid-3.png'];
-    const chooser = alice.page.waitForEvent('filechooser');
-    await button(alice.page, 'Attach a photo, video or file').click();
-    await (await chooser).setFiles(grid.map((name) => ({ name, mimeType: 'image/png', buffer: photo })));
+    const chooser = await chooseKind(alice.page, 'image/png');
+    await chooser.setFiles(grid.map((name) => ({ name, mimeType: 'image/png', buffer: photo })));
     await expect(alice.page.getByText('Send to').first()).toBeVisible();
     await fill(alice.page, 'Caption (optional)', 'three from the walk');
     await button(alice.page, 'Send').click();
     await expect(alice.page.getByText('Send to')).toHaveCount(0, { timeout: 30_000 });
-    for (const name of grid) await expect(bob.page.getByLabel(`Photo ${name}`)).toBeVisible();
+    for (const name of grid) await expect(bob.page.getByLabel(`Photo ${name.replace(/\.png$/, '.jpg')}`)).toBeVisible();
     await expect(bob.page.getByLabel('They said: three from the walk')).toBeVisible();
 
     // Video: by default it waits for a tap to download (the device rule is off), nothing plays by

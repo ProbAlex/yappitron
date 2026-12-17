@@ -1,34 +1,46 @@
-// Shared pieces of the settings screens: the scrolling column, choice rows that open a dialog,
-// and the confirm dialog. Everything uses the theme tokens.
+// Shared pieces of the settings screens: the scrolling page (with an optional large title), the
+// choice row that opens a sheet, and the confirm sheet. Everything uses the theme tokens.
 
 import 'package:material_ui/material_ui.dart';
 
 import '../strings/settings.dart';
 import '../theme/theme.dart';
-import '../theme/widgets.dart';
+import '../theme/yap_sheet.dart';
+import 'settings_group.dart';
 
-/// A scrolling column of settings rows, centred and no wider than [YapLayout.maxContentWidth].
+/// A scrolling settings page. With [largeTitle] it opens with a large title and a back button
+/// (phones, one section per page). Content is centred and no wider than [YapLayout.maxContentWidth].
 class SettingsList extends StatelessWidget {
-  const SettingsList({super.key, required this.children});
+  const SettingsList({super.key, required this.children, this.largeTitle});
 
   final List<Widget> children;
+  final String? largeTitle;
 
   @override
   Widget build(BuildContext context) {
-    return Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: YapLayout.maxContentWidth),
-        child: ListView(
-          padding: const EdgeInsets.only(bottom: YapSpace.xxl),
-          children: children,
+    return CustomScrollView(
+      slivers: [
+        if (largeTitle != null)
+          SliverAppBar.large(title: Text(largeTitle!), pinned: true),
+        SliverToBoxAdapter(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: YapLayout.maxContentWidth),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: children,
+              ),
+            ),
+          ),
         ),
-      ),
+        const SliverToBoxAdapter(child: SizedBox(height: YapSpace.xxxl)),
+      ],
     );
   }
 }
 
-/// One option in a [ChoiceTile]. [help] is one sentence shown under the label in the dialog.
+/// One option in a [ChoiceTile]. [help] is one sentence shown under the label in the sheet.
 class ChoiceOption<T> {
   const ChoiceOption(this.value, this.label, [this.help]);
   final T value;
@@ -36,8 +48,8 @@ class ChoiceOption<T> {
   final String? help;
 }
 
-/// A row that shows the current choice and opens a dialog to change it. [subtitle] says what the
-/// setting changes. Works at any text size: the label is cut short, the dialog grows.
+/// A row that shows the current choice and opens a sheet to change it. [subtitle] says what the
+/// setting changes. The value is cut short on narrow screens; the sheet grows to fit.
 class ChoiceTile<T> extends StatelessWidget {
   const ChoiceTile({
     super.key,
@@ -46,11 +58,15 @@ class ChoiceTile<T> extends StatelessWidget {
     required this.options,
     required this.onChanged,
     this.subtitle,
+    this.icon,
+    this.tone = SettingsTone.accent,
     this.enabled = true,
   });
 
   final String title;
   final String? subtitle;
+  final IconData? icon;
+  final SettingsTone tone;
   final T value;
   final List<ChoiceOption<T>> options;
   final ValueChanged<T> onChanged;
@@ -59,43 +75,24 @@ class ChoiceTile<T> extends StatelessWidget {
   String get _currentLabel => options.where((o) => o.value == value).firstOrNull?.label ?? '';
 
   Future<void> _open(BuildContext context) async {
-    final picked = await showDialog<({T value})>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        contentPadding: const EdgeInsets.fromLTRB(0, YapSpace.md, 0, 0),
-        content: SizedBox(
-          width: 420,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final o in options)
-                  ListTile(
-                    selected: o.value == value,
-                    leading: Icon(o.value == value ? Icons.radio_button_checked : Icons.radio_button_unchecked),
-                    title: Text(o.label),
-                    subtitle: o.help == null ? null : Text(o.help!),
-                    onTap: () => Navigator.pop(context, (value: o.value)),
-                  ),
-              ],
-            ),
-          ),
-        ),
-        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text(SettingsStrings.cancel))],
-      ),
+    final picked = await YapSheet.show<({T value})>(
+      context,
+      builder: (context) => _ChoiceSheet<T>(title: title, value: value, options: options),
     );
     if (picked != null && picked.value != value) onChanged(picked.value);
   }
 
   @override
   Widget build(BuildContext context) {
-    return YapSettingsTile(
+    final c = context.yap;
+    return SettingsRow(
       title: title,
       subtitle: subtitle,
+      icon: icon,
+      tone: tone,
       onTap: enabled ? () => _open(context) : null,
       trailing: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 170),
+        constraints: const BoxConstraints(maxWidth: 160),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -104,11 +101,11 @@ class ChoiceTile<T> extends StatelessWidget {
                 _currentLabel,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.end,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: context.yap.textMuted),
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: c.textMuted),
               ),
             ),
             const SizedBox(width: YapSpace.xs),
-            Icon(Icons.unfold_more, size: 20, color: context.yap.textMuted),
+            Icon(Icons.unfold_more, size: 20, color: c.textMuted),
           ],
         ),
       ),
@@ -116,7 +113,55 @@ class ChoiceTile<T> extends StatelessWidget {
   }
 }
 
-/// A yes or no dialog. Returns true only when the confirming button is pressed.
+/// The options of a [ChoiceTile]. Picking one closes the sheet with that value.
+class _ChoiceSheet<T> extends StatelessWidget {
+  const _ChoiceSheet({required this.title, required this.value, required this.options});
+  final String title;
+  final T value;
+  final List<ChoiceOption<T>> options;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.yap;
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(YapSpace.lg, YapSpace.sm, YapSpace.lg, YapSpace.lg),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(title, style: theme.textTheme.titleLarge),
+          ),
+          const SizedBox(height: YapSpace.md),
+          for (final o in options)
+            ListTile(
+              selected: o.value == value,
+              selectedTileColor: c.accentSoft.withAlpha(0x66),
+              contentPadding: const EdgeInsets.symmetric(horizontal: YapSpace.sm),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(YapRadius.md)),
+              leading: Icon(
+                o.value == value ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                color: o.value == value ? c.accent : c.textMuted,
+              ),
+              title: Text(o.label),
+              subtitle: o.help == null ? null : Text(o.help!),
+              onTap: () => Navigator.pop(context, (value: o.value)),
+            ),
+          const SizedBox(height: YapSpace.xs),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text(SettingsStrings.cancel),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A yes or no sheet. Returns true only when the confirming button is pressed. Destructive
+/// actions use the danger colour on the button.
 Future<bool> confirmDialog(
   BuildContext context, {
   required String title,
@@ -124,22 +169,64 @@ Future<bool> confirmDialog(
   required String action,
   bool destructive = false,
 }) async {
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text(title),
-      content: Text(body),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text(SettingsStrings.cancel)),
-        FilledButton(
-          style: destructive ? FilledButton.styleFrom(backgroundColor: context.yap.danger, foregroundColor: context.yap.onDanger) : null,
-          onPressed: () => Navigator.pop(context, true),
-          child: Text(action),
-        ),
-      ],
+  final ok = await YapSheet.show<bool>(
+    context,
+    builder: (context) => _ConfirmSheet(
+      title: title,
+      body: body,
+      action: action,
+      destructive: destructive,
     ),
   );
   return ok == true;
+}
+
+class _ConfirmSheet extends StatelessWidget {
+  const _ConfirmSheet({
+    required this.title,
+    required this.body,
+    required this.action,
+    required this.destructive,
+  });
+
+  final String title;
+  final String body;
+  final String action;
+  final bool destructive;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.yap;
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(YapSpace.lg, YapSpace.sm, YapSpace.lg, YapSpace.lg),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(title, style: theme.textTheme.titleLarge),
+          ),
+          const SizedBox(height: YapSpace.sm),
+          Text(body, style: theme.textTheme.bodyMedium),
+          const SizedBox(height: YapSpace.xl),
+          FilledButton(
+            style: destructive
+                ? FilledButton.styleFrom(backgroundColor: c.danger, foregroundColor: c.onDanger)
+                : null,
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(action),
+          ),
+          const SizedBox(height: YapSpace.sm),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text(SettingsStrings.cancel),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Show [message] in a snackbar on the nearest scaffold.

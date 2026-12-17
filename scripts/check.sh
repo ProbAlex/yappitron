@@ -4,7 +4,8 @@
 #   scripts/check.sh              everything
 #   scripts/check.sh rust app     only those stages
 #
-# Stages: lint rust server wasm app web e2e calls
+# Stages: lint rust server wasm app web e2e calls webkit
+# `webkit` (not in the default list) runs the iPhone media spec in WebKit, in Docker; it needs the web stage first.
 # `calls` (not in the default list) runs the call specs against a real LiveKit SFU with headed Chromium
 # on a virtual X display, so it needs Docker and Xvfb (see docs/CALLS.md).
 # YAP_SLOT=n gives this checkout its own Postgres containers and ports, so several checkouts
@@ -47,6 +48,13 @@ if want e2e; then
   step "browser + native end-to-end"
   [ -d e2e/node_modules ] || (cd e2e && npm ci && npx playwright install chromium)
   e2e/run.sh
+fi
+if want webkit; then
+  step "webkit: iPhone media in WebKit (iPhone 14 profile, Playwright's Docker image)"
+  command -v docker >/dev/null || { echo "stage webkit needs Docker (see docs/V3_PLAN.md, iPhone media)" >&2; exit 1; }
+  [ -f app/build/web/index.html ] || { echo "stage webkit needs the web app: run stage web first" >&2; exit 1; }
+  [ -d e2e/node_modules ] || (cd e2e && npm ci)
+  YAP_E2E_WEBKIT=1 E2E_ONLY=web e2e/run.sh tests/iphone-media.spec.ts
 fi
 if want calls; then
   step "calls: browser calls through a real LiveKit SFU"

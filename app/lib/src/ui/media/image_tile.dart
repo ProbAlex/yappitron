@@ -1,18 +1,22 @@
-// One photo: its reserved frame, lazy loading and decoding at the size it is shown.
+// One photo: its reserved frame, lazy loading and decoding at the size it is shown. When a photo
+// cannot be downloaded, opened or shown, the frame says which, and offers Try again.
 
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../api/api_client.dart';
+import '../../state/diagnostics.dart';
 import '../../state/models.dart';
 import '../../state/mime.dart';
-import '../strings/media.dart';
 import '../../state/settings_device.dart';
+import '../strings/media.dart';
+import 'image_viewer.dart';
 import 'layout.dart';
 import 'media_host.dart';
-import 'image_viewer.dart';
+import 'photo_errors.dart';
+import 'photo_html.dart';
 
 /// A photo in a frame of [size]. The frame exists before the bytes arrive, so nothing moves when
 /// they do. Decoded at the frame's size (times the screen density), never at full resolution.
@@ -49,6 +53,9 @@ class ImageTile extends StatefulWidget {
 class _ImageTileState extends State<ImageTile> {
   Future<Uint8List>? _bytes;
 
+  /// Changing it restarts the decoding of the photo (see [_PhotoView]).
+  int _generation = 0;
+
   Attachment get a => widget.attachment;
 
   /// Photos load by themselves when the device rule says so, and when they are not too large.
@@ -57,16 +64,19 @@ class _ImageTileState extends State<ImageTile> {
   @override
   void initState() {
     super.initState();
-    if (widget.autoLoad && _autoLoads) {
-      _bytes = widget.host.load(a);
-    }
+    if (widget.autoLoad && _autoLoads) _load();
   }
 
-  void _retry() {
-    setState(() {
-      _bytes = widget.host.load(a);
-    });
+  void _load() {
+    final f = widget.host.load(a);
+    _bytes = f;
+    // Only records the failure; the frame shows it.
+    f.then((_) {}, onError: (Object e) => _logLoadFailure(e));
   }
+
+  void _retry() => setState(_load);
+
+  void _logLoadFailure(Object e) => diagnostics.record('photo', photoLoadCode(e), 'A photo could not be loaded');
 
   @override
   Widget build(BuildContext context) {
@@ -75,16 +85,10 @@ class _ImageTileState extends State<ImageTile> {
     final decodeWidth = math.max(1, (widget.size.width * dpr).ceil());
     final bytes = _bytes;
 
-    Widget placeholder(Widget child) => ColoredBox(
-      color: scheme.surfaceContainerHigh,
-      child: Center(
-        child: Padding(padding: const EdgeInsets.all(8), child: child),
-      ),
-    );
-
     Widget content;
     if (bytes == null) {
-      content = placeholder(
+      content = _framed(
+        scheme,
         TextButton.icon(
           onPressed: _retry,
           icon: const Icon(Icons.download_outlined),
@@ -96,40 +100,22 @@ class _ImageTileState extends State<ImageTile> {
         future: bytes,
         builder: (context, snap) {
           if (snap.hasError) {
-            return placeholder(
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.broken_image_outlined, color: scheme.onSurfaceVariant),
-                  Text(
-                    snap.error is ApiException ? (snap.error as ApiException).message : MediaStrings.couldNotLoadPhoto,
-                    textAlign: TextAlign.center,
-                  ),
-                  TextButton(onPressed: _retry, child: const Text(MediaStrings.tryAgain)),
-                ],
-              ),
-            );
+            return _failure(context, photoLoadMessage(snap.error!), _retry);
           }
           final data = snap.data;
           if (data == null) {
-            return placeholder(const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)));
+            return _framed(
+              scheme,
+              const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
+            );
           }
-          return Image.memory(
-            data,
+          return _PhotoView(
+            key: ValueKey(_generation),
+            bytes: data,
+            size: widget.size,
             fit: widget.fit,
-            width: widget.size.width,
-            height: widget.size.height,
-            cacheWidth: decodeWidth,
-            gaplessPlayback: true,
-            errorBuilder: (context, _, _) => placeholder(
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.broken_image_outlined, color: scheme.onSurfaceVariant),
-                  const Text(MediaStrings.couldNotLoadPhoto, textAlign: TextAlign.center),
-                ],
-              ),
-            ),
+            decodeWidth: decodeWidth,
+            onRetry: () => setState(() => _generation++),
           );
         },
       );
@@ -150,6 +136,124 @@ class _ImageTileState extends State<ImageTile> {
         child: tap == null ? framed : InkWell(onTap: tap, child: framed),
       ),
     );
+  }
+}
+
+Widget _framed(ColorScheme scheme, Widget child) => ColoredBox(
+  color: scheme.surfaceContainerHigh,
+  child: Center(
+    child: Padding(padding: const EdgeInsets.all(8), child: child),
+  ),
+);
+
+Widget _failure(BuildContext context, String message, VoidCallback onRetry) {
+  final scheme = Theme.of(context).colorScheme;
+  return _framed(
+    scheme,
+    // Scrolls rather than overflowing when the frame is a small thumbnail.
+    SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.broken_image_outlined, color: scheme.onSurfaceVariant),
+          Text(message, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall),
+          TextButton(onPressed: onRetry, child: const Text(MediaStrings.tryAgain)),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Shows decoded bytes. Each step that fails moves to the next, so a photo the Flutter renderer
+/// cannot decode still has a chance:
+///   0. decoded at the frame's size (cheap, the usual case);
+///   1. decoded at full size (some decoders refuse the reduced size);
+///   2. the browser's own image element (web only: HEIC, AVIF and other formats it knows);
+///   3. nothing works: the frame says so, with Try again.
+class _PhotoView extends StatefulWidget {
+  const _PhotoView({
+    super.key,
+    required this.bytes,
+    required this.size,
+    required this.fit,
+    required this.decodeWidth,
+    required this.onRetry,
+  });
+
+  final Uint8List bytes;
+  final Size size;
+  final BoxFit fit;
+  final int decodeWidth;
+  final VoidCallback onRetry;
+
+  @override
+  State<_PhotoView> createState() => _PhotoViewState();
+}
+
+class _PhotoViewState extends State<_PhotoView> {
+  static const _lastStep = 3;
+  int _step = 0;
+
+  /// Moves on from [step] (once). Runs after the current build, never during it.
+  void _failedAt(int step) {
+    scheduleMicrotask(() {
+      if (!mounted || _step != step) return;
+      setState(() => _step = step + 1);
+      if (_step == _lastStep) {
+        diagnostics.record('photo', 'photo.decode.failed', 'A photo format could not be shown here');
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bytes = widget.bytes;
+    switch (_step) {
+      case 0:
+        return Image.memory(
+          bytes,
+          fit: widget.fit,
+          width: widget.size.width,
+          height: widget.size.height,
+          cacheWidth: widget.decodeWidth,
+          gaplessPlayback: true,
+          errorBuilder: (context, _, _) {
+            _failedAt(0);
+            return _framed(
+              scheme,
+              const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
+            );
+          },
+        );
+      case 1:
+        return Image.memory(
+          bytes,
+          fit: widget.fit,
+          width: widget.size.width,
+          height: widget.size.height,
+          gaplessPlayback: true,
+          errorBuilder: (context, _, _) {
+            _failedAt(1);
+            return _framed(
+              scheme,
+              const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
+            );
+          },
+        );
+      case 2:
+        final html = htmlPhotoFallback(bytes: bytes, cover: widget.fit == BoxFit.cover, onFailed: () => _failedAt(2));
+        if (html == null) {
+          _failedAt(2);
+          return _framed(
+            scheme,
+            const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
+          );
+        }
+        return html;
+      default:
+        return _failure(context, MediaStrings.photoFormatNotShown, widget.onRetry);
+    }
   }
 }
 

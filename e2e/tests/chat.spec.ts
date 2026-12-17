@@ -176,8 +176,9 @@ test('a photo and a file are sent through the browser, shown inline / downloadab
   const note = Buffer.from('meet at noon — bring the plans');
 
   async function attach(page: Page, name: string, mimeType: string, buffer: Buffer, caption: string) {
-    const chooser = page.waitForEvent('filechooser');
     await button(page, 'Attach a photo, video or file').click();
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('menuitem', { name: /^(image|video)\//.test(mimeType) ? 'Photo or video' : 'File' }).click();
     await (await chooser).setFiles({ name, mimeType, buffer });
     await expect(page.getByText(`Send to`).first()).toBeVisible();
     await expect(page.getByText(name).first()).toBeVisible();
@@ -189,7 +190,7 @@ test('a photo and a file are sent through the browser, shown inline / downloadab
   await attach(alice.page, 'pixel.png', 'image/png', png, 'look at this');
   await expect(bob.page.getByLabel('They said: look at this')).toBeVisible();
   // The photo is shown inline (decrypted in the browser).
-  await expect(bob.page.getByLabel('Photo pixel.png')).toBeVisible();
+  await expect(bob.page.getByLabel('Photo pixel.jpg')).toBeVisible();
 
   await attach(alice.page, 'notes.txt', 'text/plain', note, 'and the notes');
   await expect(bob.page.getByLabel('They said: and the notes')).toBeVisible();
@@ -205,7 +206,7 @@ test('a photo and a file are sent through the browser, shown inline / downloadab
   expect(require('node:fs').readFileSync(path).equals(note)).toBe(true);
 
   // Alice sees her own sent file too, and the chat list shows what the last message was.
-  await expect(alice.page.getByLabel('Photo pixel.png')).toBeVisible();
+  await expect(alice.page.getByLabel('Photo pixel.jpg')).toBeVisible();
   expect(cspErrors).toEqual([]);
   expect(foreignRequests, 'the app must never contact a third party').toEqual([]);
   await alice.ctx.close();
