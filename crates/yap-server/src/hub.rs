@@ -66,6 +66,15 @@ impl Hub {
         }
     }
 
+    /// Close every live connection of the given devices: their queues are dropped, so the
+    /// sockets end on their next read.
+    pub fn close_devices(&self, devices: &[Uuid]) {
+        let mut conns = self.conns.lock().unwrap();
+        for device in devices {
+            conns.remove(device);
+        }
+    }
+
     /// Push `msg` to every live connection of the given devices. Full queues drop the push.
     pub fn send_to(&self, devices: &[Uuid], msg: &Arc<str>) {
         let conns = self.conns.lock().unwrap();
