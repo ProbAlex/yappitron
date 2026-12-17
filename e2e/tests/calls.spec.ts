@@ -5,6 +5,7 @@ import { test, expect, type Browser } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { acceptChat, button, control, expectGone, fill, expectSeen, expectTile, mediaReport, person, openChat, type Person } from './calls.helpers';
+import { openNewGroup } from './helpers';
 
 const enabled = process.env.YAP_E2E_CALLS === '1';
 const origin = new URL(process.env.E2E_URL ?? 'http://127.0.0.1:18090').origin;
@@ -163,7 +164,7 @@ test.describe('calls', () => {
     const c = await person(browser, 'carol', origin);
     try {
       const title = 'Trio';
-      await button(a.page, 'Start a group').click();
+      await openNewGroup(a.page);
       for (const other of [b, c]) {
         await fill(a.page, 'Add a username', other.name);
         await a.page.keyboard.press('Enter');

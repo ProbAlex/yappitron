@@ -3,7 +3,7 @@ import { readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { fill, button, signup } from './helpers';
+import { fill, button, openNewChat, signup } from './helpers';
 
 // Media in a chat: a photo, a video, a Markdown file, a text file and a link card, sent by one
 // person and checked on the other side through the accessibility tree. Screenshots at phone and
@@ -148,7 +148,7 @@ test('photo, video, Markdown, text and a link card arrive and look right on a ph
     });
 
     // An accepted conversation (same steps as the chat test).
-    await button(alice.page, /New chat/).click();
+    await openNewChat(alice.page);
     await fill(alice.page, 'Their username', bob.name);
     await button(alice.page, 'Start chat').click();
     await fill(alice.page, `Message ${bob.name}`, 'hi');

@@ -1,0 +1,502 @@
+// The chat list: the Chats header (large title that collapses, compose button, account menu), the
+// connection pill (only when not connected), search, filter chips, the rows and the empty, loading
+// and no-match states. Rows come from chat_row.dart; their actions from row_actions.dart.
+
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../api/realtime.dart';
+import '../../state/app_state.dart';
+import '../../state/models.dart';
+import '../../state/receipt_policy.dart';
+import '../devices_screen.dart';
+import '../groups/group_tiles.dart';
+import '../settings/settings_screen.dart';
+import '../strings/chat_actions.dart';
+import '../strings/home.dart';
+import '../strings/settings.dart';
+import '../theme/theme.dart';
+import '../theme/skeleton.dart';
+import '../theme/widgets.dart';
+import 'chat_preview.dart';
+import 'chat_row.dart';
+import 'compose.dart';
+import 'device_banner.dart';
+import 'row_actions.dart';
+import 'row_entrance.dart';
+
+class ChatList extends StatefulWidget {
+  const ChatList({
+    super.key,
+    required this.app,
+    required this.selectedId,
+    required this.onOpen,
+  });
+  final YapApp app;
+
+  /// The chat open in the wide layout's right pane (highlighted), or null.
+  final String? selectedId;
+  final ValueChanged<Conversation> onOpen;
+
+  /// How long the skeleton shows before an empty list is taken as empty (offline, or no chats).
+  static const Duration loadingLimit = Duration(seconds: 4);
+
+  @override
+  State<ChatList> createState() => _ChatListState();
+}
+
+class _ChatListState extends State<ChatList> {
+  final _search = TextEditingController();
+  String _query = '';
+  ChatFilter _filter = ChatFilter.all;
+  bool _introDone = false;
+  bool _loadTimedOut = false;
+  Timer? _loadTimer;
+
+  YapApp get app => widget.app;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadTimer = Timer(ChatList.loadingLimit, () {
+      if (mounted) setState(() => _loadTimedOut = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _loadTimer?.cancel();
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.yap;
+    final blocked = app.blockedUsernames;
+    final everything = app.chatsFor(ChatFilter.all);
+    final visible = [
+      for (final c in app.chatsFor(_filter))
+        if (matchesSearch(c, _query, blocked: blocked)) c,
+    ];
+    final requests = [
+      for (final c in visible)
+        if (c.state == ConversationState.invited) c,
+    ];
+    final chats = [
+      for (final c in visible)
+        if (c.state != ConversationState.invited) c,
+    ];
+    final loading =
+        everything.isEmpty && app.pendingLinks.isEmpty && !_loadTimedOut;
+    final now = DateTime.now();
+
+    // Rows are keyed by conversation, so an update moves or changes a row instead of rebuilding the list.
+    final items = <Widget>[];
+    final keyIndex = <Key, int>{};
+    void add(Key key, Widget w) {
+      keyIndex[key] = items.length;
+      items.add(w);
+    }
+
+    for (final l in app.pendingLinks) {
+      add(ValueKey('link-${l.id}'), NewDeviceBanner(app: app, link: l));
+    }
+    if (requests.isNotEmpty) {
+      add(
+        const ValueKey('requests-header'),
+        const YapSectionHeader(title: HomeStrings.messageRequests),
+      );
+      for (final c in requests) {
+        final row = c.isGroup
+            ? GroupInviteTile(
+                app: app,
+                conversation: c,
+                onOpen: () => widget.onOpen(c),
+              )
+            : _requestRow(context, c, now);
+        add(ValueKey('req-${c.id}'), _entrance(items.length, row));
+      }
+    }
+    for (final c in chats) {
+      final row = c.isGroup
+          ? GroupChatTile(
+              app: app,
+              conversation: c,
+              selected: c.id == widget.selectedId,
+              onTap: () => widget.onOpen(c),
+            )
+          : _chatRow(context, c, now);
+      add(ValueKey('chat-${c.id}'), _entrance(items.length, row));
+    }
+    if (items.isNotEmpty && !_introDone) {
+      // Only the first batch of rows animates in; later rows appear at once.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _introDone = true);
+    }
+
+    final Widget body;
+    if (loading) {
+      body = SliverList(
+        delegate: SliverChildBuilderDelegate(
+          (context, index) => const YapSkeletonRow(),
+          childCount: 6,
+        ),
+      );
+    } else if (items.isEmpty) {
+      body = SliverFillRemaining(
+        hasScrollBody: false,
+        child: _emptyFor(context, everything.isEmpty),
+      );
+    } else {
+      body = SliverList(
+        delegate: SliverChildBuilderDelegate(
+          (_, i) => items[i],
+          childCount: items.length,
+          findChildIndexCallback: (key) => keyIndex[key],
+        ),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: colors.canvas,
+      body: CustomScrollView(
+        slivers: [
+          SliverAppBar(
+            pinned: true,
+            expandedHeight: 104,
+            backgroundColor: colors.canvas,
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            scrolledUnderElevation: 0,
+            automaticallyImplyLeading: false,
+            centerTitle: false,
+            leading: _AccountButton(app: app),
+            actions: [ComposeButton(app: app, onOpened: widget.onOpen)],
+            flexibleSpace: const FlexibleSpaceBar(
+              title: Text(HomeStrings.title),
+              titlePadding: EdgeInsetsDirectional.only(start: 16, bottom: 14),
+            ),
+          ),
+          SliverToBoxAdapter(child: _toolbar(context)),
+          body,
+        ],
+      ),
+    );
+  }
+
+  Widget _entrance(int index, Widget child) =>
+      RowEntrance(index: index, enabled: !_introDone, child: child);
+
+  Widget _chatRow(BuildContext context, Conversation c, DateTime now) {
+    final settings = app.settings;
+    final pref = settings.prefOf(c.id);
+    final preview = chatPreview(c, blocked: app.blockedUsernames);
+    final last = lastVisibleMessage(c, blocked: app.blockedUsernames);
+    final acts = chatRowActions(context, app, c);
+    return ChatRow(
+      leading: YapAvatar(name: c.peer, live: preview.typing),
+      title: c.title,
+      preview: preview.text,
+      previewIsTyping: preview.typing,
+      time: last == null ? null : listTime(last.time, now),
+      unread: c.unread,
+      markedUnread: pref.markedUnread && c.unread == 0,
+      pinned: pref.isPinned,
+      muted: app.isMuted(c.id),
+      delivery: last != null && last.mine && !c.isGroup && !preview.typing
+          ? receiptOf(c, last)
+          : null,
+      selected: c.id == widget.selectedId,
+      onTap: () => widget.onOpen(c),
+      // TODO(menu): the long-press menu replaces the row's "..." button; see chat_row.dart.
+      swipeStart: acts.start,
+      swipeEnd: acts.end,
+      menu: chatMenuFrom(acts),
+      menuLabel: HomeStrings.moreActions(c.title),
+    );
+  }
+
+  Widget _requestRow(BuildContext context, Conversation c, DateTime now) {
+    final last = lastVisibleMessage(c, blocked: app.blockedUsernames);
+    return ChatRow(
+      leading: YapAvatar(name: c.peer),
+      title: c.title,
+      preview: last?.summary ?? HomeStrings.wantsToChat,
+      time: last == null ? null : listTime(last.time, now),
+      onTap: () => widget.onOpen(c),
+      trailing: requestButtons(context, app, c),
+      menu: requestMenu(context, app, c),
+      menuLabel: HomeStrings.moreActions(c.title),
+    );
+  }
+
+  Widget _toolbar(BuildContext context) {
+    final colors = context.yap;
+    final filters = [
+      (ChatFilter.all, ChatActionStrings.filterAll, 0),
+      (ChatFilter.unread, ChatActionStrings.filterUnread, 0),
+      (ChatFilter.groups, ChatActionStrings.filterGroups, 0),
+      (
+        ChatFilter.requests,
+        ChatActionStrings.filterRequests,
+        app.chatsFor(ChatFilter.requests).length,
+      ),
+    ];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        YapSpace.gutter,
+        0,
+        YapSpace.gutter,
+        YapSpace.sm,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (app.link != RealtimeStatus.online) ...[
+            _StatusPill(status: app.link),
+            const SizedBox(height: YapSpace.sm),
+          ],
+          TextField(
+            controller: _search,
+            onChanged: (v) => setState(() => _query = v),
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              hintText: HomeStrings.searchHint,
+              prefixIcon: Icon(Icons.search, color: colors.textMuted),
+              suffixIcon: _query.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: HomeStrings.clearSearch,
+                      icon: const Icon(Icons.close),
+                      onPressed: () {
+                        _search.clear();
+                        setState(() => _query = '');
+                      },
+                    ),
+              isDense: true,
+              filled: true,
+              fillColor: colors.surfaceRaised,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: YapSpace.lg,
+                vertical: YapSpace.md,
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(YapRadius.pill),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+          const SizedBox(height: YapSpace.sm),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final (filter, label, count) in filters)
+                  Padding(
+                    padding: const EdgeInsets.only(right: YapSpace.sm),
+                    child: ChoiceChip(
+                      label: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(label),
+                          if (count > 0) ...[
+                            const SizedBox(width: YapSpace.xs),
+                            PillBadge(label: '$count'),
+                          ],
+                        ],
+                      ),
+                      selected: _filter == filter,
+                      showCheckmark: false,
+                      onSelected: (_) => setState(() => _filter = filter),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _emptyFor(BuildContext context, bool noChatsAtAll) {
+    if (_query.trim().isNotEmpty) {
+      return YapEmptyState(
+        icon: Icons.search_off,
+        title: HomeStrings.noSearchTitle,
+        message: HomeStrings.noSearchResults(_query.trim()),
+      );
+    }
+    if (_filter != ChatFilter.all) {
+      final (title, message, icon) = switch (_filter) {
+        ChatFilter.unread => (
+          HomeStrings.emptyUnread,
+          HomeStrings.emptyUnreadMessage,
+          Icons.mark_chat_read_outlined,
+        ),
+        ChatFilter.groups => (
+          HomeStrings.emptyGroups,
+          HomeStrings.emptyGroupsMessage,
+          Icons.groups_outlined,
+        ),
+        _ => (
+          HomeStrings.emptyRequests,
+          HomeStrings.emptyRequestsMessage,
+          Icons.inbox_outlined,
+        ),
+      };
+      return YapEmptyState(icon: icon, title: title, message: message);
+    }
+    return YapEmptyState(
+      scene: YapScene.chats,
+      title: HomeStrings.emptyTitle,
+      message: HomeStrings.emptyMessage,
+      action: noChatsAtAll
+          ? FilledButton.icon(
+              onPressed: () =>
+                  startNewMessage(context, app, onOpened: widget.onOpen),
+              icon: const Icon(Icons.edit_square),
+              label: const Text(HomeStrings.startAChat),
+            )
+          : null,
+    );
+  }
+}
+
+/// The account button at the top left: the avatar, opening the account menu. The items are the
+/// ones the old overflow menu had.
+class _AccountButton extends StatelessWidget {
+  const _AccountButton({required this.app});
+  final YapApp app;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = app.username ?? HomeStrings.appName;
+    return Padding(
+      padding: const EdgeInsets.only(left: YapSpace.sm),
+      child: PopupMenuButton<String>(
+        tooltip: HomeStrings.accountTooltip,
+        onSelected: (v) {
+          if (v == 'logout') app.logout();
+          if (v == 'previews') _toggleLinkPreviews(context, app);
+          if (v == 'devices') {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => DevicesScreen(app: app)),
+            );
+          }
+          if (v == 'settings') {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => SettingsScreen(app: app)),
+            );
+          }
+        },
+        icon: Badge(
+          isLabelVisible: app.pendingLinks.isNotEmpty,
+          child: ExcludeSemantics(child: YapAvatar(name: name, size: 32)),
+        ),
+        itemBuilder: (_) => [
+          const PopupMenuItem(
+            value: 'settings',
+            child: Text(SettingsStrings.menuEntry),
+          ),
+          PopupMenuItem(
+            value: 'devices',
+            child: Text(
+              app.pendingLinks.isEmpty
+                  ? HomeStrings.menuDevices
+                  : HomeStrings.menuDevicesWaiting(app.pendingLinks.length),
+            ),
+          ),
+          PopupMenuItem(
+            value: 'previews',
+            child: Text(
+              app.linkPreviews
+                  ? HomeStrings.menuPreviewsOn
+                  : HomeStrings.menuPreviewsOff,
+            ),
+          ),
+          const PopupMenuItem(
+            value: 'logout',
+            child: Text(HomeStrings.menuLogOut),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Shown only while the app is not connected: calm, with the dot in the state's colour.
+class _StatusPill extends StatelessWidget {
+  const _StatusPill({required this.status});
+  final RealtimeStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.yap;
+    final (color, label) = switch (status) {
+      RealtimeStatus.online => (colors.success, HomeStrings.online),
+      RealtimeStatus.connecting => (colors.warning, HomeStrings.connecting),
+      RealtimeStatus.offline => (colors.danger, HomeStrings.offline),
+    };
+    return Semantics(
+      liveRegion: true,
+      label: label,
+      child: ExcludeSemantics(
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: YapSpace.sm + 2,
+            vertical: YapSpace.xs,
+          ),
+          decoration: BoxDecoration(
+            color: colors.surfaceRaised,
+            borderRadius: BorderRadius.circular(YapRadius.pill),
+            border: Border.all(color: colors.border),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(shape: BoxShape.circle, color: color),
+              ),
+              const SizedBox(width: YapSpace.sm),
+              Text(
+                label,
+                style: Theme.of(context).textTheme.labelMedium
+                    ?.copyWith(color: colors.textMuted),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Turning link previews on needs an informed yes: the server fetches the page for the card.
+Future<void> _toggleLinkPreviews(BuildContext context, YapApp app) async {
+  if (app.linkPreviews) {
+    await app.setLinkPreviews(false);
+    return;
+  }
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text(SettingsStrings.previewsDialogTitle),
+      content: const Text(SettingsStrings.previewsDialogBody),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text(SettingsStrings.previewsKeepOff),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text(SettingsStrings.previewsTurnOn),
+        ),
+      ],
+    ),
+  );
+  if (ok == true) await app.setLinkPreviews(true);
+}

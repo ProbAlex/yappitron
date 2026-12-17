@@ -1,7 +1,7 @@
 import { test, expect, Browser, BrowserContext, Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { button, fill, signup } from './helpers';
+import { button, fill, openNewGroup, signup } from './helpers';
 
 // Group chats in the browser: three people (Alice creates, Bob and Carol accept), messages with
 // the right senders, two people typing at once, and screenshots for a visual check.
@@ -84,7 +84,7 @@ test('three people in a group: create, accept, talk, see two people typing, rena
   const groupTitle = 'Trio';
 
   // Alice starts a group from the new-group button, adds Bob and Carol as chips.
-  await button(alice.page, 'Start a group').click();
+  await openNewGroup(alice.page);
   await fill(alice.page, 'Add a username', bob.name);
   await alice.page.keyboard.press('Enter');
   await fill(alice.page, 'Add a username', carol.name);

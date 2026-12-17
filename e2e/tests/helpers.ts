@@ -68,6 +68,18 @@ export async function fill(page: Page, name: string | RegExp, text: string) {
 export const button = (page: Page, name: string | RegExp) =>
   page.getByRole('button', { name, exact: typeof name === 'string' });
 
+/** Opens the compose menu in the Chats header and picks "New message" (starts a chat). */
+export async function openNewChat(page: Page) {
+  await button(page, 'New message').click();
+  await page.getByRole('menuitem', { name: 'New message', exact: true }).click();
+}
+
+/** Opens the compose menu in the Chats header and picks "New group". */
+export async function openNewGroup(page: Page) {
+  await button(page, 'New message').click();
+  await page.getByRole('menuitem', { name: 'New group', exact: true }).click();
+}
+
 /**
  * Type the emailed code and press Verify, until the sign-up form appears. `beforeVerify` runs
  * with the code typed in (screenshots use it).
