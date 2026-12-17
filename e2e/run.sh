@@ -7,8 +7,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
-PG=yap-e2e-pg
-PORT=${E2E_PORT:-18090}
+# YAP_SLOT lets several checkouts run the suite at the same time without sharing a database or a port.
+SLOT=${YAP_SLOT:-0}
+PG=yap-e2e-pg-$SLOT
+PGPORT=$((54330 + SLOT * 10))
+PORT=${E2E_PORT:-$((18090 + SLOT * 10))}
 WORK=$(mktemp -d)
 MAIL="$WORK/mail.jsonl"
 GATEWAY_PID=""
@@ -24,14 +27,14 @@ trap cleanup EXIT
 
 docker rm -f "$PG" >/dev/null 2>&1 || true
 docker run -d --rm --name "$PG" -e POSTGRES_PASSWORD=e2e -e POSTGRES_DB=yape2e \
-  -p 127.0.0.1:54330:5432 --tmpfs /var/lib/postgresql/data postgres:17-alpine >/dev/null
+  -p 127.0.0.1:$PGPORT:5432 --tmpfs /var/lib/postgresql/data postgres:17-alpine >/dev/null
 until docker exec "$PG" pg_isready -U postgres -d yape2e >/dev/null 2>&1; do sleep 1; done
 
 cargo build -p yap-server
 # The server's domain must equal the host the browser uses: OPAQUE binds it into the login.
 # YAP_CODE_LIMIT_PER_IP is raised because the whole suite signs up more accounts per hour from one
 # address than the default of 10 allows.
-DATABASE_URL=postgres://postgres:e2e@127.0.0.1:54330/yape2e \
+DATABASE_URL=postgres://postgres:e2e@127.0.0.1:$PGPORT/yape2e \
 YAP_BIND=127.0.0.1:$PORT \
 YAP_DOMAIN=127.0.0.1 \
 YAP_SERVER_SECRET=$(openssl rand -base64 48) \

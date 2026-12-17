@@ -12,10 +12,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
-PORT=${PORT:-18095}
-WORK=${WORK:-/tmp/yappitron-dev}
-PG=yap-dev-pg
-PGPORT=${PGPORT:-54331}
+SLOT=${YAP_SLOT:-0}
+PORT=${PORT:-$((18095 + SLOT * 10))}
+WORK=${WORK:-/tmp/yappitron-dev-$SLOT}
+PG=yap-dev-pg-$SLOT
+PGPORT=${PGPORT:-$((54331 + SLOT * 10))}
 PIDFILE="$WORK/gateway.pid"
 MAIL="$WORK/mail.jsonl"
 URL="http://127.0.0.1:$PORT"
