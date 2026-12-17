@@ -306,3 +306,119 @@ Phase A (independent, parallel): iPhone media fix, design foundations, push serv
 (retract, react, edit, reply), chat actions core (delete chat, mute, pin, block), user lookup route, voice
 core. Phase B (after A is merged): the four shell branches (home, chat, settings and sign-in, calls), push
 client, new-message sheet, voice UI. Phase C: action menus wired in, extras UI, polish, tests, docs, deploy.
+
+## 10. Contracts (V3)
+
+Every branch follows these. They are additive: a V2 client that has not reloaded must keep working.
+What V2 does with an unknown control message (checked in `app_state_sync.dart`): a message with a `ctl`
+it does not know is not added to the chat, is not counted as unread and is ignored. So every new control
+kind below is invisible to a stale tab, and nothing shows up as a blank bubble. Voice messages and
+replies are ordinary messages, so a stale tab shows the voice message as a file and ignores `rp`.
+
+### 10.1 Control messages (inside the encrypted payload, same envelope as V2: `ctl` plus `cd`)
+
+All of them refer to their target by the target's **server sequence number in the same conversation**
+(`t`). The control message's sender is authenticated by MLS; a receiver only trusts it when it comes from
+the person it says it does. Every handler is idempotent and order-independent, because a message can
+arrive through the log and again through the archive. They are archived like `meta` and `timer`.
+
+| `ctl` | `cd` | Rules |
+|:--|:--|:--|
+| `retract` | `{t: seq}` | Only the target's author may retract (control sender must equal the target's sender, else ignore). The target's text, attachments and previews are removed and the chat shows a small "Message deleted" line in its place. Remember retracted seqs so a target that arrives later is shown deleted. The author's device also deletes the blobs (`DELETE /api/v1/blobs/{id}`, best effort). |
+| `react` | `{t: seq, e: "👍", on: true}` | One reaction per person per message. `e` is a single emoji (at most 16 UTF-16 units). `on: false` removes it. For one (target, reactor) pair the control with the highest sequence number wins. Reactions are not counted as unread and never notify. |
+| `edit` | `{t: seq, b: "new text"}` | Only the target's author, only for a message without `ctl`, and only if `ts(edit) - ts(target) <= 900` seconds (15 minutes; `ts` is the sender's claimed time, so this is a courtesy limit, not a security one). The highest edit sequence number wins. The message shows "edited". Link previews are dropped on edit. Only the latest text is kept. |
+
+**Replies** are ordinary messages whose payload carries `rp: {s: seq}` (the quoted message in the same
+conversation, no copy of its text). The app draws the quote from its own copy and shows "Original message
+not available" when it has none or the original was retracted.
+
+**Undo send** is a button for 5 seconds after sending that sends a `retract`. No protocol of its own.
+
+Receivers must cap `b` at the normal message length, ignore a `t` that is not a positive integer, and ignore
+anything malformed (a peer's message is untrusted input).
+
+### 10.2 Voice messages
+
+A voice message is an ordinary message with one attachment whose JSON gains optional fields:
+`kind: "voice"` (key `kd`), duration in milliseconds (key `du`, integer) and 64 waveform peaks (key `pk`,
+a list of 64 integers 0 to 255). The attachment's `m` is the audio MIME type that was recorded
+(`audio/mp4`, `audio/webm;codecs=opus`, `audio/ogg;codecs=opus`). `body` is empty. A voice attachment is at
+most 5 minutes and 8 MB. Old clients show it as a file.
+
+### 10.3 Synced chat state
+
+Added in `app/lib/src/state/settings.dart` (already committed): `AppSettings.chatPrefs`, a map from
+conversation id to `ChatPref` with `pin` (epoch ms), `mute` (epoch ms, `-1` until turned off), `del`
+(delete-chat high-water sequence number) and `unread`. It travels in the sealed settings blob, so it
+follows the person to every device. Also new there: `accent`, `photoQuality`, `notifyDesktop`,
+`notifyShowSender`, `sounds`, `haptics`. `ChatSettings` (typing, receipts and timer overrides) stays on one
+device as before; its old `muted` flag is migrated into `chatPrefs` and then ignored.
+
+**Delete chat** means: set `del` to the chat's latest sequence number, erase local history, the stored
+history for this chat (`DELETE /api/v1/archive/{id}`) and cached attachments, and hide the chat. Membership
+stays, so the other person can still write. A message with a higher sequence number brings the chat back
+with only newer messages. Other devices see the new `del` in the synced settings and erase the same way.
+"Delete" on a message request is the existing decline. "Delete" on a group the person is in means leave,
+then delete.
+
+### 10.4 Server (additive, migration `0006_push.sql` only; `0007` is reserved)
+
+- `POST /api/v1/conversations/{id}/messages` accepts an optional `"notify": true|false` (default false).
+  A client sets it true for ordinary messages (text, photos, files, voice) and false for every control
+  message. Only `notify: true` can cause a push.
+- `GET /api/v1/users/{username}` (authenticated, rate limited) answers `200 {username}` for an exact
+  match that may be contacted, otherwise `404 {error}` (same answer for a missing name and for someone who
+  does not accept requests). Branch `feature/user-lookup`, no migration.
+- Push (branch `feature/push-server`):
+  - `GET /api/v1/push/config` returns `{web: {vapid_public}|null, fcm: bool}`.
+  - `PUT /api/v1/push/subscription` with `{kind:"web", endpoint, p256dh, auth, show_sender, muted}` or
+    `{kind:"fcm", token, platform:"ios"|"android", show_sender, muted}` returns 204. One row per device
+    (upsert). `muted` is `{conversationId: expiryMs}` (`-1` = no end), at most 500 entries.
+  - `DELETE /api/v1/push/subscription` returns 204. `PUT /api/v1/push/muted` `{muted:{...}}` returns 204.
+  - Table `push_subscriptions (device_id PK -> devices ON DELETE CASCADE, account_id, kind, endpoint, p256dh,
+    auth, show_sender, muted JSONB, created_at)`. The VAPID key pair is made on first start and stored in
+    the database sealed under `YAP_SERVER_SECRET` (same way as the OPAQUE setup); no new env var.
+  - When a `notify: true` message is posted, for every other joined member account (never the sender's own
+    account) and each of its devices that has a subscription, has no live WebSocket, and has not muted the
+    chat: send one push in the background (never delay or fail the post). A 404 or 410 from the push service,
+    or `UNREGISTERED` from FCM, deletes the row. At most one push per device per chat every 3 seconds.
+  - Payload: no text, no group name. Web: RFC 8291 `aes128gcm` JSON `{"t":"msg","c":"<conversation id>"}`
+    plus `"f":"<sender username>"` only when `show_sender`. A call ring (`POST .../call`) sends
+    `{"t":"call","c":...}` with a 30 second TTL and high urgency. The service worker's title is
+    "Yappitron" and its body is "New message" or "Incoming call"; the notification tag is the conversation id.
+  - Web Push is built from `p256` (ECDH and ES256 for VAPID), `hkdf`, `aes-gcm` and the existing
+    `reqwest`. No OpenSSL, no `web-push` crate. FCM (HTTP v1, a service account's RS256 JWT for the OAuth
+    token) is on only when `YAP_FCM_PROJECT_ID` and `YAP_FCM_SERVICE_ACCOUNT_FILE` are both set. Native
+    pushes use a notification payload (title "Yappitron", body "New message") with the conversation id in
+    `data`, collapse key = conversation id.
+  - Logging: never log endpoints, tokens, usernames or conversation ids.
+
+### 10.5 Web Push client (desktop browsers only)
+
+`app/web/sw.js`: handles `push` and `notificationclick` and nothing else. **It must not have a `fetch`
+handler** (that would bring back the stale-app bug fixed on 2026-12-17). The gateway already serves
+`worker-src 'self' blob:`; the file is served with `no-cache` like the rest. Notifications are offered only
+where the browser is a desktop one (`pointer: fine`, not a phone or tablet user agent); phone browsers never
+see the setting. Native apps use `firebase_messaging` configured at build time from `--dart-define` values
+(no config files), behind a conditional import so web, Linux tests and `flutter analyze` never load it, and
+a no-op when unconfigured.
+
+### 10.6 Design, copy, tests
+
+- **Strings** live in `app/lib/src/ui/strings/<area>.dart`; a branch adds a new file or extends only its own
+  area's file, never another area's. Copy is plain and human (humanizer skill).
+- **Phase A branches change state, logic, server and tests only, with no screen widgets**, so the design
+  work merges cleanly. Phase B restyles every screen once.
+- **Tests:** new behaviour needs tests; existing tests are never weakened or deleted to get green.
+
+## 11. Status
+
+| Branch | What | Status |
+|:--|:--|:--|
+| `fix/iphone-media` | M0: HEIC and large photos, silent failures, Diagnostics, WebKit lane | not started |
+| `feature/design-v2` | design system rewrite, tokens, font, palettes, shared widgets, boot screen | not started |
+| `feature/push-server` | push tables, VAPID, Web Push and FCM senders, routes | not started |
+| `feature/user-lookup` | `GET /users/{username}` | not started |
+| `feature/messages-core` | retract, react, edit, reply, undo send (state only) | not started |
+| `feature/chats-core` | delete chat, mute until, pin, mark unread, block state (state only) | not started |
+| `feature/voice-core` | recorder and player layers, voice attachment, wave peaks (no screens) | not started |

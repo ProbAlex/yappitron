@@ -23,6 +23,10 @@ enum TypingMode {
 
 enum ThemePreference { system, light, dark }
 
+/// How photos are prepared before they are sent. Standard shrinks the long edge to 2560 px (JPEG);
+/// original keeps the pixels (metadata is still stripped when that setting is on).
+enum PhotoQuality { standard, original }
+
 /// Who may start a chat with me or add me to a group (kept on the server so it can refuse).
 enum Audience { everyone, nobody }
 
@@ -42,8 +46,15 @@ class AppSettings {
     this.callsStartWithMic = true,
     this.renderMarkdown = true,
     this.confirmLinks = true,
+    this.accent = 'tidepool',
+    this.photoQuality = PhotoQuality.standard,
+    this.notifyDesktop = false,
+    this.notifyShowSender = false,
+    this.sounds = false,
+    this.haptics = true,
+    Map<String, ChatPref>? chatPrefs,
     this.version = 0,
-  });
+  }) : chatPrefs = chatPrefs ?? <String, ChatPref>{};
 
   TypingMode typingMode;
 
@@ -72,6 +83,29 @@ class AppSettings {
   /// Ask before opening a link, showing the real address.
   bool confirmLinks;
 
+  /// Id of the accent palette (see the design system). Unknown ids fall back to the default.
+  String accent;
+  PhotoQuality photoQuality;
+
+  /// Desktop browser notifications (Web Push) or native push are on for this account's devices.
+  /// Each device still has to ask its own permission.
+  bool notifyDesktop;
+
+  /// Put the sender's username in a push notification. Off: the notification only says "New message".
+  bool notifyShowSender;
+
+  /// Soft sounds for sending and receiving. Off by default.
+  bool sounds;
+
+  /// Haptic ticks where the platform allows them.
+  bool haptics;
+
+  /// Per-chat state that follows the person across devices (pins, mutes, deleted chats), by
+  /// conversation id. Entries equal to the default are not stored.
+  final Map<String, ChatPref> chatPrefs;
+
+  ChatPref prefOf(String conversationId) => chatPrefs[conversationId] ?? const ChatPref();
+
   /// Version of the server copy this value was loaded from or saved as (not part of the JSON).
   int version;
 
@@ -94,6 +128,17 @@ class AppSettings {
     'callMic': callsStartWithMic,
     'md': renderMarkdown,
     'confirmLinks': confirmLinks,
+    'accent': accent,
+    'photoQ': photoQuality.name,
+    'notify': notifyDesktop,
+    'notifyFrom': notifyShowSender,
+    'sounds': sounds,
+    'haptics': haptics,
+    if (chatPrefs.values.any((p) => !p.isDefault))
+      'chats': {
+        for (final e in chatPrefs.entries)
+          if (!e.value.isDefault) e.key: e.value.toJson(),
+      },
   };
 
   /// Tolerant of missing and unknown keys: settings written by a newer or older app still load.
@@ -120,6 +165,17 @@ class AppSettings {
       callsStartWithMic: b('callMic', true),
       renderMarkdown: b('md', true),
       confirmLinks: b('confirmLinks', true),
+      accent: j['accent'] is String && (j['accent'] as String).isNotEmpty ? j['accent'] as String : 'tidepool',
+      photoQuality: pick(PhotoQuality.values, j['photoQ'], PhotoQuality.standard),
+      notifyDesktop: b('notify', false),
+      notifyShowSender: b('notifyFrom', false),
+      sounds: b('sounds', false),
+      haptics: b('haptics', true),
+      chatPrefs: {
+        if (j['chats'] is Map)
+          for (final e in (j['chats'] as Map).entries)
+            if (e.key is String && e.value is Map) e.key as String: ChatPref.fromJson((e.value as Map).cast<String, dynamic>()),
+      },
     );
     if (hasLegacy) {
       settings.legacyAutoLoad = (
@@ -132,6 +188,56 @@ class AppSettings {
   }
 
   AppSettings copy() => AppSettings.fromJson(toJson(), version: version);
+}
+
+/// State of one chat that follows the person to all their devices (part of the synced settings).
+/// Everything here is private: the server only ever sees the sealed blob.
+class ChatPref {
+  const ChatPref({this.pinnedAt, this.muteUntil, this.deletedUpTo = 0, this.markedUnread = false});
+
+  /// When the chat was pinned (epoch milliseconds). Null: not pinned. Pinned chats sort by this, newest first.
+  final int? pinnedAt;
+
+  /// Muted until this time (epoch milliseconds). -1: until turned off. Null: not muted.
+  final int? muteUntil;
+
+  /// "Delete chat": every message with a sequence number up to this one is hidden and erased on every
+  /// device. The chat is gone from the list until a newer message arrives. 0: nothing deleted.
+  final int deletedUpTo;
+
+  /// "Mark as unread": shows an unread dot until the chat is opened.
+  final bool markedUnread;
+
+  bool get isPinned => pinnedAt != null;
+  bool isMutedAt(DateTime now) => muteUntil != null && (muteUntil! < 0 || now.millisecondsSinceEpoch < muteUntil!);
+  bool get isDefault => pinnedAt == null && muteUntil == null && deletedUpTo == 0 && !markedUnread;
+
+  ChatPref copyWith({
+    Object? pinnedAt = _keep,
+    Object? muteUntil = _keep,
+    int? deletedUpTo,
+    bool? markedUnread,
+  }) => ChatPref(
+    pinnedAt: identical(pinnedAt, _keep) ? this.pinnedAt : pinnedAt as int?,
+    muteUntil: identical(muteUntil, _keep) ? this.muteUntil : muteUntil as int?,
+    deletedUpTo: deletedUpTo ?? this.deletedUpTo,
+    markedUnread: markedUnread ?? this.markedUnread,
+  );
+  static const Object _keep = Object();
+
+  Map<String, dynamic> toJson() => {
+    'pin': ?pinnedAt,
+    'mute': ?muteUntil,
+    if (deletedUpTo > 0) 'del': deletedUpTo,
+    if (markedUnread) 'unread': true,
+  };
+
+  factory ChatPref.fromJson(Map<String, dynamic> j) => ChatPref(
+    pinnedAt: j['pin'] is int ? j['pin'] as int : null,
+    muteUntil: j['mute'] is int ? j['mute'] as int : null,
+    deletedUpTo: j['del'] is int && (j['del'] as int) > 0 ? j['del'] as int : 0,
+    markedUnread: j['unread'] == true,
+  );
 }
 
 /// Overrides for one chat. A null field means "use the global setting".
