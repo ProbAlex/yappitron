@@ -21,10 +21,6 @@ ThemeMode themeModeFor(ThemePreference preference) => switch (preference) {
   ThemePreference.dark => ThemeMode.dark,
 };
 
-// Built once. yapTheme() makes a new ThemeData each call, and the app rebuilds on every change.
-final ThemeData _lightTheme = yapTheme(Brightness.light);
-final ThemeData _darkTheme = yapTheme(Brightness.dark);
-
 class YapRoot extends StatelessWidget {
   const YapRoot({super.key, required this.app, this.startupError});
 
@@ -47,8 +43,9 @@ class YapRoot extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       navigatorKey: yapNavigatorKey,
       themeMode: themeModeFor(app?.settings.theme ?? ThemePreference.system),
-      theme: _lightTheme,
-      darkTheme: _darkTheme,
+      // The accent palette comes from settings and changes live. yapThemeFor caches each theme.
+      theme: yapThemeFor(Brightness.light, app?.settings.accent),
+      darkTheme: yapThemeFor(Brightness.dark, app?.settings.accent),
       // Text size and reduced motion apply to the whole app, pushed pages included. The app's own
       // scale multiplies the system one. The lock sits above the navigator, so it covers every page,
       // the call layer included.
