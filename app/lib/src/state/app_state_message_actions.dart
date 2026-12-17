@@ -1,0 +1,202 @@
+// What the person does to a message: delete it (and undo a send), react, edit, reply and copy.
+// The controls travel as encrypted control messages (docs/V3_PLAN.md section 10.1); the handling on
+// every device is in message_controls.dart. Part of [YapApp] (see app_state.dart).
+
+part of 'app_state.dart';
+
+/// How long after sending a message can be taken back at once ("undo send").
+const undoWindow = Duration(seconds: 5);
+
+enum MessageActionFailure {
+  notFound,
+  notYours,
+  editClosed,
+  undoClosed,
+  emptyText,
+  tooLong,
+  badEmoji,
+}
+
+/// A message action that is not allowed. [message] is ready to show.
+class MessageActionException implements Exception {
+  MessageActionException(this.failure, this.message);
+  final MessageActionFailure failure;
+  final String message;
+
+  @override
+  String toString() => 'MessageActionException(${failure.name}): $message';
+}
+
+extension YapAppMessageActions on YapApp {
+  /// Whether the person may delete [m]: their own ordinary message that is not deleted yet.
+  bool canRetract(ChatMessage m) => m.mine && m.ctl == null && !m.retracted;
+
+  /// Whether [m] can still be edited: [canRetract], and within [editWindow] of when it was sent.
+  bool canEdit(ChatMessage m, {DateTime? now}) =>
+      canRetract(m) && (now ?? DateTime.now()).difference(m.time) <= editWindow;
+
+  /// Whether a send can still be undone: [canRetract], and within [undoWindow].
+  bool canUndo(ChatMessage m, {DateTime? now}) =>
+      canRetract(m) && (now ?? DateTime.now()).difference(m.time) < undoWindow;
+
+  /// The text to put on the clipboard for [m], or null when there is none (deleted, or only files).
+  String? copyableText(ChatMessage m) =>
+      m.retracted || m.text.isEmpty ? null : m.text;
+
+  /// Send a text message, optionally as a reply to the message [replyToSeq] of the same chat.
+  Future<void> sendMessage(
+    Conversation c,
+    String text, {
+    int? replyToSeq,
+  }) async {
+    final body = text.trim();
+    if (body.isEmpty) return;
+    if (replyToSeq != null && replyToSeq <= 0) {
+      throw ArgumentError.value(
+        replyToSeq,
+        'replyToSeq',
+        'must be a positive sequence number',
+      );
+    }
+    _checkCanSend(c);
+    await _post(
+      c,
+      body,
+      const [],
+      await _previewsFor(c, body),
+      replyToSeq: replyToSeq,
+    );
+  }
+
+  /// Delete one of my messages for everyone in the chat. Its text, files and previews are removed
+  /// here and on every other device; the files are also deleted on the server, and the message's
+  /// archive copy is removed. Deleting a message that is already deleted does nothing.
+  Future<void> retractMessage(String conversationId, int seq) async {
+    final c = _conversationFor(conversationId);
+    final m = _messageFor(c, seq);
+    if (!m.mine) {
+      throw MessageActionException(
+        MessageActionFailure.notYours,
+        ChatStrings.notYours,
+      );
+    }
+    if (m.retracted) return;
+    // Read before sending: the control removes these from the message.
+    final files = [
+      for (final a in m.attachments) a.id,
+      for (final p in m.previews)
+        if (p.image != null) p.image!.id,
+    ];
+    await _send(c, ctl: 'retract', data: {'t': seq});
+    // Best effort: a file that stays on the server is still encrypted, and the log is pruned later.
+    for (final id in files) {
+      unawaited(api.deleteBlob(id).catchError((Object _) {}));
+    }
+    _archiveQueue.removeWhere((e) => e.conv == c.id && e.message.seq == seq);
+    unawaited(api.deleteArchive(c.id, [seq]).catchError((Object _) {}));
+  }
+
+  /// Take back a message sent within [undoWindow]. Otherwise the same as [retractMessage].
+  Future<void> undoSend(String conversationId, int seq) async {
+    final m = _messageFor(_conversationFor(conversationId), seq);
+    if (!canUndo(m)) {
+      throw MessageActionException(
+        MessageActionFailure.undoClosed,
+        ChatStrings.undoClosed,
+      );
+    }
+    await retractMessage(conversationId, seq);
+  }
+
+  /// Set my reaction on a message to [emoji]; null removes it. One reaction per person.
+  Future<void> setReaction(
+    String conversationId,
+    int seq,
+    String? emoji,
+  ) async {
+    final c = _conversationFor(conversationId);
+    final m = _messageFor(c, seq);
+    if (m.retracted) {
+      throw MessageActionException(
+        MessageActionFailure.notFound,
+        ChatStrings.notFound,
+      );
+    }
+    if (emoji == null) {
+      // The removal names the emoji it removes; with none of mine on the message there is nothing to do.
+      final current = username == null ? null : m.reactions[username];
+      if (current == null) return;
+      await _send(c, ctl: 'react', data: {'t': seq, 'e': current, 'on': false});
+      return;
+    }
+    if (!isReactionEmoji(emoji)) {
+      throw MessageActionException(
+        MessageActionFailure.badEmoji,
+        ChatStrings.pickOneEmoji,
+      );
+    }
+    await _send(c, ctl: 'react', data: {'t': seq, 'e': emoji, 'on': true});
+  }
+
+  /// Replace the text of one of my messages. Only within [editWindow] of sending it. The text is
+  /// trimmed; a message with files may have its text removed.
+  Future<void> editMessage(
+    String conversationId,
+    int seq,
+    String newText,
+  ) async {
+    final c = _conversationFor(conversationId);
+    final m = _messageFor(c, seq);
+    if (!m.mine) {
+      throw MessageActionException(
+        MessageActionFailure.notYours,
+        ChatStrings.notYours,
+      );
+    }
+    if (m.retracted) {
+      throw MessageActionException(
+        MessageActionFailure.notFound,
+        ChatStrings.notFound,
+      );
+    }
+    if (!canEdit(m)) {
+      throw MessageActionException(
+        MessageActionFailure.editClosed,
+        ChatStrings.editClosed,
+      );
+    }
+    final text = newText.trim();
+    if (text.isEmpty && m.attachments.isEmpty) {
+      throw MessageActionException(
+        MessageActionFailure.emptyText,
+        ChatStrings.emptyEdit,
+      );
+    }
+    if (text.length > maxMessageChars) {
+      throw MessageActionException(
+        MessageActionFailure.tooLong,
+        ChatStrings.tooLong,
+      );
+    }
+    await _send(c, ctl: 'edit', data: {'t': seq, 'b': text});
+  }
+
+  Conversation _conversationFor(String id) =>
+      _convs[id] ??
+      (throw MessageActionException(
+        MessageActionFailure.notFound,
+        ChatStrings.notFound,
+      ));
+
+  /// The ordinary message [seq] in [c], or a [MessageActionException] when it is not there.
+  ChatMessage _messageFor(Conversation c, int seq) {
+    final m = c.messageAt(seq);
+    if (m == null || m.ctl != null) {
+      throw MessageActionException(
+        MessageActionFailure.notFound,
+        ChatStrings.notFound,
+      );
+    }
+    return m;
+  }
+}

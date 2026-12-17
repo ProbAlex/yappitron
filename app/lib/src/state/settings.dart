@@ -248,17 +248,19 @@ class ChatSettings {
   bool? sendDelivered;
   bool? sendRead;
   int? disappearAfterSeconds;
+
+  /// Legacy mute flag, read from old copies only. Never written; see [ChatPref.muteUntil].
   bool muted;
 
-  bool get isDefault =>
-      typingMode == null && sendDelivered == null && sendRead == null && disappearAfterSeconds == null && !muted;
+  bool get isDefault => typingMode == null && sendDelivered == null && sendRead == null && disappearAfterSeconds == null;
 
+  /// `muted` is no longer written: mutes live in [ChatPref] (synced). It is still read, once, to
+  /// migrate old copies (see migrateLegacyMutes in app_state_chat_actions.dart).
   Map<String, dynamic> toJson() => {
     if (typingMode != null) 'typing': typingMode!.name,
     if (sendDelivered != null) 'delivered': sendDelivered,
     if (sendRead != null) 'read': sendRead,
     if (disappearAfterSeconds != null) 'timer': disappearAfterSeconds,
-    if (muted) 'muted': true,
   };
 
   factory ChatSettings.fromJson(Map<String, dynamic>? j) {

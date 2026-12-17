@@ -123,8 +123,9 @@ extension YapAppMessaging on YapApp {
     }
   }
 
-  Future<void> _post(Conversation c, String body, List<Attachment> atts, List<LinkPreview> previews) async {
-    await _send(c, body: body, atts: atts, previews: previews);
+  Future<void> _post(Conversation c, String body, List<Attachment> atts, List<LinkPreview> previews,
+      {int? replyToSeq}) async {
+    await _send(c, body: body, atts: atts, previews: previews, replyToSeq: replyToSeq);
     clearDraft(c);
   }
 
@@ -138,6 +139,7 @@ extension YapAppMessaging on YapApp {
     List<LinkPreview> previews = const [],
     String? ctl,
     Map<String, dynamic>? data,
+    int? replyToSeq,
   }) async {
     _checkCanSend(c);
     final now = DateTime.now();
@@ -150,13 +152,15 @@ extension YapAppMessaging on YapApp {
       'body': body,
       if (atts.isNotEmpty) 'att': [for (final a in atts) a.toJson()],
       if (previews.isNotEmpty) 'pv': [for (final p in previews) p.toJson()],
+      if (replyToSeq != null) 'rp': {'s': replyToSeq},
       'ctl': ?ctl,
       'cd': ?data,
       if (ex > 0) 'ex': ex,
     });
     final ct = core.convEncrypt(_device!, uuidBytes(c.id), Uint8List.fromList(utf8.encode(payload)));
     await _saveDevice();
-    final seq = await api.postMessage(c.id, 1, ct);
+    // Only ordinary messages may notify the other people's devices; control messages never do.
+    final seq = await api.postMessage(c.id, 1, ct, notify: ctl == null);
     final m = ChatMessage(
       seq: seq,
       mine: true,
@@ -168,6 +172,7 @@ extension YapAppMessaging on YapApp {
       ctl: ctl,
       data: data,
       ex: ex,
+      rp: replyToSeq,
     );
     if (ctl == null || m.isSystem) c.addMessage(m);
     c.sentSeqs.add(seq);

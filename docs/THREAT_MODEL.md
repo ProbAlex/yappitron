@@ -22,6 +22,8 @@
 - **Calls** (only when enabled; see the Calls section of [API.md](API.md)). The gateway knows, for each token it issues, the account, the device id, the conversation and the call id, so it knows who is in which call with whom. It relays the signalling in clear to itself (the SDP and ICE candidates, which include the clients' own addresses), so it sees what the SFU sees. It can refuse or drop calls; it cannot decrypt them.
 - **Calls at the SFU** (the LiveKit server, on the home server). It sees, per room: the room name (an HMAC, unlinkable to the conversation without the server secret), the identity of every participant (their device id), when each one connected, and the IP address each one connects from. Media reaches it through the VPS's frp relay, so for media it most likely sees the tunnel client's local address rather than the person's (not verified). The relay itself, on the VPS, sees each client's IP address and the size and timing of the encrypted media packets, as any relay would. It never sees content or keys. **Its log is a gap:** the frp server on that VPS logs each new connection with the client's IP address and the time at its default log level (seen on 2026-12-17: `get a user connection [ip:port]` lines in the system journal, which is kept on disk). A media connection to the call port leaves such a line until that server's `log.level` is raised to `warn`. It sees the size and timing of media packets and when they are sent. It never sees content or keys. Its config logs at `warn` only; the one line it writes for a rejected token shows the method, path and error, not the token or the identity. Nothing about participants is persisted.
 
+**Looking up a name** (`GET /api/v1/users/{username}`, used by the New message sheet) reveals only what starting a chat already reveals: whether an exact name can be contacted by the caller. It is authenticated, limited to 60 lookups an hour per caller, and never logged. A name that does not exist, one that does not accept this kind of contact, one that has blocked the caller, and the caller's own name all get the same 404 with the same body, from the same database query, so this route cannot be used to tell "missing" from "does not accept requests". (The key-package and create-chat routes still answer differently for those cases, as they did before.) Group invitations are checked against their own setting (`?for=group`).
+
 ## On the device
 
 - **Keys and history** are sealed with ChaCha20-Poly1305 under a random key. On Linux, Windows,
@@ -40,6 +42,17 @@
   who copies this device's storage costs time. A 4 to 6 digit PIN still has little entropy: the
   Argon2 cost slows guessing, it does not make a short PIN strong. Hashes from the earlier build
   (HKDF) still open the lock and are replaced on the next correct unlock.
+
+## Replies, reactions, edits and deletes
+
+- The reply target, the emoji, the edited text and the deleted message are inside the encrypted
+  payload. The server cannot read any of them.
+- The post request carries `notify: true` only for an ordinary message. A reaction, edit, delete or
+  receipt is posted without it. So the server can tell ordinary messages from controls, which it
+  could not before. It cannot tell which control it is.
+- A delete also sends `DELETE` requests for the message's files and its archive row. The server
+  learns the file ids and the archive sequence number of the deleted message, not what it said.
+  This is the same as for expiry.
 
 ## Disappearing messages
 
@@ -109,12 +122,51 @@ See [CALLS.md](CALLS.md) for the flow.
   in memory, with a short code and a short message: never message text, file names, usernames,
   conversation ids or keys. Nothing is sent to the server.
 
+## Push notifications
+
+Set up as described in [PUSH.md](PUSH.md). A push says that a chat had a message or a call. It never
+carries text, a group name or a message id, and the default banner does not name the sender.
+
+**The gateway learns** (it holds these in the database, one row per device):
+
+- The push subscription: for a browser, the push service address and the browser's public key and
+  auth secret; for a native app, its Firebase token.
+- Whether the device has opted in to show the sender's username (`show_sender`).
+- Which chats the device has muted, and until when. This is the one piece of settings the server can
+  see, because it has to decide whether to send. Those chat ids are what the server already knows
+  about the chat's members, so this adds no new party, but it does say that this device muted this
+  chat. The alternative is a notification the device has to show anyway, which is worse.
+- Every push it sends: the device, the chat, the time, and whether it was a call. It sees whether a
+  message was sent with `notify`, but never the message.
+
+**A browser's push service learns** (Mozilla, Google or Apple, depending on the browser):
+
+- That a ping went to one browser, when, and how big it was.
+- The `Topic` header, which is a hash of the chat's id (so the id itself never leaves the gateway),
+  and the `Urgency` header (high for a call). Those two headers are not encrypted. The push service
+  can therefore group pings by chat, but it cannot tell who is in the chat or which chat it is.
+- Nothing else. The body is encrypted for the browser (RFC 8291); the push service cannot read the
+  sender's name even when the user turned it on.
+
+**Firebase and Apple learn**, for a native app:
+
+- The device token, when a ping was sent, and the chat id (in `data`, and as the collapse key).
+- Whether it was a call.
+- The notification text in clear: "New message", or "Incoming call", and the sender's username as the
+  title when the user turned `show_sender` on. Google (FCM) and Apple (APNs) therefore see the
+  username in that case, which the browser path does not reveal.
+
+**A network observer** on the gateway's link sees encrypted connections from the gateway to the push
+services, and when they happen. It learns that pings are being sent and roughly when, not what they
+say or which chat they are for. An observer on a phone's or browser's link sees the same thing for
+the device's own push connection.
+
 ## Known limits
 
 - **Web client**: the server delivers the JavaScript, so a compromised server could ship malicious code. Mitigations: strict CSP, self-hosted assets, published source.
 - **File sizes**: attachments are not padded, so a file's size is visible to the server and to anyone watching the network.
 - **Traffic analysis**: timing and size of live-typing frames can leak information. Frames are padded to size buckets; timing is batched at 200 ms.
-- **Third parties**: the SMTP relay sees recipient addresses and send times of verification emails. Push services (v0.2) will see that a notification was sent, not its content.
+- **Third parties**: the SMTP relay sees recipient addresses and send times of verification emails. Push services see that a ping was sent to a device, and when, and for native apps the notification text (see [Push notifications](#push-notifications)).
 - **Calls: device ids are stable.** The SFU identity is the device id, so the same device is recognisable across calls and rooms. Per-call pseudonyms would prevent that and are not implemented. Room names are still unlinkable to conversations.
 - **Calls: removal is not instant.** A token is valid for 10 minutes and the SFU keeps an open connection until it ends. The gateway issues new tokens only to joined members, so a removed member cannot rejoin, but one already in a call stays there until the call ends.
 - **Calls: group size** is limited to 10 by the SFU. That limit is not yet tested with an 11th join.

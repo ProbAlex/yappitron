@@ -63,6 +63,30 @@ async fn run() -> Result<(), String> {
     if let Some(calls) = &cfg.calls {
         state = state.with_calls(yap_server::calls::Calls::new(calls));
     }
+    if cfg.dev_push_allow_http {
+        eprintln!(
+            "WARNING: YAP_DEV_PUSH_ALLOW_HTTP is set; push may reach private addresses over http (development only)"
+        );
+    }
+    if cfg.fcm.is_some() || cfg.dev_push_allow_http {
+        let fcm = match &cfg.fcm {
+            Some(fcm) => Some(
+                yap_server::push::fcm::Fcm::load(
+                    &fcm.service_account_file,
+                    &fcm.project_id,
+                    yap_server::push::fcm::DEFAULT_API_BASE,
+                )
+                .map_err(|_| {
+                    "cannot load YAP_FCM_SERVICE_ACCOUNT_FILE (file, JSON or key)".to_string()
+                })?,
+            ),
+            None => None,
+        };
+        state = state.with_push(yap_server::push::PushOptions {
+            allow_http: cfg.dev_push_allow_http,
+            fcm,
+        });
+    }
     tokio::spawn(sweep_forever(db));
 
     let listener = tokio::net::TcpListener::bind(cfg.bind)
