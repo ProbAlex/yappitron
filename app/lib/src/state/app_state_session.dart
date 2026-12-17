@@ -152,6 +152,7 @@ extension YapAppSession on YapApp {
   Future<void> _teardownSession() async {
     _approvalTimer?.cancel();
     _approvalTimer = null;
+    _receiptTimer.cancel();
     for (final s in _subs) {
       await s.cancel();
     }

@@ -9,6 +9,8 @@ import 'format.dart';
 import 'settings/chat_settings_sheet.dart';
 import 'strings/settings.dart';
 import 'home_screen.dart' show isTouchPlatform;
+import 'receipts/receipt_ticks.dart';
+import 'receipts/seen_by.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key, required this.app, required this.conversationId, this.embedded = false});
@@ -213,15 +215,16 @@ class _Messages extends StatelessWidget {
         if (draft != null && i == 0) return _LiveDraft(peer: c.peer, text: draft);
         final m = msgs[msgs.length - 1 - (i - extra)];
         final prev = (msgs.length - 2 - (i - extra)) >= 0 ? msgs[msgs.length - 2 - (i - extra)] : null;
-        return _Bubble(app: app, message: m, showTime: prev == null || m.time.difference(prev.time).inMinutes >= 5);
+        return _Bubble(app: app, conversation: c, message: m, showTime: prev == null || m.time.difference(prev.time).inMinutes >= 5);
       },
     );
   }
 }
 
 class _Bubble extends StatelessWidget {
-  const _Bubble({required this.app, required this.message, required this.showTime});
+  const _Bubble({required this.app, required this.conversation, required this.message, required this.showTime});
   final YapApp app;
+  final Conversation conversation;
   final ChatMessage message;
   final bool showTime;
 
@@ -254,19 +257,29 @@ class _Bubble extends StatelessWidget {
                   bottomRight: Radius.circular(mine ? 4 : 18),
                 ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  if (message.attachments.isNotEmpty) AttachmentList(app: app, attachments: message.attachments),
-                  if (message.text.isNotEmpty) LinkText(message.text),
-                  for (final p in message.previews)
-                    Padding(padding: const EdgeInsets.only(top: 6), child: LinkPreviewCard(app: app, preview: p)),
+                  Flexible(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (message.attachments.isNotEmpty) AttachmentList(app: app, attachments: message.attachments),
+                        if (message.text.isNotEmpty) LinkText(message.text),
+                        for (final p in message.previews)
+                          Padding(padding: const EdgeInsets.only(top: 6), child: LinkPreviewCard(app: app, preview: p)),
+                      ],
+                    ),
+                  ),
+                  ReceiptTicks(conversation: conversation, message: message),
                 ],
               ),
             ),
           ),
         ),
+        SeenBySummary(conversation: conversation, message: message),
       ],
     );
   }
