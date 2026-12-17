@@ -61,7 +61,7 @@ class WebVoiceRecorder implements VoiceRecorder {
     }
     _stream = stream;
     try {
-      _chosenMime = pickRecorderMime(web.MediaRecorder.isTypeSupported);
+      _chosenMime = pickRecorderMime((m) => web.MediaRecorder.isTypeSupported(m));
       final options = web.MediaRecorderOptions(audioBitsPerSecond: 32000);
       if (_chosenMime != null) options.mimeType = _chosenMime!;
       final recorder = web.MediaRecorder(stream, options);
