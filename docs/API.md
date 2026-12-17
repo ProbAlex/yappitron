@@ -100,6 +100,7 @@ it; a new device downloads the entries and decrypts them with the key from its b
 |---|---|
 | `PUT /api/v1/archive/{conversation}` `{entries:[{seq,data}]}` | `204`; per account, duplicates ignored, max 100 per call |
 | `GET /api/v1/archive/{conversation}?after=&limit=` | `{entries:[{seq,data}]}` |
+| `DELETE /api/v1/archive/{conversation}` `{seqs:[n]}` | `204`; deletes only the caller's own entries for those seqs; 1-500 per call, `400` otherwise |
 | `PUT /api/v1/account/keys` `{wrapped_hist_key, recovery_auth}` | `204`; the history key sealed under the **recovery key**, plus a token derived from it (only its hash is stored) |
 | `GET /api/v1/account/keys` | `{wrapped_hist_key}` |
 | `POST /api/v1/devices/me/recover` `{recovery_auth}` | `{wrapped_hist_key, revoked_devices}`. "I lost every device": makes THIS device the only approved device and signs out the rest. `403` for a wrong key; 5 tries per hour |
@@ -129,6 +130,7 @@ other devices), builds the MLS group and a single Welcome, and posts it. Everyon
 | `POST /api/v1/conversations/{id}/messages` `{kind, data}` | `{seq}` (`kind`: 0 commit, 1 message) |
 | `GET /api/v1/conversations/{id}/messages?after=&limit=` | `{messages:[{seq,kind,data}]}` |
 | `POST /api/v1/conversations/{id}/ack` `{seq}` | `204` |
+| `POST /api/v1/conversations/{id}/prune` `{upto_seq}` | `204`; disappearing messages, see below |
 | `GET /api/v1/welcomes` | `{welcomes:[{id,conversation_id,join_seq,data}]}` |
 | `DELETE /api/v1/welcomes/{id}` | `204` (after joining locally) |
 
@@ -191,6 +193,30 @@ then the base sequence. The caller must be `joined`.
   as `left` or `declined`. Races resolve through `base_seq` and the `409`s above.
 - **Decline** works the same as for direct chats and sends `member {s: "declined"}`.
 
+## Privacy, blocks, settings and account
+
+| Request | Response |
+|---|---|
+| `GET /api/v1/account/privacy` | `{allow_requests, allow_groups}`, each `everyone` or `nobody` |
+| `PUT /api/v1/account/privacy` `{allow_requests, allow_groups}` | `204`; any other value is `400`. Stored now; new requests and group invitations are not yet checked against these flags |
+| `GET /api/v1/blocks` | `{blocked:[username]}` |
+| `PUT /api/v1/blocks/{username}` | `204`, idempotent. `404` unknown user, `400` yourself or more than 500 blocks. Also declines every request you are waiting on from that account, exactly as `decline` does (the other side sees `declined`, the same as a decline) |
+| `DELETE /api/v1/blocks/{username}` | `204`; `404` unknown user |
+| `GET /api/v1/account/settings` | `{version, data}`; `data` is base64url, `null` with version 0 when nothing is stored |
+| `PUT /api/v1/account/settings` `{version, data}` | `{version}` (the stored version plus one). `version` must be the one the client last saw, else `409 {"error":"settings changed","version":<current>,"data":<current>}`. `413` over 64 KB, `400` for bad or empty data |
+| `DELETE /api/v1/account` `{username}` | `204`. `400 "type your username to confirm"` unless it is this account's own name (case does not matter); 3 attempts per hour |
+
+- **Settings** are sealed by the client under the history key: the server keeps the ciphertext and
+  a version, nothing else. Two devices writing at once cannot both win: the second one gets `409`.
+- **Account deletion** removes the attachment files from disk first, then the account. Its
+  sessions, devices, key packages, archive, blocks, settings and memberships go with it. Every
+  other member of its conversations gets a live `member` `left` event, the account's live
+  connections are closed, and a conversation that nobody is in any more is removed.
+- **Prune** deletes application messages (kind 1) with `seq <= upto_seq` that every device cursor
+  of the conversation has passed. Commits (kind 0) are never deleted, and nothing is deleted while
+  any member is still a pending request, nor when no device has acknowledged anything. `403`
+  unless the caller is a joined member.
+
 ## WebSocket (`/ws`)
 
 JSON text frames. The first frame must be `{"t":"auth","token":"<session token>"}` within 5
@@ -234,6 +260,6 @@ See [MEDIA.md](MEDIA.md) for the design.
 
 ## What the server stores
 
-Per account: id, username, an HMAC of the email, and the OPAQUE record. Per device: a label and
+Per account: id, username, an HMAC of the email, the OPAQUE record, the two privacy flags, the list of accounts it has blocked (pairs of account ids: the server knows who blocked whom), and its synced settings as ciphertext with a version number. Per device: a label and
 its pending key packages. Per conversation: members and the encrypted log. Per attachment: a random id, its conversation, the uploading account and its size (the encrypted file itself is on disk). No plaintext email,
 no IP address, no creation/login/message timestamps, no message sender. See [THREAT_MODEL.md](THREAT_MODEL.md).

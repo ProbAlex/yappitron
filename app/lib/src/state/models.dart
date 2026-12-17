@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'settings.dart';
+
 /// What kind of thing an attachment is, from its MIME type (the sender's claim: never trusted
 /// for anything but choosing how to display it).
 enum AttachmentKind { image, video, audio, file }
@@ -173,12 +175,14 @@ class Conversation {
     required this.state,
     this.lastSeq = 0,
     this.liveTyping = true,
+    ChatSettings? chat,
     this.stale = false,
     this.archiveUntil = 0,
     this.archiveSeq = 0,
     Set<int>? sentSeqs,
     List<ChatMessage>? messages,
   })  : sentSeqs = sentSeqs ?? {},
+        chat = chat ?? ChatSettings(),
         messages = [] {
     for (final m in messages ?? const <ChatMessage>[]) {
       addMessage(m);
@@ -192,8 +196,12 @@ class Conversation {
   /// Highest log sequence number processed on this device.
   int lastSeq;
 
-  /// Whether this device sends live-typing frames for this chat.
+  /// Whether this device sends live-typing frames for this chat. Superseded by
+  /// `chat.typingMode` (kept so old stored conversations still load).
   bool liveTyping;
+
+  /// This chat's overrides of the global settings (typing mode, receipts, timer, mute).
+  ChatSettings chat;
 
   /// This device is not (or no longer) a member of the conversation's encryption group, for
   /// example after the account's keys were reset with the recovery key. The history stays
@@ -244,6 +252,7 @@ class Conversation {
         'state': state.name,
         'lastSeq': lastSeq,
         'liveTyping': liveTyping,
+        if (!chat.isDefault) 'chat': chat.toJson(),
         'unread': unread,
         'stale': stale,
         'archiveUntil': archiveUntil,
@@ -257,6 +266,7 @@ class Conversation {
         state: ConversationState.values.byName(j['state'] as String),
         lastSeq: j['lastSeq'] as int,
         liveTyping: (j['liveTyping'] as bool?) ?? true,
+        chat: ChatSettings.fromJson(j['chat'] as Map<String, dynamic>?),
         stale: (j['stale'] as bool?) ?? false,
         archiveUntil: (j['archiveUntil'] as int?) ?? 0,
         archiveSeq: (j['archiveSeq'] as int?) ?? 0,

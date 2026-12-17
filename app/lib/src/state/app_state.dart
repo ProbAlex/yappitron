@@ -17,6 +17,7 @@ import 'image_size.dart';
 import 'links.dart';
 import 'models.dart';
 import 'recovery_key.dart';
+import 'settings.dart';
 
 part 'app_state_session.dart';
 part 'app_state_linking.dart';
@@ -142,6 +143,9 @@ class YapApp extends ChangeNotifier {
   int _blobCacheBytes = 0;
 
   static const _blobCacheLimit = 96 * 1024 * 1024;
+
+  /// The person's settings (synced across their devices).
+  AppSettings settings = AppSettings();
 
   String get serverUrl => _serverUrl;
 

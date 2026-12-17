@@ -1,5 +1,6 @@
 //! Yappitron gateway server.
 
+pub mod account;
 pub mod auth;
 pub mod blobs;
 pub mod chat;
@@ -125,6 +126,28 @@ pub fn router(state: AppState) -> Router {
             get(blobs::download).delete(blobs::delete),
         )
         .route("/api/v1/link-preview", post(previews::link_preview))
+        .route(
+            "/api/v1/account/privacy",
+            get(account::get_privacy).put(account::put_privacy),
+        )
+        .route("/api/v1/blocks", get(account::list_blocks))
+        .route(
+            "/api/v1/blocks/{username}",
+            axum::routing::put(account::block).delete(account::unblock),
+        )
+        .route(
+            "/api/v1/account/settings",
+            get(account::get_settings).put(account::put_settings),
+        )
+        .route(
+            "/api/v1/account",
+            axum::routing::delete(account::delete_account),
+        )
+        .route("/api/v1/conversations/{id}/prune", post(account::prune))
+        .route(
+            "/api/v1/archive/{id}",
+            axum::routing::delete(account::delete_archive),
+        )
         .route("/ws", get(ws::ws_handler))
         .layer(DefaultBodyLimit::max(256 * 1024))
         .with_state(state)
