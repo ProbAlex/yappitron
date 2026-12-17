@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yappitron/src/api/api_client.dart';
 import 'package:yappitron/src/state/app_state.dart';
 import 'package:yappitron/src/ui/devices_screen.dart';
+import 'package:yappitron/src/ui/settings/settings_group.dart';
 import 'package:yappitron/src/ui/strings/devices.dart';
 
 import 'ui_test_harness.dart';
@@ -128,4 +129,29 @@ void main() {
       expect(answer, isTrue);
     },
   );
+
+  testWidgets('the current device has a badge, and devices get an icon from their name', (tester) async {
+    await pumpAt(
+      tester,
+      phone,
+      Scaffold(
+        body: DevicesView(
+          devices: _devices,
+          pending: const [],
+          onReview: (_) {},
+          onRemove: (_) {},
+          onNewRecoveryKey: () {},
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.text(DevicesStrings.thisDevice), findsOneWidget);
+    expect(deviceIconFor('Laptop'), Icons.laptop_mac_outlined);
+    expect(deviceIconFor('Pixel phone'), Icons.smartphone_outlined);
+    expect(deviceIconFor('iPad'), Icons.tablet_mac_outlined);
+    expect(deviceIconFor('Office PC'), Icons.desktop_windows_outlined);
+    expect(deviceIconFor('Firefox'), Icons.language);
+    expect(deviceIconFor('Something else'), Icons.devices_outlined);
+    expect(find.byType(SettingsGroup), findsWidgets);
+  });
 }

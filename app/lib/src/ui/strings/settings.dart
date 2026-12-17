@@ -248,4 +248,39 @@ abstract final class SettingsStrings {
 
   // ---- timer and duration choices
   static const chatTimerNever = 'Messages stay';
+
+  // ---- settings home and profile
+  static const profileEncrypted = 'End-to-end encrypted';
+  static const dangerGroup = 'Account actions';
+
+  // ---- appearance
+  static const lookHeader = 'Look';
+  static const motionHeader = 'Motion and feedback';
+  static const accentTitle = 'Accent colour';
+  static const accentHelp = 'Your bubbles, buttons and the live glow take this colour.';
+  static const accentSelected = 'selected';
+  static const previewHeader = 'Preview';
+  static const previewReceived = 'Are we still on for tonight?';
+  static const previewSent = 'Yes. Bring the photos.';
+  static const previewTyping = 'Seven at the usual place';
+  static const previewSend = 'Send';
+  static const hapticsTitle = 'Haptic feedback';
+  static const hapticsHelp = 'A short tap when you send, or hold a button. Only on phones that support it.';
+  static const soundsTitle = 'Sounds';
+  static const soundsHelp = 'Soft sounds when you send and receive';
+
+  // ---- chats and media
+  static const defaultsHeader = 'Defaults';
+  static const sendingHeader = 'Sending';
+  static const historyHeader = 'History';
+  static const downloadsHeader = 'Automatic downloads';
+  static const photosHeader = 'Photos';
+  static const photoQualityTitle = 'Photo quality';
+  static const photoQualityHelp =
+      'Standard shrinks big photos to about 2560 px. Original keeps every pixel. '
+      'Location is removed from either one while the switch below is on.';
+  static const photoStandard = 'Standard';
+  static const photoStandardHelp = 'Smaller files that send faster.';
+  static const photoOriginal = 'Original';
+  static const photoOriginalHelp = 'Every pixel, so bigger files.';
 }

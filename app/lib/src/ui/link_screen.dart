@@ -114,9 +114,12 @@ class LinkView extends StatelessWidget {
             ),
             onPressed: onRecovery,
           ),
+          const SizedBox(height: YapSpace.lg),
+          Divider(color: c.divider),
           Align(
             child: TextButton(
               onPressed: onLogout,
+              style: TextButton.styleFrom(foregroundColor: c.danger),
               child: const Text(LinkStrings.logOut),
             ),
           ),
