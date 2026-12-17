@@ -44,7 +44,7 @@ for (const size of sizes) {
         await sectionButton(page, section).click({ force: true });
         await page.waitForTimeout(600);
         await page.screenshot({ path: join(SHOTS, `${size.name}-${String(i + 1).padStart(2, '0')}-${section.toLowerCase()}.png`) });
-        await button(page, 'Back').click();
+        await button(page, 'Back').click({ force: true });
         await page.waitForTimeout(400);
       } else {
         // Desktop: the sections sit on the left, the chosen one on the right.
