@@ -116,7 +116,13 @@ pub async fn upload(
             .iter()
             .all(|(s,)| matches!(s.as_str(), "declined" | "left" | "removed"))
     {
-        return Err(ApiError::Forbidden("nobody else is in this conversation"));
+        return Err(ApiError::Forbidden(
+            if others.iter().any(|(s,)| s == "declined") {
+                "the other person declined this conversation"
+            } else {
+                "nobody else is in this conversation"
+            },
+        ));
     }
     let someone_joined = others.iter().any(|(s,)| s == "joined");
     if !someone_joined && others.iter().any(|(s,)| s == "invited") {

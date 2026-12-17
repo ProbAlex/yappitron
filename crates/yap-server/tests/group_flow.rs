@@ -533,6 +533,8 @@ async fn creator_removes_a_member() {
         alice.send(&h, conv, "bye carol").await,
         (StatusCode::OK, base + 2)
     );
+    // The live push stops for her as well as the commit: nothing reaches her socket now.
+    assert!(ws_carol.next_of("msg", 400).await.is_none());
     let (_, texts) = bob.sync(&h, conv, base).await;
     assert_eq!(
         texts.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(),
@@ -575,6 +577,7 @@ async fn only_the_creator_removes_a_joined_member_and_no_one_removes_themselves(
 #[tokio::test]
 async fn leaving_then_a_finishing_removal() {
     let Some(h) = harness().await else { return };
+    let addr = h.serve().await;
     let (alice, bob, carol) = (
         h.user("alice").await,
         h.user("bob").await,
@@ -585,8 +588,21 @@ async fn leaving_then_a_finishing_removal() {
     carol.join_pending(&h).await;
     accept_conv(&h, &bob, conv).await;
     accept_conv(&h, &carol, conv).await;
+    let mut ws_bob = Ws::connect(addr, &bob.token).await;
+    let mut ws_carol = Ws::connect(addr, &carol.token).await;
 
     assert_eq!(leave(&h, &carol, conv).await, StatusCode::NO_CONTENT);
+    let event = ws_bob.next_of("member", 2000).await.expect("left event");
+    assert_eq!(
+        (event["u"].as_str(), event["s"].as_str()),
+        (Some(carol.username.as_str()), Some("left"))
+    );
+    // After leaving, a message from bob does not reach carol's socket.
+    assert_eq!(
+        bob.send(&h, conv, "after carol left").await.0,
+        StatusCode::OK
+    );
+    assert!(ws_carol.next_of("msg", 400).await.is_none());
     assert_eq!(state_of(&h, &bob, conv, &carol.username).await, "left");
     let (_, v) = carol.get(&h, "/api/v1/conversations").await;
     assert!(v["conversations"].as_array().unwrap().is_empty());

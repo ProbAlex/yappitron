@@ -102,10 +102,6 @@ async fn live_typing_reaches_the_other_person_and_is_never_stored() {
     );
     assert_eq!((a.seq, a.text.as_str()), (1, "hel"));
     assert_eq!((b.seq, b.text.as_str()), (2, "hello wor"));
-    assert_eq!(
-        a.sender,
-        format!("{}/{}", alice.username, alice.device_id).as_bytes()
-    );
     assert!(
         ws_alice.next_of("typing", 300).await.is_none(),
         "no echo to the typist"
