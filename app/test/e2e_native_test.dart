@@ -462,6 +462,11 @@ void main() {
       () => diagnosing(() async {
         final (alice, bob, convId, _) = await chatting();
         final a = alice.conversation(convId)!;
+        // The gateway's blob directory is shared with the browser tests that ran before this one,
+        // so only the blobs written by this test are inspected.
+        final blobsBefore = blobDir == null
+            ? <String>{}
+            : Directory(blobDir!).listSync(recursive: true).whereType<File>().map((f) => f.path).toSet();
 
         // A "photo" that is not decodable on purpose (this test is about bytes, not pixels), a
         // multi-chunk document with an easy-to-spot marker, and a tiny file.
@@ -497,7 +502,7 @@ void main() {
 
         if (blobDir != null) {
           // What the server holds is opaque: no file contains the marker or the pattern.
-          final files = Directory(blobDir!).listSync(recursive: true).whereType<File>().where((f) => !f.path.startsWith('$blobDir/tmp/')).toList();
+          final files = Directory(blobDir!).listSync(recursive: true).whereType<File>().where((f) => !f.path.startsWith('$blobDir/tmp/') && !blobsBefore.contains(f.path)).toList();
           expect(files.length, 4, reason: 'three files plus the one sent alone');
           for (final f in files) {
             final bytes = f.readAsBytesSync();
