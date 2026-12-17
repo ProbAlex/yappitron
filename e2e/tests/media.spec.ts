@@ -224,7 +224,7 @@ test('photo, video, Markdown, text and a link card arrive and look right on a ph
 
     // A file that is neither a picture, a video nor text: its own card, with its kind's icon.
     await attach(alice.page, 'report.pdf', 'application/pdf', Buffer.from('%PDF-1.4\n% fixture\n'), 'the report');
-    await expect(bob.page.getByLabel(/^File report\.pdf,/)).toBeVisible();
+    await expect(bob.page.getByRole('button', { name: /^File report\.pdf,/ })).toBeVisible();
 
     // A message with a link: its text, then a card with the preview the sender built.
     const link = `${article.base}/article`;
