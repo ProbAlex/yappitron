@@ -58,7 +58,7 @@ extension YapAppMessaging on YapApp {
       }
     }
     _checkCanSend(c);
-    final prepared = settings.stripPhotoMetadata ? await _stripFiles(files) : files;
+    final prepared = await _prepareFiles(files);
     final uploaded = <String>[];
     final atts = <Attachment>[];
     busy.add(c.id);
@@ -72,6 +72,7 @@ extension YapAppMessaging on YapApp {
       }
       await _post(c, caption.trim(), atts, previews);
     } catch (_) {
+      diagnostics.record('send', 'send.failed', 'Files were not sent');
       // Do not leave orphaned ciphertext on the server.
       for (final id in uploaded) {
         unawaited(api.deleteBlob(id).catchError((Object _) {}));
@@ -84,24 +85,29 @@ extension YapAppMessaging on YapApp {
   }
 
 
-  /// The files with their metadata removed (photos only; see strip_metadata.dart). A photo that
-  /// changed is measured again, so the width and height in the message stay right.
-  Future<List<OutgoingFile>> _stripFiles(List<OutgoingFile> files) async {
+  /// The files as they will be sent: photos converted or re-encoded where the plan says so, and
+  /// metadata removed (see photo_plan.dart and photo_prepare.dart). A photo that cannot be sent
+  /// stops the whole message, with a reason.
+  Future<List<OutgoingFile>> _prepareFiles(List<OutgoingFile> files) async {
     final out = <OutgoingFile>[];
     for (final f in files) {
-      final clean = stripImageMetadata(f.bytes);
-      if (identical(clean, f.bytes)) {
-        out.add(f);
-        continue;
+      try {
+        out.add(
+          await preparePhoto(
+            f,
+            strip: settings.stripPhotoMetadata,
+            quality: settings.photoQuality,
+            encoder: platformPhotoEncoder,
+          ),
+        );
+      } on PhotoRefused catch (e) {
+        diagnostics.record('photo', 'photo.refused', e.encoderMissing ? 'Photo format not convertible here' : 'Photo refused');
+        throw ApiException(0, e.reason == PhotoRefuseReason.damaged
+            ? MediaStrings.photoDamaged
+            : e.encoderMissing
+                ? MediaStrings.photoCannotSendHere
+                : MediaStrings.photoCannotSend);
       }
-      final size = await imageSize(clean);
-      out.add(OutgoingFile(
-        name: f.name,
-        mime: f.mime,
-        bytes: clean,
-        width: size?.$1 ?? f.width,
-        height: size?.$2 ?? f.height,
-      ));
     }
     return out;
   }

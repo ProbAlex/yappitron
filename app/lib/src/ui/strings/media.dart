@@ -8,6 +8,11 @@ abstract final class MediaStrings {
   /// The card that stands in for a file that does not load by itself (see AutoLoadRules).
   static String tapToDownload(String size) => 'Tap to download ($size)';
   static const couldNotLoadPhoto = 'Could not load this photo';
+  static const photoCannotSend =
+      "This photo format can't be sent from this browser. Try taking a screenshot of it or choosing a different photo.";
+  static const photoCannotSendHere =
+      "This photo format can't be sent from this device. Try a JPEG or PNG photo instead.";
+  static const photoDamaged = 'This photo could not be read. It may be damaged.';
   static const tryAgain = 'Try again';
   static const closeViewer = 'Close';
   static const savePhoto = 'Save';
@@ -46,6 +51,10 @@ abstract final class MediaStrings {
   static String markdownLabel(String name) => 'Markdown document $name';
   static const showingFirstPart = 'Showing the first 200 KB. Save the file to see all of it.';
   static const open = 'Open';
+
+  // Attaching
+  static const attachPhotoOrVideo = 'Photo or video';
+  static const attachFile = 'File';
 
   // Files
   static String fileLabel(String name, String size) => 'File $name, $size. Save';
