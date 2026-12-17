@@ -37,7 +37,14 @@ class _NotificationsSectionState extends State<NotificationsSection> {
 
   Future<void> _run(bool on) async {
     final app = widget.app;
-    final result = on ? await app.enablePush() : await app.disablePush();
+    PushResult result;
+    try {
+      result = on ? await app.enablePush() : await app.disablePush();
+    } catch (e) {
+      // A platform error, never a message or a username: say so and leave the switch off.
+      debugPrint('push ${on ? 'enable' : 'disable'} failed: ${e.runtimeType}: $e');
+      result = PushResult.failed;
+    }
     if (!mounted) return;
     setState(() => _busy = false);
     final message = switch (result) {

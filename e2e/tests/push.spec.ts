@@ -35,7 +35,8 @@ async function newUser(browser: Browser, label: string): Promise<{ ctx: BrowserC
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
   openPages.push({ who: label, page });
-  page.on('pageerror', (e) => console.log(`[${label}] PAGE ERROR: ${e.message}`));
+  page.on('pageerror', (e) => console.log(`[${label}] PAGE ERROR: ${e.message}\n${e.stack ?? ''}`));
+  page.on('console', (m) => { if (m.type() === 'error' || m.text().startsWith('push ')) console.log(`[${label}] ${m.type()}: ${m.text()}`); });
   const origin = new URL(process.env.E2E_URL ?? 'http://127.0.0.1:18090').host;
   page.on('request', (r) => {
     const u = new URL(r.url());
