@@ -1,0 +1,243 @@
+// A group's info: its name and members, adding and removing people, leaving, and what this
+// device shares while typing.
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../api/api_client.dart';
+import '../../state/app_state.dart';
+import '../../state/models.dart';
+import '../../state/settings.dart';
+import '../strings/groups.dart';
+import '../theme/theme.dart';
+import '../theme/widgets.dart';
+import 'group_avatar.dart';
+
+class GroupInfoScreen extends StatelessWidget {
+  const GroupInfoScreen({super.key, required this.app, required this.conversationId, this.onChatSettings});
+  final YapApp app;
+  final String conversationId;
+
+  /// Opens the chat settings (owned by another part of the app). Shown when given.
+  final VoidCallback? onChatSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: app,
+      builder: (context, _) {
+        final c = app.conversation(conversationId);
+        if (c == null) {
+          return Scaffold(appBar: AppBar(), body: const Center(child: Text('This group is no longer here')));
+        }
+        return _GroupInfoBody(app: app, conversation: c, onChatSettings: onChatSettings);
+      },
+    );
+  }
+}
+
+class _GroupInfoBody extends StatelessWidget {
+  const _GroupInfoBody({required this.app, required this.conversation, this.onChatSettings});
+  final YapApp app;
+  final Conversation conversation;
+  final VoidCallback? onChatSettings;
+
+  bool get _isCreator => conversation.creator != null && conversation.creator == app.username;
+  bool get _canChange => conversation.state == ConversationState.joined && !conversation.stale;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = conversation;
+    final me = app.username;
+    final shown = [for (final m in c.members) if (m.username != me && m.active) m];
+    final active = c.members.where((m) => m.active).length;
+    final sharing = app.typingModeFor(c) == TypingMode.preview;
+    return Scaffold(
+      appBar: AppBar(title: const Text(GroupStrings.groupInfo)),
+      body: ListView(
+        padding: const EdgeInsets.only(bottom: YapSpace.xxl),
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: YapSpace.xl),
+            child: Center(
+              child: Column(
+                children: [
+                  GroupAvatar(names: [for (final m in shown) m.username], size: YapAvatar.large),
+                  const SizedBox(height: YapSpace.sm),
+                  Semantics(
+                    header: true,
+                    child: Text(c.title, style: Theme.of(context).textTheme.titleLarge),
+                  ),
+                  Text(GroupStrings.membersCount(active), style: Theme.of(context).textTheme.bodySmall),
+                ],
+              ),
+            ),
+          ),
+          YapSettingsTile(
+            title: GroupStrings.name,
+            subtitle: c.name ?? c.title,
+            icon: Icons.edit_outlined,
+            onTap: _canChange ? () => _rename(context) : null,
+          ),
+          const YapSectionHeader(title: GroupStrings.members),
+          for (final m in c.members.where((m) => m.state != 'removed' || m.username == me))
+            ListTile(
+              leading: YapAvatar(name: m.username, size: YapAvatar.small),
+              title: Text(m.username == me ? '$me ${GroupStrings.youSuffix}' : m.username),
+              subtitle: Wrap(
+                spacing: YapSpace.xs,
+                children: [
+                  PillBadge(label: _stateLabel(m.state), background: _stateColor(context, m.state), foreground: _stateText(context, m.state)),
+                  if (m.username == c.creator) PillBadge(label: GroupStrings.creator),
+                ],
+              ),
+              trailing: _isCreator && _canChange && m.username != me && m.state != 'removed'
+                  ? IconButton(
+                      tooltip: GroupStrings.removeMemberTooltip(m.username),
+                      icon: const Icon(Icons.person_remove_outlined),
+                      onPressed: () => _remove(context, m.username),
+                    )
+                  : null,
+            ),
+          if (_canChange)
+            ListTile(
+              leading: const Icon(Icons.person_add_alt_outlined),
+              title: const Text(GroupStrings.addMember),
+              onTap: () => _add(context),
+            ),
+          const YapSectionHeader(title: 'Chat'),
+          YapSwitchTile(
+            title: GroupStrings.shareTyping,
+            subtitle: GroupStrings.shareTypingHelp,
+            icon: Icons.keyboard_alt_outlined,
+            value: sharing,
+            onChanged: (on) => app.setTypingMode(c, on ? TypingMode.preview : TypingMode.indicator),
+          ),
+          if (onChatSettings != null)
+            YapSettingsTile(title: GroupStrings.chatSettings, icon: Icons.tune, onTap: onChatSettings),
+          if (c.state == ConversationState.joined)
+            ListTile(
+              leading: Icon(Icons.logout, color: Theme.of(context).colorScheme.error),
+              title: Text(GroupStrings.leaveGroup, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              onTap: () => _leave(context),
+            ),
+        ],
+      ),
+    );
+  }
+
+  String _stateLabel(String state) => switch (state) {
+        'joined' => GroupStrings.stateJoined,
+        'invited' => GroupStrings.stateInvited,
+        'left' => GroupStrings.stateLeft,
+        'declined' => GroupStrings.stateDeclined,
+        _ => GroupStrings.stateRemoved,
+      };
+
+  Color _stateColor(BuildContext context, String state) =>
+      state == 'joined' ? context.yap.accentSoft : context.yap.surfaceRaised;
+
+  Color _stateText(BuildContext context, String state) =>
+      state == 'joined' ? context.yap.onAccentSoft : context.yap.textMuted;
+
+  void _report(BuildContext context, Object e) {
+    final text = e is ApiException ? e.message : 'Something went wrong. Try again.';
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _rename(BuildContext context) async {
+    final controller = TextEditingController(text: conversation.name ?? '');
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text(GroupStrings.renameGroup),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 64,
+          decoration: const InputDecoration(labelText: GroupStrings.groupNameField),
+          onSubmitted: (v) => Navigator.pop(context, v),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text(GroupStrings.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, controller.text), child: const Text(GroupStrings.save)),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || !context.mounted) return;
+    try {
+      await app.renameGroup(conversation, name);
+    } catch (e) {
+      if (context.mounted) _report(context, e);
+    }
+  }
+
+  Future<void> _add(BuildContext context) async {
+    final controller = TextEditingController();
+    final who = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text(GroupStrings.addMemberTitle),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          autocorrect: false,
+          decoration: const InputDecoration(labelText: GroupStrings.addMemberField),
+          onSubmitted: (v) => Navigator.pop(context, v),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text(GroupStrings.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, controller.text), child: const Text(GroupStrings.add)),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (who == null || who.trim().isEmpty || !context.mounted) return;
+    try {
+      await app.addMember(conversation, who);
+    } catch (e) {
+      if (context.mounted) _report(context, e);
+    }
+  }
+
+  Future<void> _remove(BuildContext context, String who) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(GroupStrings.removeMemberTitle(who)),
+        content: const Text(GroupStrings.removeMemberBody),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text(GroupStrings.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text(GroupStrings.remove)),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    try {
+      await app.removeMember(conversation, who);
+    } catch (e) {
+      if (context.mounted) _report(context, e);
+    }
+  }
+
+  Future<void> _leave(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text(GroupStrings.leaveGroupTitle),
+        content: const Text(GroupStrings.leaveGroupBody),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text(GroupStrings.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text(GroupStrings.leave)),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    try {
+      await app.leaveGroup(conversation);
+      if (context.mounted) Navigator.of(context).popUntil((r) => r.isFirst);
+    } catch (e) {
+      if (context.mounted) _report(context, e);
+    }
+  }
+}
