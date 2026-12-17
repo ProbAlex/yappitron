@@ -488,8 +488,13 @@ class ApiClient {
     return (token: j['token'] as String, url: j['url'] as String);
   }
 
-  Future<int> postMessage(String id, int kind, Uint8List data) async =>
-      (await _send('POST', '/api/v1/conversations/$id/messages', {'kind': kind, 'data': b64e(data)}))['seq'] as int;
+  /// [notify]: the server may push to the other people's devices. Only ordinary messages set it.
+  Future<int> postMessage(String id, int kind, Uint8List data, {bool notify = false}) async =>
+      (await _send('POST', '/api/v1/conversations/$id/messages', {
+        'kind': kind,
+        'data': b64e(data),
+        if (notify) 'notify': true,
+      }))['seq'] as int;
 
   Future<List<LogEntryDto>> messages(String id, int after) async {
     final r = await _send('GET', '/api/v1/conversations/$id/messages?after=$after&limit=200');
@@ -536,6 +541,20 @@ class ApiClient {
   Future<void> block(String username) => _send('PUT', '/api/v1/blocks/${Uri.encodeComponent(username)}');
 
   Future<void> unblock(String username) => _send('DELETE', '/api/v1/blocks/${Uri.encodeComponent(username)}');
+
+  /// Whether [username] (an exact match) can be contacted by this account. Returns the canonical
+  /// name, or null on a 404: a missing name, one that does not take this contact, one that has
+  /// blocked this account, or this account itself. [forGroup] asks about group invitations.
+  Future<String?> lookupUser(String username, {bool forGroup = false}) async {
+    final query = forGroup ? '?for=group' : '';
+    try {
+      final r = await _send('GET', '/api/v1/users/${Uri.encodeComponent(username)}$query');
+      return r['username'] as String;
+    } on ApiException catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
 
   /// The synced settings: `data` is the sealed blob, or null with version 0 when none is stored.
   Future<({int version, Uint8List? data})> getSettings() async {

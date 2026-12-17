@@ -8,6 +8,9 @@ import { PASSWORD, emailFor, enterCode, fill, button } from './helpers';
 test.skip(!process.env.E2E_SCREENSHOTS, 'set E2E_SCREENSHOTS=1 to take the screen screenshots');
 
 const OUT = join(__dirname, '..', 'screenshots');
+// E2E_SCHEME=dark takes the same shots in dark mode; the file names get a -dark suffix.
+const SCHEME = (process.env.E2E_SCHEME === 'dark' ? 'dark' : 'light') as 'light' | 'dark';
+const SUFFIX = SCHEME === 'dark' ? '-dark' : '';
 mkdirSync(OUT, { recursive: true });
 
 const sizes = [
@@ -17,7 +20,7 @@ const sizes = [
 
 async function shot(page: Page, label: string, name: string) {
   await page.waitForTimeout(500);
-  await page.screenshot({ path: join(OUT, `${label}-${name}.png`) });
+  await page.screenshot({ path: join(OUT, `${label}-${name}${SUFFIX}.png`) });
 }
 
 for (const size of sizes) {
@@ -31,7 +34,7 @@ for (const size of sizes) {
       const name = `e2e${size.label}${Math.random().toString(36).slice(2, 8)}`;
       const email = emailFor(name);
 
-      const ctx = await browser.newContext({ viewport: size.viewport });
+      const ctx = await browser.newContext({ viewport: size.viewport, colorScheme: SCHEME });
       const page = await ctx.newPage();
       await page.goto(origin + '/');
       await button(page, 'Log in').waitFor();
@@ -54,9 +57,10 @@ for (const size of sizes) {
       await page.getByRole('checkbox', { name: 'I have saved my recovery key' }).click();
       await button(page, 'Continue').click();
       await expect(page.getByText('No conversations yet').first()).toBeVisible();
+      await shot(page, size.label, 'chat-list');
 
       // A second device of the same account waits for approval.
-      const ctx2 = await browser.newContext({ viewport: size.viewport });
+      const ctx2 = await browser.newContext({ viewport: size.viewport, colorScheme: SCHEME });
       const second = await ctx2.newPage();
       await second.goto(origin + '/');
       await button(second, 'Log in').waitFor();
@@ -74,6 +78,24 @@ for (const size of sizes) {
       await page.getByRole('button', { name: 'Review' }).first().click();
       await expect(page.getByRole('button', { name: /Codes match: approve/ })).toBeVisible();
       await shot(page, size.label, 'approval');
+
+      // Settings, last so the flow above is never affected. Best effort: a missing screenshot is not a failure.
+      try {
+        await page.reload();
+        await page.getByRole('button', { name: 'Account' }).click();
+        await page.getByRole('menuitem', { name: 'Settings' }).click();
+        await expect(page.getByText('Appearance').first()).toBeVisible({ timeout: 15_000 });
+        await shot(page, size.label, 'settings');
+        await page.getByRole('button', { name: /^Appearance\b/ }).click({ force: true });
+        await expect(page.getByText('Accent colour').first()).toBeVisible({ timeout: 15_000 });
+        await shot(page, size.label, 'appearance');
+        if (size.label === 'phone') await button(page, 'Back').click({ force: true });
+        await page.getByRole('button', { name: /^Media\b/ }).click({ force: true });
+        await expect(page.getByText('Photo quality').first()).toBeVisible({ timeout: 15_000 });
+        await shot(page, size.label, 'chats-media');
+      } catch (err) {
+        console.warn('settings screenshot skipped:', err);
+      }
 
       await ctx.close();
       await ctx2.close();

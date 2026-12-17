@@ -16,7 +16,7 @@ behaviour are in [spikes/calls.md](spikes/calls.md) and [API.md](API.md#calls-li
    Settings (`callsStartWithCamera`, `callsStartWithMic`); a video call starts with the camera on.
 3. **Ring.** The starter sends an ordinary encrypted chat message with a control payload
    (`{ctl:'call', cd:{id, e:'start'}}`). Chat members who are online get it live and see a banner
-   with Join and Decline. A ring is ignored when it is older than 60 s, when it arrives while
+   with Accept and Decline. A ring is ignored when it is older than 60 s, when it arrives while
    catching up on history, when the chat is muted, when the chat is not accepted yet, or when the
    device is already in a call. The starter also leaves one visible line in the chat ("Alex started
    a call"). The starter's `end` message clears the ring.

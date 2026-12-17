@@ -44,8 +44,14 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 async-trait = "0.1"
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls", "pool"] }
+# Push: Web Push (RFC 8291 encryption, RFC 8292 VAPID) and the FCM service-account RS256 signature.
+p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
+aes-gcm = "0.10"
+ring = "0.17"
 
 [dev-dependencies]
 yap-core = { path = "../yap-core" }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+# Test-only: makes a throwaway RSA key for the fake FCM token endpoint.
+rsa = "0.9"

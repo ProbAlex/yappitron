@@ -11,6 +11,7 @@ use crate::hub::Hub;
 use crate::limiter::RateLimiter;
 use crate::mail::Mailer;
 use crate::previews::LinkFetcher;
+use crate::push::{Push, PushOptions, load_or_create_vapid};
 use crate::secrets::Secrets;
 
 pub type Setup = ServerSetup<YapOpaque>;
@@ -34,6 +35,9 @@ pub struct AppState {
     pub links: Option<Arc<LinkFetcher>>,
     /// LiveKit calls; `None` (the default) turns them off.
     pub calls: Option<Arc<Calls>>,
+    /// Push notifications. Web Push is always on (the VAPID key is made on first start); FCM only
+    /// when configured. See `with_push`.
+    pub push: Arc<Push>,
 }
 
 impl AppState {
@@ -45,6 +49,7 @@ impl AppState {
     ) -> Result<Self, String> {
         let secrets = Secrets::derive(master_secret);
         let setup = load_or_create_setup(&db, &secrets).await?;
+        let vapid = load_or_create_vapid(&db, &secrets).await?;
         Ok(Self {
             db,
             secrets: Arc::new(secrets),
@@ -57,7 +62,15 @@ impl AppState {
             blobs: None,
             links: None,
             calls: None,
+            push: Arc::new(Push::new(Arc::new(vapid), domain, PushOptions::default())),
         })
+    }
+
+    /// Development switches and FCM for push (see `PushOptions`). Keeps the same VAPID key.
+    pub fn with_push(mut self, opts: PushOptions) -> Self {
+        let vapid = self.push.vapid();
+        self.push = Arc::new(Push::new(vapid, &self.domain, opts));
+        self
     }
 
     /// Turn on encrypted attachments, stored under the store's directory.

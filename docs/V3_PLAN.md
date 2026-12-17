@@ -122,6 +122,23 @@ Reproduce before guessing. Hypotheses, in the order I would test them:
 webkit`), using iPhone device profiles. It is Linux WebKit, not iOS Safari, so it catches engine-level bugs
 but cannot replace your phone. Fixtures: JPEG, PNG, WebP, HEIC, a 12 MP photo, MP4 and MOV.
 
+#### What shipped (fix/iphone-media)
+
+- **Photos are redrawn in the browser before sending.** JPEG at 0.85, or PNG when there is transparency.
+  HEIC, HEIF, AVIF and TIFF are converted. Standard scales to 2560 px. A photo the browser cannot read is
+  refused with a message and nothing is uploaded. The native apps refuse HEIC, HEIF, AVIF and TIFF.
+- **Attach menu:** "Photo or video" (accepts HEIC and HEIF, so iPhone offers the photo library) and "File".
+- **Photo display:** separate messages for network, decrypt, gone and format, each with Try again. Decoding
+  falls back to the browser's own image element.
+- **Videos:** progress while downloading. Over 150 MB, or a type the browser cannot play, is refused before
+  download with Save. Playback failures give a reason and Save.
+- **Diagnostics** (Settings, About): the last 50 events, with Copy and Clear. No content, names or ids.
+- **Tests:** unit tests for the photo plan and error states, `e2e/tests/iphone-media.spec.ts` (Chromium and
+  WebKit), and `scripts/check.sh webkit` (WebKit in Playwright's image, iPhone 14 profile, on the same
+  gateway and Postgres as `e2e`). The WebKit run passes. It is Linux WebKit, not iOS Safari.
+- **Not done:** the web video element has no native controls (our own bar is used), and HEVC in Chrome is
+  only detected at playback. Videos are not transcoded.
+
 ### 4.2 Voice messages
 
 - **Gesture.** The composer shows a mic when the field is empty and a send arrow when it has text. Hold
@@ -424,10 +441,16 @@ a no-op when unconfigured.
 
 | Branch | What | Status |
 |:--|:--|:--|
-| `fix/iphone-media` | M0: HEIC and large photos, silent failures, Diagnostics, WebKit lane | not started |
-| `feature/design-v2` | design system rewrite, tokens, font, palettes, shared widgets, boot screen | not started |
-| `feature/push-server` | push tables, VAPID, Web Push and FCM senders, routes | not started |
-| `feature/user-lookup` | `GET /users/{username}` | not started |
-| `feature/messages-core` | retract, react, edit, reply, undo send (state only) | not started |
-| `feature/chats-core` | delete chat, mute until, pin, mark unread, block state (state only) | not started |
-| `feature/voice-core` | recorder and player layers, voice attachment, wave peaks (no screens) | not started |
+| `fix/iphone-media` | M0: HEIC and large photos, silent failures, Diagnostics, WebKit lane | built, in final verification |
+| `feature/design-v2` | design system rewrite, tokens, font, palettes, shared widgets, boot screen | merged |
+| `feature/push-server` | push tables, VAPID, Web Push and FCM senders, routes | merged |
+| `feature/user-lookup` | `GET /users/{username}` | merged |
+| `feature/messages-core` | retract, react, edit, reply, undo send (state only) | merged |
+| `feature/chats-core` | delete chat, mute until, pin, mark unread, block state (state only) | merged |
+| `feature/voice-core` | recorder and player layers, voice attachment, wave peaks (no screens) | built, in final verification |
+| `feature/shell-home` | chats header, compose button, filters, rows, swipe actions | in progress |
+| `feature/shell-settings` | settings, appearance, sign-in and sign-up, devices | in progress |
+| `feature/shell-calls` | call screens | in progress |
+| `feature/push-client` | service worker, Web Push and FCM client, settings section | in progress |
+| `feature/shell-chat` | chat screen, composer, bubbles, ghost bubble, media cards | waits for iphone-media |
+| later | action menu, new-message sheet, voice UI, extras (search, gallery, invite links), polish, deploy | not started |

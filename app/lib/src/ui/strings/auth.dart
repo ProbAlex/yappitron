@@ -10,6 +10,7 @@ abstract final class AuthStrings {
       'Try opening Yappitron again. If it keeps happening, check the server address.';
 
   static const tagline = 'Private chat. See what they type, as they type it.';
+  static const demoLine = 'Are you free tonight? I was thinking late.';
 
   // Log in
   static const logIn = 'Log in';

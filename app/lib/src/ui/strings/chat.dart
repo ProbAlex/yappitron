@@ -30,4 +30,19 @@ abstract final class ChatStrings {
   // ----- message labels (read out by screen readers) -----
   static String saidByMe(String text) => 'You said: $text';
   static String saidByThem(String text) => 'They said: $text';
+
+  // ----- deleted, edited and replied-to messages -----
+  static const deleted = 'Message deleted';
+  static const originalGone = 'Original message not available';
+  static const edited = 'edited';
+  static const copied = 'Copied';
+
+  // ----- refusals when a message action is not allowed -----
+  static const notFound = 'That message is no longer here.';
+  static const notYours = 'You can only change your own messages.';
+  static const editClosed = 'You can only edit a message for 15 minutes after you send it.';
+  static const undoClosed = 'You can only undo a message for 5 seconds after you send it.';
+  static const emptyEdit = 'A message cannot be empty.';
+  static const pickOneEmoji = 'Pick one emoji.';
+  static const tooLong = 'That message is too long (4000 characters at most).';
 }

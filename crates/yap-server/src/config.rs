@@ -56,6 +56,20 @@ pub struct Config {
     pub dev_link_private: bool,
     /// Group calls via LiveKit (`YAP_CALLS=on`); `None` (the default) turns them off.
     pub calls: Option<CallsConfig>,
+    /// Native push through Firebase (`YAP_FCM_PROJECT_ID` and `YAP_FCM_SERVICE_ACCOUNT_FILE`,
+    /// both or neither). `None` (the default) turns it off.
+    pub fcm: Option<FcmConfig>,
+    /// DEVELOPMENT ONLY (`YAP_DEV_PUSH_ALLOW_HTTP=1`): push endpoints may be plain http and private
+    /// addresses, so tests can run a fake push service. Never set it in production.
+    pub dev_push_allow_http: bool,
+}
+
+/// Firebase Cloud Messaging (HTTP v1) for the native apps. See docs/PUSH.md.
+#[derive(Clone)]
+pub struct FcmConfig {
+    pub project_id: String,
+    /// The service account JSON (read-only mount in the container).
+    pub service_account_file: std::path::PathBuf,
 }
 
 fn var(name: &str) -> Result<String, String> {
@@ -131,8 +145,28 @@ impl Config {
             Ok("on") => Some(calls_from_env()?),
             Ok(_) => return Err("YAP_CALLS must be on or off".into()),
         };
+        let fcm = match (
+            std::env::var("YAP_FCM_PROJECT_ID"),
+            std::env::var("YAP_FCM_SERVICE_ACCOUNT_FILE"),
+        ) {
+            (Err(_), Err(_)) => None,
+            (Ok(project_id), Ok(file)) if !project_id.is_empty() && !file.is_empty() => {
+                Some(FcmConfig {
+                    project_id,
+                    service_account_file: file.into(),
+                })
+            }
+            _ => {
+                return Err(
+                    "set both YAP_FCM_PROJECT_ID and YAP_FCM_SERVICE_ACCOUNT_FILE, or neither"
+                        .into(),
+                );
+            }
+        };
         Ok(Self {
             calls,
+            fcm,
+            dev_push_allow_http: std::env::var("YAP_DEV_PUSH_ALLOW_HTTP").is_ok_and(|v| v == "1"),
             bind: var("YAP_BIND")?
                 .parse()
                 .map_err(|_| "YAP_BIND must look like 0.0.0.0:8080".to_string())?,

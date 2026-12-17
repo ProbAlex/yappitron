@@ -1,6 +1,8 @@
 // Choosing, sending and saving files, and the glue that shows each attachment of a message with
 // the widget for its kind (see ui/media/).
 
+import 'dart:typed_data';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -17,6 +19,7 @@ import 'media/media_host.dart';
 import 'media/video_card.dart';
 import 'strings/media.dart';
 import 'strings/chat.dart';
+import 'browser_photos.dart';
 import 'theme/theme.dart';
 
 /// Images up to this size are read to find their dimensions when they are chosen.
@@ -24,26 +27,48 @@ const _measureImageBytes = 10 * 1024 * 1024;
 
 // ---------------------------------------------------------------- picking
 
+/// What the attach menu offers: photos and videos (the photo library), or any other file.
+enum AttachKind { photo, file }
+
+/// What the browser's photo dialog accepts. HEIC and HEIF are listed by name, so iPhone Safari
+/// offers the photo library with them. (The conversion to JPEG happens at send time.)
+const photoAccept = 'image/*,image/heic,image/heif,.heic,.heif,video/*';
+
 /// Let the person choose files. Returns an empty list if they cancel.
-Future<List<OutgoingFile>> pickOutgoingFiles() async {
-  final picked = await FilePicker.pickFiles();
+///
+/// Must be called straight from the tap that opened the attach menu: the browser only opens a
+/// file dialog during that gesture, so nothing may be awaited before the dialog opens.
+Future<List<OutgoingFile>> pickOutgoingFiles(AttachKind kind) async {
   final out = <OutgoingFile>[];
+  if (kind == AttachKind.photo && browserPickSupported) {
+    for (final p in await pickPhotosInBrowser(accept: photoAccept)) {
+      out.add(await _outgoing(p.name, p.bytes));
+    }
+    return out;
+  }
+  final picked = await FilePicker.pickFiles(type: kind == AttachKind.photo ? FileType.media : FileType.any);
   for (final f in picked) {
     final length = await f.length() ?? 0;
     if (length > maxAttachmentBytes) {
       throw ApiException(0, '"${f.name}" is too large (the limit is ${maxAttachmentBytes ~/ (1024 * 1024)} MB).');
     }
-    final bytes = await f.readAsBytes();
-    final mime = mimeForName(f.name);
-    int? w, h;
-    if (mime.startsWith('image/') && mime != 'image/svg+xml' && bytes.length <= _measureImageBytes) {
-      final size = await imageSize(bytes);
-      w = size?.$1;
-      h = size?.$2;
-    }
-    out.add(OutgoingFile(name: f.name, mime: mime, bytes: bytes, width: w, height: h));
+    out.add(await _outgoing(f.name, await f.readAsBytes()));
   }
   return out;
+}
+
+Future<OutgoingFile> _outgoing(String name, Uint8List bytes) async {
+  if (bytes.length > maxAttachmentBytes) {
+    throw ApiException(0, '"$name" is too large (the limit is ${maxAttachmentBytes ~/ (1024 * 1024)} MB).');
+  }
+  final mime = mimeForName(name);
+  int? w, h;
+  if (mime.startsWith('image/') && mime != 'image/svg+xml' && bytes.length <= _measureImageBytes) {
+    final size = await imageSize(bytes);
+    w = size?.$1;
+    h = size?.$2;
+  }
+  return OutgoingFile(name: name, mime: mime, bytes: bytes, width: w, height: h);
 }
 
 /// Ask for a caption and confirmation before sending [files]. Returns the caption, or null.
@@ -103,6 +128,7 @@ Future<void> saveAttachment(BuildContext context, YapApp app, Attachment a) asyn
 /// What the media widgets use to load and save attachments of [app].
 MediaHost mediaHostFor(YapApp app) => MediaHost(
   load: app.loadAttachment,
+  loadTransient: (a) => app.loadAttachment(a, keep: false),
   save: (context, a) => saveAttachment(context, app, a),
   renderMarkdown: app.settings.renderMarkdown,
   confirmLinks: app.settings.confirmLinks,

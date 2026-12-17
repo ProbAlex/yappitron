@@ -76,8 +76,19 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
-  # Monospace text (documents, code). Bundled so the web build never fetches a font from elsewhere.
+  # UI typeface: Figtree (SIL Open Font License, see assets/fonts/Figtree-OFL.txt), Latin and Latin
+  # Extended, one static instance per weight the theme uses. Bundled so nothing is fetched at runtime.
   fonts:
+    - family: Figtree
+      fonts:
+        - asset: assets/fonts/Figtree-Regular.ttf
+        - asset: assets/fonts/Figtree-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Figtree-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Figtree-Bold.ttf
+          weight: 700
+    # Monospace text (documents, code). Bundled so the web build never fetches a font from elsewhere.
     - family: YapMono
       fonts:
         - asset: assets/fonts/LiberationMono-Regular.ttf

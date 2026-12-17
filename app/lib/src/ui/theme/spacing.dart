@@ -21,16 +21,22 @@ abstract final class YapSpace {
 
 /// Corner radii. One family: small things get small radii, bubbles and sheets get the large ones.
 abstract final class YapRadius {
+  /// Tails and tight corners inside a bubble run.
   static const double xs = 6;
   static const double sm = 10;
-  static const double md = 14;
-  static const double lg = 20;
-  static const double bubble = 18;
+  static const double md = 16;
+  static const double lg = 22;
+
+  /// Chat bubbles. Continuous-looking large corners; see BubbleCluster for the tail.
+  static const double bubble = 22;
+
+  /// The top corners of bottom sheets.
+  static const double sheet = 28;
   static const double pill = 999;
 
   static const BorderRadius cardRadius = BorderRadius.all(Radius.circular(md));
   static const BorderRadius sheetRadius = BorderRadius.vertical(
-    top: Radius.circular(lg),
+    top: Radius.circular(sheet),
   );
 }
 
@@ -44,12 +50,4 @@ abstract final class YapLayout {
 
   /// Width of the chat list pane on medium and expanded screens.
   static const double listPaneWidth = 360;
-}
-
-/// Elevation: flat by default. Structure comes from [YapColors.border] and surface tone;
-/// only menus, sheets and dialogs lift, and they use a single soft shadow.
-abstract final class YapElevation {
-  static const double flat = 0;
-  static const double raised = 1;
-  static const double overlay = 3;
 }

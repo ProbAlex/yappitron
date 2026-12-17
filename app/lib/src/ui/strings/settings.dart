@@ -223,6 +223,16 @@ abstract final class SettingsStrings {
     'When each message was sent, or who sent it. The server stores neither.',
   ];
   static const aboutFooter = 'Messages, live typing and files are encrypted on your device before they are sent.';
+  static const diagnosticsTitle = 'Diagnostics';
+  static const diagnosticsHelp = 'What went wrong with photos, videos and sending. Kept on this device only.';
+
+  // ---- diagnostics screen
+  static const diagnosticsEmpty = 'Nothing has gone wrong here yet.';
+  static const diagnosticsIntro =
+      'These notes hold no messages, names or file names. Copy them if you report a problem.';
+  static const diagnosticsCopy = 'Copy';
+  static const diagnosticsClear = 'Clear';
+  static const diagnosticsCopied = 'Copied';
 
   // ---- chat settings sheet
   static const chatSheetTitle = 'Chat settings';
@@ -248,4 +258,39 @@ abstract final class SettingsStrings {
 
   // ---- timer and duration choices
   static const chatTimerNever = 'Messages stay';
+
+  // ---- settings home and profile
+  static const profileEncrypted = 'End-to-end encrypted';
+  static const dangerGroup = 'Account actions';
+
+  // ---- appearance
+  static const lookHeader = 'Look';
+  static const motionHeader = 'Motion and feedback';
+  static const accentTitle = 'Accent colour';
+  static const accentHelp = 'Your bubbles, buttons and the live glow take this colour.';
+  static const accentSelected = 'selected';
+  static const previewHeader = 'Preview';
+  static const previewReceived = 'Are we still on for tonight?';
+  static const previewSent = 'Yes. Bring the photos.';
+  static const previewTyping = 'Seven at the usual place';
+  static const previewSend = 'Send';
+  static const hapticsTitle = 'Haptic feedback';
+  static const hapticsHelp = 'A short tap when you send, or hold a button. Only on phones that support it.';
+  static const soundsTitle = 'Sounds';
+  static const soundsHelp = 'Soft sounds when you send and receive';
+
+  // ---- chats and media
+  static const defaultsHeader = 'Defaults';
+  static const sendingHeader = 'Sending';
+  static const historyHeader = 'History';
+  static const downloadsHeader = 'Automatic downloads';
+  static const photosHeader = 'Photos';
+  static const photoQualityTitle = 'Photo quality';
+  static const photoQualityHelp =
+      'Standard shrinks big photos to about 2560 px. Original keeps every pixel. '
+      "Location data is removed when 'Remove location and camera details from photos' is on, which it is by default.";
+  static const photoStandard = 'Standard';
+  static const photoStandardHelp = 'Smaller files that send faster.';
+  static const photoOriginal = 'Original';
+  static const photoOriginalHelp = 'Every pixel, so bigger files.';
 }

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yappitron/src/ui/auth_layout.dart';
 import 'package:yappitron/src/ui/auth_screen.dart';
 import 'package:yappitron/src/ui/strings/auth.dart';
+import 'package:yappitron/src/ui/theme/ghost_bubble.dart';
 
 import 'ui_test_harness.dart';
 
@@ -218,7 +219,7 @@ void main() {
   });
 
   testWidgets(
-    'phones use the full width; desktop uses a card of at most 440dp',
+    'phones use the full width; desktop uses a card of at most 420dp',
     (tester) async {
       await pumpAt(tester, phoneSmall, view(AuthStep.login), textScale: 1);
       final phoneField = tester.getSize(find.byType(TextField).first);
@@ -230,4 +231,38 @@ void main() {
       expect(desktopField.width, greaterThan(300));
     },
   );
+
+  testWidgets('the welcome demo is still with reduce motion, and is not read out', (tester) async {
+    await pumpAt(
+      tester,
+      phone,
+      Builder(
+        builder: (context) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: view(AuthStep.login),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.text(AuthStrings.demoLine), findsOneWidget);
+    expect(find.byType(GhostBubble), findsNothing, reason: 'no typing, no caret, no glow');
+    expect(find.bySemanticsLabel(AuthStrings.demoLine), findsNothing);
+  });
+
+  testWidgets('the welcome demo types once, then settles and nothing loops', (tester) async {
+    await pumpAt(tester, phone, view(AuthStep.login));
+    expect(find.byType(GhostBubble), findsOneWidget, reason: 'still typing');
+    // The demo is finite: once the line is in, the still bubble replaces it and the tree settles.
+    await tester.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 10));
+    expect(tester.takeException(), isNull);
+    expect(find.byType(GhostBubble), findsNothing);
+    expect(find.text(AuthStrings.demoLine), findsOneWidget);
+  });
+
+  testWidgets('the primary button stays in view on a short phone with a long form', (tester) async {
+    await pumpAt(tester, phoneSmall, view(AuthStep.signupAccount));
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.widgetWithText(FilledButton, AuthStrings.createAccountButton));
+    expect(find.widgetWithText(FilledButton, AuthStrings.createAccountButton), findsOneWidget);
+  });
 }

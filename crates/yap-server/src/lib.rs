@@ -12,6 +12,7 @@ pub mod hub;
 pub mod limiter;
 pub mod mail;
 pub mod previews;
+pub mod push;
 pub mod secrets;
 pub mod state;
 pub mod ws;
@@ -96,6 +97,7 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/users/{username}/key-packages",
             post(chat::take_key_packages),
         )
+        .route("/api/v1/users/{username}", get(chat::lookup_user))
         .route(
             "/api/v1/conversations",
             get(chat::list_conversations).post(chat::create_conversation),
@@ -149,6 +151,12 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/archive/{id}",
             axum::routing::delete(account::delete_archive),
         )
+        .route("/api/v1/push/config", get(push::config))
+        .route(
+            "/api/v1/push/subscription",
+            axum::routing::put(push::put_subscription).delete(push::delete_subscription),
+        )
+        .route("/api/v1/push/muted", axum::routing::put(push::put_muted))
         .route("/api/v1/calls/config", get(calls::config))
         .route("/api/v1/conversations/{id}/call", post(calls::start_call))
         // Signalling for the SFU, on this origin. `/rtc/v1` is what the v1 SDK tries first.
