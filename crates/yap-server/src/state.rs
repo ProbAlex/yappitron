@@ -6,6 +6,7 @@ use sqlx::PgPool;
 use yap_proto::auth::{YapOpaque, opaque_ke};
 
 use crate::blobs::BlobStore;
+use crate::calls::Calls;
 use crate::hub::Hub;
 use crate::limiter::RateLimiter;
 use crate::mail::Mailer;
@@ -31,6 +32,8 @@ pub struct AppState {
     pub blobs: Option<Arc<BlobStore>>,
     /// Fetches pages for link previews; `None` turns the feature off.
     pub links: Option<Arc<LinkFetcher>>,
+    /// LiveKit calls; `None` (the default) turns them off.
+    pub calls: Option<Arc<Calls>>,
 }
 
 impl AppState {
@@ -53,6 +56,7 @@ impl AppState {
             code_limit_per_ip: 10,
             blobs: None,
             links: None,
+            calls: None,
         })
     }
 
@@ -65,6 +69,12 @@ impl AppState {
     /// Turn on link previews (the gateway fetches pages on the sender's behalf).
     pub fn with_link_previews(mut self, fetcher: LinkFetcher) -> Self {
         self.links = Some(Arc::new(fetcher));
+        self
+    }
+
+    /// Turn on calls through the LiveKit SFU.
+    pub fn with_calls(mut self, calls: Calls) -> Self {
+        self.calls = Some(Arc::new(calls));
         self
     }
 

@@ -3,6 +3,7 @@
 pub mod account;
 pub mod auth;
 pub mod blobs;
+pub mod calls;
 pub mod chat;
 pub mod config;
 pub mod devices;
@@ -148,6 +149,13 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/archive/{id}",
             axum::routing::delete(account::delete_archive),
         )
+        .route("/api/v1/calls/config", get(calls::config))
+        .route("/api/v1/conversations/{id}/call", post(calls::start_call))
+        // Signalling for the SFU, on this origin. `/rtc/v1` is what the v1 SDK tries first.
+        .route("/rtc", get(calls::rtc))
+        .route("/rtc/validate", get(calls::rtc_validate))
+        .route("/rtc/v1", get(calls::rtc_v1))
+        .route("/rtc/v1/validate", get(calls::rtc_v1_validate))
         .route("/ws", get(ws::ws_handler))
         .layer(DefaultBodyLimit::max(256 * 1024))
         .with_state(state)

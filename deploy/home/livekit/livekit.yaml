@@ -1,0 +1,30 @@
+# LiveKit SFU for group calls (compose service `livekit`, profile `calls`).
+# Mounted read-only at /etc/livekit.yaml. It holds NO secrets and no address:
+#   LIVEKIT_KEYS  "<key>: <secret>" (the same pair as YAP_LIVEKIT_KEY/SECRET for the gateway)
+#   NODE_IP       the public address clients dial for media (see deploy/home/README.md)
+# Both come from .env through compose.
+#
+# Privacy: log level warn, no webhooks, no participant or room logging. Media is end-to-end
+# encrypted by the clients; the SFU only forwards it.
+
+port: 7880              # signalling, inside the container. Not published: only the gateway uses it.
+bind_addresses:
+  - ""
+log_level: warn
+logging:
+  level: warn           # info and debug lines name participants: never enable them in production
+  pion_level: error     # ICE/DTLS library noise
+  json: false
+  sample: false
+
+rtc:
+  udp_port: 7882        # one UDP port carries all media. Publish 7882/udp.
+  tcp_port: 7881        # ICE over TCP, the fallback for networks that block UDP. Publish 7881/tcp.
+  use_external_ip: false  # never STUN-discover an address: the advertised one is NODE_IP
+  allow_tcp_fallback: true
+
+room:
+  max_participants: 10  # the group size cap, enforced by the SFU itself
+
+turn:
+  enabled: false        # no embedded TURN; clients reach the SFU directly
