@@ -450,7 +450,7 @@ a no-op when unconfigured.
 | `feature/shell-settings` | settings, appearance, sign-in and sign-up, devices | merged |
 | `feature/shell-calls` | call screens | merged |
 | `feature/shell-home` | chats header, compose button, filters, rows, swipe actions | merged |
-| `feature/voice-core` | recorder and player layers, voice attachment, wave peaks (no screens) | in final verification |
+| `feature/voice-core` | recorder and player layers, voice attachment, wave peaks (no screens) | merged |
 | `feature/push-client` | service worker, Web Push and FCM client, settings section | in progress |
 | `feature/shell-chat` | chat screen, composer, bubbles, ghost bubble | in progress |
 | `feature/shell-media` | media cards, link cards, viewer, receipts | in progress |

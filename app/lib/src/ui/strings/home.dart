@@ -52,6 +52,7 @@ abstract final class HomeStrings {
   static const photo = 'Photo';
   static const video = 'Video';
   static const voiceMessage = 'Voice message';
+  static const audio = 'Audio';
   static const pinnedLabel = 'Pinned';
   static const mutedLabel = 'Muted';
   static String unreadCount(int n) =>
