@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../state/app_state.dart';
 import 'auth_screen.dart';
+import 'call/calls_overlay.dart';
+import 'call/call_picker.dart';
 import 'home_screen.dart';
 import 'link_screen.dart';
 import 'theme/theme.dart';
@@ -17,6 +19,8 @@ class YapRoot extends StatelessWidget {
     return MaterialApp(
       title: 'Yappitron',
       debugShowCheckedModeBanner: false,
+      navigatorKey: yapNavigatorKey,
+      builder: (context, child) => app == null ? child! : CallsOverlay(app: app!, child: child!),
       themeMode: ThemeMode.system,
       theme: yapTheme(Brightness.light),
       darkTheme: yapTheme(Brightness.dark),

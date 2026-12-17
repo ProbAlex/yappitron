@@ -1,0 +1,131 @@
+// The call layer, drawn above the whole app: a ring banner, the call screen (or a small bar while
+// the call goes on in the background), and the panel that explains a failed call. It sits above
+// the navigator, so every screen can have a call without a route of its own.
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../state/app_state.dart';
+import '../../state/call_session.dart';
+import '../strings/calls.dart';
+import '../theme/theme.dart';
+import 'call_screen.dart';
+import 'incoming_call.dart';
+
+class CallsOverlay extends StatelessWidget {
+  const CallsOverlay({super.key, required this.app, required this.child});
+
+  final YapApp app;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: app,
+      builder: (context, _) {
+        final session = app.activeCall;
+        final failed = app.calls.failed;
+        final ringing = session == null && failed == null
+            ? app.conversations.where((c) => c.incomingCall != null).firstOrNull
+            : null;
+        final title = app.conversation(session?.conversationId ?? failed?.conversationId ?? '')?.title ?? '';
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            child,
+            if (ringing != null)
+              Positioned(
+                left: YapSpace.sm,
+                right: YapSpace.sm,
+                top: YapSpace.sm,
+                child: SafeArea(child: IncomingCallBanner(app: app, conversation: ringing)),
+              ),
+            if (failed != null)
+              Positioned.fill(child: _FailedPanel(app: app, session: failed)),
+            if (session != null && session.screenOpen)
+              Positioned.fill(child: CallScreen(app: app, session: session, title: title)),
+            if (session != null && !session.screenOpen)
+              Positioned(
+                left: YapSpace.sm,
+                right: YapSpace.sm,
+                top: YapSpace.sm,
+                child: SafeArea(child: _MinimisedBar(app: app, session: session)),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _MinimisedBar extends StatelessWidget {
+  const _MinimisedBar({required this.app, required this.session});
+
+  final YapApp app;
+  final CallSession session;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.yap;
+    return Material(
+      color: colors.surface,
+      elevation: YapElevation.overlay,
+      borderRadius: YapRadius.cardRadius,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: YapSpace.md, vertical: YapSpace.xs),
+        child: Row(
+          children: [
+            Icon(Icons.lock_outline, size: 16, color: colors.success),
+            const SizedBox(width: YapSpace.sm),
+            const Expanded(child: Text(CallText.inCall, overflow: TextOverflow.ellipsis)),
+            TextButton(
+              onPressed: () => app.setCallScreenOpen(true),
+              child: const Text(CallText.returnToCall),
+            ),
+            IconButton(
+              tooltip: CallText.leave,
+              icon: Icon(Icons.call_end, color: colors.danger),
+              onPressed: () => app.leaveCall(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FailedPanel extends StatelessWidget {
+  const _FailedPanel({required this.app, required this.session});
+
+  final YapApp app;
+  final CallSession session;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.yap;
+    return Material(
+      color: colors.canvas,
+      child: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(YapSpace.xl),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.call_end, size: 48, color: colors.danger),
+                const SizedBox(height: YapSpace.lg),
+                Text(CallText.errFailedTitle, style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: YapSpace.sm),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(callFailureText(session.failure), textAlign: TextAlign.center, style: TextStyle(color: colors.textMuted)),
+                ),
+                const SizedBox(height: YapSpace.xl),
+                FilledButton(onPressed: () => app.dismissFailedCall(), child: const Text(CallText.back)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

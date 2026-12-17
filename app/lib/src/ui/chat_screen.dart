@@ -5,6 +5,7 @@ import '../api/api_client.dart';
 import '../state/app_state.dart';
 import '../state/models.dart';
 import 'attachments.dart';
+import 'call/call_buttons.dart';
 import 'format.dart';
 import 'home_screen.dart' show isTouchPlatform;
 
@@ -92,6 +93,7 @@ class _ChatScreenState extends State<ChatScreen> {
             automaticallyImplyLeading: !widget.embedded,
             title: Text(c.peer),
             actions: [
+              CallHeaderActions(app: app, conversation: c),
               Tooltip(
                 message: c.liveTyping
                     ? 'Live typing is on: ${c.peer} sees your draft as you type'
