@@ -464,7 +464,7 @@ void main() {
         final a = alice.conversation(convId)!;
         // The gateway's blob directory is shared with the browser tests that ran before this one,
         // so only the blobs written by this test are inspected.
-        final blobsBefore = blobDir == null
+        final blobsBefore = blobDir == null || !Directory(blobDir!).existsSync()
             ? <String>{}
             : Directory(blobDir!).listSync(recursive: true).whereType<File>().map((f) => f.path).toSet();
 
