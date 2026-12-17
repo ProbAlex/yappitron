@@ -155,7 +155,11 @@ class TypingRow extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          SizedBox(width: YapAvatar.small + YapSpace.sm, child: YapAvatar(name: name, size: YapAvatar.small)),
+          // Excluded: the row's label already says who is typing (the avatar would merge into it).
+          SizedBox(
+            width: YapAvatar.small + YapSpace.sm,
+            child: ExcludeSemantics(child: YapAvatar(name: name, size: YapAvatar.small)),
+          ),
           Flexible(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

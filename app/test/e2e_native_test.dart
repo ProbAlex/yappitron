@@ -513,7 +513,9 @@ void main() {
             expect(_contains(bytes, photo.bytes.sublist(100, 164)), isFalse, reason: 'plaintext pixels found in ${f.path}');
           }
           // A file changed on disk is detected, not shown as if it were fine.
-          final target = files.firstWhere((f) => f.lengthSync() == 9 + 2 + 16);
+          // The file of the message checked below (the SQL order of the blobs is arbitrary).
+          final lastId = a.messages.last.attachments.single.id.replaceAll('-', '');
+          final target = files.firstWhere((f) => f.path.endsWith(lastId));
           final raw = target.readAsBytesSync();
           raw[raw.length - 3] ^= 1;
           target.writeAsBytesSync(raw);

@@ -17,14 +17,15 @@ class GroupAvatar extends StatelessWidget {
     if (shown.length <= 1) {
       return YapAvatar(name: shown.isEmpty ? '?' : shown.first, size: size);
     }
-    final step = size * 0.55;
+    final step = size * 0.6;
     final width = size + step * (shown.length - 1);
     return SizedBox(
       width: width,
       height: size,
       child: Stack(
         children: [
-          for (var i = 0; i < shown.length; i++)
+          // The first person is painted last, so their initial is never covered.
+          for (var i = shown.length - 1; i >= 0; i--)
             Positioned(
               left: i * step,
               child: Container(

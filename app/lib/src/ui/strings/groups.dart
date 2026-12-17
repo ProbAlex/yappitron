@@ -50,6 +50,7 @@ abstract final class GroupStrings {
   static String invitedYou(String creator, String title) => '$creator invited you to $title';
   static String withPeople(String names) => 'With $names';
   static String inviteBanner(String creator, String title) => '$creator invited you to $title. Accept to join the chat.';
+  static const removedLine = 'You are no longer in this group';
   static const removedBanner = 'You are no longer in this group. You can still read what was sent before, but not reply.';
   static const composerHint = 'Message the group';
 

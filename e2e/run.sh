@@ -15,6 +15,9 @@ PORT=${E2E_PORT:-$((18090 + SLOT * 10))}
 WORK=$(mktemp -d)
 MAIL="$WORK/mail.jsonl"
 GATEWAY_PID=""
+# One secret for every gateway start of this run: the server keeps its OPAQUE setup in the database,
+# sealed under this secret, so a restart needs the same value.
+SERVER_SECRET=$(openssl rand -base64 48)
 
 stop_gateway() {
   [ -n "$GATEWAY_PID" ] && kill "$GATEWAY_PID" 2>/dev/null || true
@@ -36,7 +39,7 @@ start_gateway() {
   DATABASE_URL=postgres://postgres:e2e@127.0.0.1:$PGPORT/yape2e \
   YAP_BIND=127.0.0.1:$PORT \
   YAP_DOMAIN=127.0.0.1 \
-  YAP_SERVER_SECRET=$(openssl rand -base64 48) \
+  YAP_SERVER_SECRET="$SERVER_SECRET" \
   YAP_DEV_MAIL_FILE="$MAIL" \
   YAP_CODE_LIMIT_PER_IP=1000 \
   YAP_BLOB_DIR="$WORK/blobs" \
@@ -45,7 +48,14 @@ start_gateway() {
   RUST_LOG=warn \
     ./target/debug/yap-server >"$WORK/gateway.log" 2>&1 &
   GATEWAY_PID=$!
-  until curl -fs "http://127.0.0.1:$PORT/healthz" >/dev/null; do sleep 0.5; done
+  until curl -fs "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; do
+    if ! kill -0 "$GATEWAY_PID" 2>/dev/null; then
+      echo "the gateway exited during start-up:" >&2
+      cat "$WORK/gateway.log" >&2
+      exit 1
+    fi
+    sleep 0.5
+  done
 }
 
 [ -f app/build/web/index.html ] || { echo "build the web app first: just web-app" >&2; exit 1; }

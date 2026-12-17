@@ -33,7 +33,7 @@ class GroupChatTile extends StatelessWidget {
       leading: GroupAvatar(names: _others(c, app.username)),
       title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
-        typing ?? (c.stale ? GroupStrings.removedBanner.split('.').first : line),
+        typing ?? (c.stale ? GroupStrings.removedLine : line),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: typing == null ? null : TextStyle(color: scheme.primary, fontStyle: FontStyle.italic),
