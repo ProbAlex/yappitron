@@ -29,7 +29,7 @@ main  <-  preproduction  <-  feature/<name>   (one branch per feature, forked fr
 | `feature/media` | link cards, responsive images, inline video, markdown/text preview | merged |
 | `feature/redesign` | every screen on the design system | auth, link, devices merged; chat, home, attachments after groups and media land |
 | `feature/wiring` | stored settings made real: disappearing messages, auto-download, metadata stripping, switches, PIN hash | merged |
-| `feature/calls` | LiveKit SFU, E2EE calls (DM + group), camera, screen share | server merged; client in progress |
+| `feature/calls` | LiveKit SFU, E2EE calls (DM + group), camera, screen share | merged (server + client; browser calls verified against a real SFU; native platforms unverified, see docs/CALLS.md) |
 
 Wired on `feature/wiring`: disappearing messages (timer control message, `ex`, local expiry, `/prune`),
 auto-download rules (device-local), photo metadata stripping, markdown and link-confirm switches, PIN hash
