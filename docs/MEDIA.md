@@ -87,6 +87,12 @@ again to return), swipe to move between the photos of the message (arrow keys an
 window). When a photo is zoomed in, swiping pans it instead of turning the page. Save and close are
 in the top bar; Escape closes.
 
+**Disappearing messages.** When a timer is on, the sender's app removes the attachments it sent
+(`DELETE /api/v1/blobs/{id}`, uploader only) as the message expires. Receivers only drop their cached
+copy: the API has no way for a receiver to delete a file it did not upload. So an encrypted file
+stays on the server until the sender's device has expired it (or the conversation is deleted, or
+the account is deleted). If the sender never comes back, the file stays. Nothing else about it is kept.
+
 **Video.** Nothing plays by itself, and nothing plays with sound until the person taps play. The
 frame is 16:9 until the video is known. Controls: play and pause, a seek bar with the time, mute,
 and full screen (the same controller, in a full-screen dialog). The decrypted bytes are kept only

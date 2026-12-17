@@ -30,9 +30,9 @@ main  <-  preproduction  <-  feature/<name>   (one branch per feature, forked fr
 | `feature/redesign` | every screen on the design system | auth, link, devices merged; chat, home, attachments after groups and media land |
 | `feature/calls` | LiveKit SFU, E2EE calls (DM + group), camera, screen share | server merged; client in progress |
 
-Still to wire (settings are stored and synced, the behavior is not there yet): disappearing messages
-(timer control message, `/prune`, local expiry), auto-download rules, photo metadata stripping, markdown
-rendering switch, a stronger PIN hash.
+Wired on `feature/wiring`: disappearing messages (timer control message, `ex`, local expiry, `/prune`),
+auto-download rules (device-local), photo metadata stripping, markdown and link-confirm switches, PIN hash
+(Argon2id, `KDF_SLOW`).
 
 ## Decisions made with the owner
 
@@ -122,7 +122,7 @@ Normal message: `{v:2, ts, body, att?, pv?}`. A **control message** is the same 
   Sent as ordinary kind-1 messages, debounced (~1.5 s), never while a chat is still a request, never
   counted as unread, never archived, never shown, never shown in the chat list preview.
 - `{"ctl":"meta","name":"...","avatar":<attachment?>}`: group name/avatar; highest seq wins.
-- `{"ctl":"timer","s":seconds}`: disappearing-message timer for the chat.
+- `{"ctl":"timer","cd":{"s":seconds}}`: disappearing-message timer for the chat (highest sequence number wins). Ordinary messages sent while a timer is on carry `ex` (seconds) in the payload; receivers delete them once `ts + ex` has passed.
 
 ### Typing frames v2 (core)
 
