@@ -63,8 +63,6 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
   int _openMaxSeq = 0;
   final Set<int> _seenSeqs = {};
   Set<String> _typingBefore = const {};
-  bool _historyWaited = false;
-  Timer? _historyTimer;
 
   // Reply and edit.
   ChatMessage? _replyTo;
@@ -104,11 +102,6 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
       app.markRead(c);
     }
     _scroll.addListener(_onScroll);
-    if (c != null && c.messages.isEmpty && c.lastSeq > 0) {
-      _historyTimer = Timer(const Duration(milliseconds: 1500), () {
-        if (mounted) setState(() => _historyWaited = true);
-      });
-    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _firstUnread == null) return;
       _listKey.currentState?.reveal('unread', alignment: 0.15);
@@ -120,7 +113,6 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
     if (app.openConversationId == widget.conversationId) {
       app.openConversationId = null;
     }
-    _historyTimer?.cancel();
     _highlightTimer?.cancel();
     _undoTimer?.cancel();
     _scroll.removeListener(_onScroll);
@@ -334,7 +326,8 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
 
     final enabled = c.state == ConversationState.joined && !c.stale;
     final hasRows = entries.isNotEmpty;
-    final loading = !hasRows && c.lastSeq > 0 && !_historyWaited;
+    // The server says there are messages but none are held here yet: the history is loading.
+    final loading = !hasRows && c.lastSeq > 0;
     _measureHeader();
 
     final messages = loading
