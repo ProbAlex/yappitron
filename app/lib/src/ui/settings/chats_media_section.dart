@@ -8,17 +8,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../state/app_state.dart';
 import '../strings/settings.dart';
+import '../strings/timer.dart';
 import '../theme/widgets.dart';
 import 'settings_widgets.dart';
 
-/// Choices for "New chats start with this timer" (seconds; 0 means messages stay).
-const timerChoices = [
-  ChoiceOption(0, SettingsStrings.timerOff),
-  ChoiceOption(30, SettingsStrings.timer30s),
-  ChoiceOption(300, SettingsStrings.timer5m),
-  ChoiceOption(3600, SettingsStrings.timer1h),
-  ChoiceOption(86400, SettingsStrings.timer1d),
-  ChoiceOption(604800, SettingsStrings.timer1w),
+/// Choices for a disappearing-message timer (seconds; 0 means messages stay). Used by the default
+/// for new chats and by each chat's settings.
+final timerChoices = [
+  for (final s in const [0, 3600, 86400, 604800, 2419200]) ChoiceOption(s, TimerStrings.label(s)),
 ];
 
 class ChatsSection extends StatelessWidget {

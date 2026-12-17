@@ -131,7 +131,18 @@ class ChatMessage {
     this.sender = '',
     this.ctl,
     this.data,
+    this.ex = 0,
   });
+
+  /// Seconds after [time] when this message is deleted on every device (0: it stays). Stamped by
+  /// the sender from the chat's timer (`ex` in the encrypted payload).
+  final int ex;
+
+  /// When this message expires, or null if it does not.
+  DateTime? get expiresAt => ex > 0 ? time.add(Duration(seconds: ex)) : null;
+
+  /// Whether this message has expired by [now].
+  bool expiredAt(DateTime now) => ex > 0 && !now.isBefore(time.add(Duration(seconds: ex)));
 
   /// Username of the author (authenticated by MLS). Empty for messages stored by older versions.
   final String sender;
@@ -180,9 +191,11 @@ class ChatMessage {
         if (sender.isNotEmpty) 'u': sender,
         if (ctl != null) 'c': ctl,
         if (data != null) 'd': data,
+        if (ex > 0) 'ex': ex,
       };
 
   factory ChatMessage.fromJson(Map<String, dynamic> j) => ChatMessage(
+        ex: j['ex'] is int ? j['ex'] as int : 0,
         sender: j['u'] is String ? j['u'] as String : '',
         ctl: j['c'] is String ? j['c'] as String : null,
         data: j['d'] is Map ? Map<String, dynamic>.from(j['d'] as Map) : null,

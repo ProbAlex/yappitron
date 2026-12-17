@@ -5,6 +5,7 @@ import '../api/api_client.dart';
 import '../state/app_state.dart';
 import '../state/models.dart';
 import 'attachments.dart';
+import 'chat/timer_chip.dart';
 import 'format.dart';
 import 'settings/chat_settings_sheet.dart';
 import 'strings/settings.dart';
@@ -107,7 +108,7 @@ class _ChatScreenState extends State<ChatScreen> {
         return Scaffold(
           appBar: AppBar(
             automaticallyImplyLeading: !widget.embedded,
-            title: Text(c.peer),
+            title: ChatTimerTitle(name: c.peer, seconds: app.timerSecondsFor(c)),
             actions: [
               Tooltip(
                 message: c.liveTyping

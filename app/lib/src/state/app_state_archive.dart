@@ -13,6 +13,7 @@ extension YapAppArchive on YapApp {
           if (m.sender.isNotEmpty) 'u': m.sender,
           if (m.ctl != null) 'c': m.ctl,
           if (m.data != null) 'd': m.data,
+          if (m.ex > 0) 'ex': m.ex,
           't': m.time.millisecondsSinceEpoch,
           'x': m.text,
           if (m.attachments.isNotEmpty) 'a': [for (final a in m.attachments) a.toJson()],
@@ -78,7 +79,10 @@ extension YapAppArchive on YapApp {
             sender: j['u'] is String ? j['u'] as String : (j['f'] == 'me' ? username ?? '' : ''),
             ctl: j['c'] is String ? j['c'] as String : null,
             data: j['d'] is Map ? Map<String, dynamic>.from(j['d'] as Map) : null,
+            ex: j['ex'] is int ? j['ex'] as int : 0,
           );
+          // Past its timer: dropped, as it was dropped on this device or on the others.
+          if (_alreadyExpired(m)) continue;
           if (m.ctl == null || m.isSystem) c.addMessage(m);
           if (m.ctl != null) _applyControl(c, m);
           changed = true;

@@ -133,6 +133,8 @@ extension YapAppMessaging on YapApp {
   }) async {
     _checkCanSend(c);
     final now = DateTime.now();
+    // Ordinary messages carry the chat's timer (see app_state_expiry.dart); control messages never expire.
+    final ex = ctl == null ? _exFor(c) : 0;
     final payload = jsonEncode({
       'v': 2,
       'ts': now.millisecondsSinceEpoch,
@@ -142,6 +144,7 @@ extension YapAppMessaging on YapApp {
       if (previews.isNotEmpty) 'pv': [for (final p in previews) p.toJson()],
       'ctl': ?ctl,
       'cd': ?data,
+      if (ex > 0) 'ex': ex,
     });
     final ct = core.convEncrypt(_device!, uuidBytes(c.id), Uint8List.fromList(utf8.encode(payload)));
     await _saveDevice();
@@ -156,6 +159,7 @@ extension YapAppMessaging on YapApp {
       sender: username ?? '',
       ctl: ctl,
       data: data,
+      ex: ex,
     );
     if (ctl == null || m.isSystem) c.addMessage(m);
     c.sentSeqs.add(seq);
@@ -167,6 +171,7 @@ extension YapAppMessaging on YapApp {
     await _saveConvs();
     _rt?.sendAck(c.id, c.lastSeq);
     notifyListeners();
+    _armExpiry();
     unawaited(_flushArchive());
     return m;
   }

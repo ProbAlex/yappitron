@@ -247,11 +247,5 @@ abstract final class SettingsStrings {
   static const chatCleared = 'This chat is cleared on this device.';
 
   // ---- timer and duration choices
-  static const timerOff = 'Off';
-  static const timer30s = '30 seconds';
-  static const timer5m = '5 minutes';
-  static const timer1h = '1 hour';
-  static const timer1d = '1 day';
-  static const timer1w = '1 week';
   static const chatTimerNever = 'Messages stay';
 }
