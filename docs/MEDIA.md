@@ -48,8 +48,11 @@ only for images, video and `text/*`. Everything is checked against its bytes bef
 | Text (txt, log, json, csv, code and config names) | Monospace preview in the same kind of card. |
 | Anything else (including SVG, PDF, audio, archives) | A file card: icon, name, size. Tap saves it. |
 
-Files of up to 10 MB that are photos load by themselves; larger ones wait for a tap, as before.
-Text and Markdown files up to 1 MB load by themselves (their preview needs the whole file).
+**What loads by itself** is a device setting (not synced; see `DeviceSettings` in
+`app/lib/src/state/settings_device.dart`). Defaults: photos up to 25 MB load by themselves; videos
+do not; other files, and text and Markdown previews, up to 10 MB do. Anything over the rule shows
+a card "Tap to download (4.2 MB)"; a tap loads it. A video that is downloaded still waits for a tap
+to play. Nothing is ever played by itself. The rules are shown in Settings, Chats and media.
 
 **Photos.** The frame is reserved from the stored width and height before the bytes arrive, so the
 list does not jump. A single photo is at most `min(75% of the chat column, 420 dp)` wide, is never
@@ -92,15 +95,16 @@ release); on the phone and desktop platforms that play inline they are written t
 folder that is deleted when the video is released. Names from messages are reduced to their last
 path part before they touch the disk.
 
-**Text and Markdown.** The first 200 KB of a file is shown, and the card says so when the file is
+**Text and Markdown.** With "Format Markdown files" off (Settings, Chats), a `.md` file is shown as plain text, like
+a `.txt` file. The first 200 KB of a file is shown, and the card says so when the file is
 longer. A file is shown as text only if its bytes are text: a NUL byte, or bytes that are not
 valid UTF-8, means it is shown as a plain file. The cut never splits a character. JSON is
 pretty-printed when the whole file is shown and parses. Plain text is selectable and scrolls
 sideways for long lines. Monospace text uses Liberation Mono (SIL Open Font License), bundled with
 the app, so the web build never fetches a font from elsewhere. Markdown uses GitHub-style rules: headings, lists, task lists, code
 blocks (monospace, scroll sideways), tables, block quotes, and links. A link opens only after the
-confirmation sheet shows its real address, and only if it is a web address (http or https, no
-credentials). Pictures inside Markdown are never fetched: they show as a placeholder with the
+confirmation sheet shows its real address (unless "Ask before opening links" is off in settings),
+and only if it is a web address (http or https, no credentials). Pictures inside Markdown are never fetched: they show as a placeholder with the
 host name, so the other site cannot learn who is reading. A Markdown card is at most 320 dp tall on a
 phone and 420 dp on a wide window, with a soft fade at its bottom when more is below. A short
 plain-text file gets a card only as tall as its lines.

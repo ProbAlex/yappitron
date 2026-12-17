@@ -30,7 +30,29 @@ class _VideoCardState extends State<VideoCard> {
   StagedVideo? _video;
   bool _disposed = false;
 
+  /// The bytes are on this device (loaded by themselves, or after a tap).
+  bool _downloaded = false;
+
   Attachment get a => widget.attachment;
+
+  /// A video waits for a tap to download unless the device rule loads videos by themselves.
+  bool get _needsTap => !widget.host.autoLoad.videos && !_downloaded;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.host.autoLoad.videos) _download();
+  }
+
+  /// Load the bytes into the blob cache (nothing is played).
+  Future<void> _download() async {
+    try {
+      await widget.host.load(a);
+      if (!_disposed) setState(() => _downloaded = true);
+    } catch (_) {
+      // Shown on the next try: the poster stays, and a tap tries again.
+    }
+  }
 
   @override
   void dispose() {
@@ -149,19 +171,35 @@ class _VideoCardState extends State<VideoCard> {
             _Stage.loading => const SizedBox(width: 32, height: 32, child: CircularProgressIndicator(strokeWidth: 2)),
             _Stage.failed => Padding(
               padding: const EdgeInsets.all(12),
-              child: Text(MediaStrings.videoCouldNotPlay, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall),
+              child: Text(
+                MediaStrings.videoCouldNotPlay,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+            _ when _needsTap => TextButton.icon(
+              onPressed: _download,
+              icon: const Icon(Icons.download_outlined),
+              label: Text(MediaStrings.tapToDownload(formatBytes(a.size))),
             ),
             _ => Semantics(
               button: true,
               label: MediaStrings.playVideo,
-              child: IconButton.filled(tooltip: MediaStrings.playVideo, iconSize: 32, icon: const Icon(Icons.play_arrow), onPressed: _play),
+              child: IconButton.filled(
+                tooltip: MediaStrings.playVideo,
+                iconSize: 32,
+                icon: const Icon(Icons.play_arrow),
+                onPressed: _play,
+              ),
             ),
           },
         ),
       );
     }
 
-    final caption = inlineVideoSupported ? formatBytes(a.size) : '${formatBytes(a.size)} · ${MediaStrings.videoOpensOutside}';
+    final caption = inlineVideoSupported
+        ? formatBytes(a.size)
+        : '${formatBytes(a.size)} · ${MediaStrings.videoOpensOutside}';
     return Semantics(
       container: true,
       label: MediaStrings.videoLabel(a.name),
@@ -227,7 +265,10 @@ class _VideoControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // The controller is a ValueNotifier: the bar redraws as the video plays and seeks.
-    return ValueListenableBuilder<VideoPlayerValue>(valueListenable: controller, builder: (context, v, _) => _bar(context, v));
+    return ValueListenableBuilder<VideoPlayerValue>(
+      valueListenable: controller,
+      builder: (context, v, _) => _bar(context, v),
+    );
   }
 
   Widget _bar(BuildContext context, VideoPlayerValue v) {

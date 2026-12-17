@@ -22,7 +22,13 @@ import 'media_host.dart';
 double previewHeight(double windowWidth) => windowWidth >= 700 ? 420 : 320;
 
 class DocumentCard extends StatefulWidget {
-  const DocumentCard({super.key, required this.host, required this.attachment, required this.maxWidth, required this.markdown});
+  const DocumentCard({
+    super.key,
+    required this.host,
+    required this.attachment,
+    required this.maxWidth,
+    required this.markdown,
+  });
   final MediaHost host;
   final Attachment attachment;
   final double maxWidth;
@@ -42,7 +48,7 @@ class _DocumentCardState extends State<DocumentCard> {
   @override
   void initState() {
     super.initState();
-    if (a.size <= kAutoLoadTextBytes) _future = _read();
+    if (a.size <= widget.host.autoLoad.filesMaxBytes) _future = _read();
   }
 
   Future<TextPreview?> _read() async {
@@ -65,7 +71,7 @@ class _DocumentCardState extends State<DocumentCard> {
             child: TextButton.icon(
               onPressed: _load,
               icon: const Icon(Icons.article_outlined),
-              label: Text(MediaStrings.loadText(formatBytes(a.size))),
+              label: Text(MediaStrings.tapToDownload(formatBytes(a.size))),
             ),
           ),
         ),
@@ -77,7 +83,9 @@ class _DocumentCardState extends State<DocumentCard> {
         if (snap.connectionState != ConnectionState.done) {
           return _frame(
             context,
-            child: const Center(child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))),
+            child: const Center(
+              child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
+            ),
           );
         }
         final preview = snap.data;
@@ -89,7 +97,7 @@ class _DocumentCardState extends State<DocumentCard> {
           context,
           height: _paneHeight(context, preview),
           child: _Scrolling(
-            child: DocumentBody(preview: preview, markdown: widget.markdown),
+            child: DocumentBody(preview: preview, markdown: widget.markdown, confirmLinks: widget.host.confirmLinks),
           ),
           footer: preview.truncated ? MediaStrings.showingFirstPart : null,
           onOpen: () => _openReader(context, preview),
@@ -99,7 +107,14 @@ class _DocumentCardState extends State<DocumentCard> {
     );
   }
 
-  Widget _frame(BuildContext context, {required Widget child, double? height, String? footer, VoidCallback? onOpen, ColorScheme? scheme}) {
+  Widget _frame(
+    BuildContext context, {
+    required Widget child,
+    double? height,
+    String? footer,
+    VoidCallback? onOpen,
+    ColorScheme? scheme,
+  }) {
     final s = scheme ?? Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     return Semantics(
@@ -123,7 +138,11 @@ class _DocumentCardState extends State<DocumentCard> {
                   padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
                   child: Row(
                     children: [
-                      Icon(widget.markdown ? Icons.article_outlined : Icons.description_outlined, size: 18, color: s.onSurfaceVariant),
+                      Icon(
+                        widget.markdown ? Icons.article_outlined : Icons.description_outlined,
+                        size: 18,
+                        color: s.onSurfaceVariant,
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.labelLarge),
@@ -139,7 +158,10 @@ class _DocumentCardState extends State<DocumentCard> {
                   ),
                 ),
                 Divider(height: 1, color: s.outlineVariant),
-                if (height != null) SizedBox(height: height, child: child) else Padding(padding: const EdgeInsets.all(4), child: child),
+                if (height != null)
+                  SizedBox(height: height, child: child)
+                else
+                  Padding(padding: const EdgeInsets.all(4), child: child),
                 if (footer != null)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
@@ -172,8 +194,16 @@ class _DocumentCardState extends State<DocumentCard> {
           appBar: AppBar(
             title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
             actions: [
-              IconButton(tooltip: MediaStrings.saveFile, icon: const Icon(Icons.download), onPressed: () => widget.host.save(context, a)),
-              IconButton(tooltip: MediaStrings.closeViewer, icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
+              IconButton(
+                tooltip: MediaStrings.saveFile,
+                icon: const Icon(Icons.download),
+                onPressed: () => widget.host.save(context, a),
+              ),
+              IconButton(
+                tooltip: MediaStrings.closeViewer,
+                icon: const Icon(Icons.close),
+                onPressed: () => Navigator.pop(context),
+              ),
             ],
           ),
           body: SafeArea(
@@ -182,7 +212,7 @@ class _DocumentCardState extends State<DocumentCard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _ReaderBody(preview: preview, markdown: widget.markdown),
+                  _ReaderBody(preview: preview, markdown: widget.markdown, confirmLinks: widget.host.confirmLinks),
                   if (preview.truncated)
                     Padding(
                       padding: const EdgeInsets.only(top: 12),
@@ -201,26 +231,29 @@ class _DocumentCardState extends State<DocumentCard> {
 /// The text of a document. Markdown links open through the link confirmation, after a check
 /// that they are web addresses. Pictures are never loaded.
 class DocumentBody extends StatelessWidget {
-  const DocumentBody({super.key, required this.preview, required this.markdown});
+  const DocumentBody({super.key, required this.preview, required this.markdown, this.confirmLinks = true});
   final TextPreview preview;
   final bool markdown;
+  final bool confirmLinks;
 
   @override
   Widget build(BuildContext context) {
     if (!markdown) {
       return _PlainText(text: preview.text);
     }
-    return _MarkdownText(text: preview.text);
+    return _MarkdownText(text: preview.text, confirmLinks: confirmLinks);
   }
 }
 
 class _ReaderBody extends StatelessWidget {
-  const _ReaderBody({required this.preview, required this.markdown});
+  const _ReaderBody({required this.preview, required this.markdown, this.confirmLinks = true});
   final TextPreview preview;
   final bool markdown;
+  final bool confirmLinks;
 
   @override
-  Widget build(BuildContext context) => markdown ? _MarkdownText(text: preview.text) : _PlainText(text: preview.text);
+  Widget build(BuildContext context) =>
+      markdown ? _MarkdownText(text: preview.text, confirmLinks: confirmLinks) : _PlainText(text: preview.text);
 }
 
 /// Plain text: monospace, selectable, long lines scroll sideways.
@@ -238,7 +271,12 @@ class _PlainText extends StatelessWidget {
       child: SelectionArea(
         child: Text(
           text,
-          style: TextStyle(fontFamily: 'YapMono', fontSize: 13, height: 1.35, color: Theme.of(context).colorScheme.onSurface),
+          style: TextStyle(
+            fontFamily: 'YapMono',
+            fontSize: 13,
+            height: 1.35,
+            color: Theme.of(context).colorScheme.onSurface,
+          ),
         ),
       ),
     );
@@ -246,8 +284,9 @@ class _PlainText extends StatelessWidget {
 }
 
 class _MarkdownText extends StatelessWidget {
-  const _MarkdownText({required this.text});
+  const _MarkdownText({required this.text, this.confirmLinks = true});
   final String text;
+  final bool confirmLinks;
 
   @override
   Widget build(BuildContext context) {
@@ -260,9 +299,9 @@ class _MarkdownText extends StatelessWidget {
         styleSheet: _sheet(context),
         onTapLink: (_, href, _) {
           final url = href == null ? null : validWebLink(href);
-          if (url != null) openLink(context, url);
+          if (url != null) openLink(context, url, confirm: confirmLinks);
         },
-        imageBuilder: (uri, title, alt) => _PictureNotLoaded(uri: uri),
+        imageBuilder: (uri, title, alt) => _PictureNotLoaded(uri: uri, confirmLinks: confirmLinks),
       ),
     );
   }
@@ -307,8 +346,9 @@ MarkdownStyleSheet _sheet(BuildContext context) {
 /// A picture inside a document: shown as a placeholder, never fetched (that would tell the
 /// other site who is reading).
 class _PictureNotLoaded extends StatelessWidget {
-  const _PictureNotLoaded({required this.uri});
+  const _PictureNotLoaded({required this.uri, this.confirmLinks = true});
   final Uri uri;
+  final bool confirmLinks;
 
   @override
   Widget build(BuildContext context) {
@@ -319,7 +359,7 @@ class _PictureNotLoaded extends StatelessWidget {
       button: web != null,
       label: MediaStrings.pictureFrom(host),
       child: InkWell(
-        onTap: web == null ? null : () => openLink(context, web),
+        onTap: web == null ? null : () => openLink(context, web, confirm: confirmLinks),
         child: Container(
           margin: const EdgeInsets.symmetric(vertical: 4),
           padding: const EdgeInsets.all(10),
@@ -330,7 +370,9 @@ class _PictureNotLoaded extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  host.isEmpty ? MediaStrings.pictureNotLoaded : '${MediaStrings.pictureFrom(host)}. ${MediaStrings.pictureNotLoaded}',
+                  host.isEmpty
+                      ? MediaStrings.pictureNotLoaded
+                      : '${MediaStrings.pictureFrom(host)}. ${MediaStrings.pictureNotLoaded}',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),

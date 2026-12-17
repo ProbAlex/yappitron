@@ -4,7 +4,9 @@
 abstract final class MediaStrings {
   // Photos
   static String photoLabel(String name) => 'Photo $name';
-  static String loadPhoto(String size) => 'Load photo ($size)';
+
+  /// The card that stands in for a file that does not load by itself (see AutoLoadRules).
+  static String tapToDownload(String size) => 'Tap to download ($size)';
   static const couldNotLoadPhoto = 'Could not load this photo';
   static const tryAgain = 'Try again';
   static const closeViewer = 'Close';
@@ -42,7 +44,6 @@ abstract final class MediaStrings {
   // Text and markdown
   static String textLabel(String name) => 'Text file $name';
   static String markdownLabel(String name) => 'Markdown document $name';
-  static String loadText(String size) => 'Load preview ($size)';
   static const showingFirstPart = 'Showing the first 200 KB. Save the file to see all of it.';
   static const open = 'Open';
 

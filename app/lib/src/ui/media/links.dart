@@ -15,7 +15,17 @@ import 'media_host.dart';
 
 /// Open a link the person tapped, after showing where it really goes. Links in messages can
 /// come from strangers, and the visible text of a link is not always its destination.
-Future<void> openLink(BuildContext context, Uri url) async {
+/// How a link is opened. Replaced in tests; the default hands it to the platform.
+Future<bool> Function(Uri url) launchExternal = (url) => launchUrl(url, mode: LaunchMode.externalApplication);
+
+/// Open a link. With [confirm] (the default) the confirmation shows where it really goes first.
+/// Anything that is not a web address (http or https) never opens.
+Future<void> openLink(BuildContext context, Uri url, {bool confirm = true}) async {
+  if (url.scheme != 'http' && url.scheme != 'https') return;
+  if (!confirm) {
+    await launchExternal(url);
+    return;
+  }
   final go = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
@@ -35,14 +45,17 @@ Future<void> openLink(BuildContext context, Uri url) async {
       ],
     ),
   );
-  if (go == true) await launchUrl(url, mode: LaunchMode.externalApplication);
+  if (go == true) await launchExternal(url);
 }
 
 /// Message text with its links made tappable. The domain of each link is bold, so a long path
 /// does not hide where it goes.
 class LinkText extends StatefulWidget {
-  const LinkText(this.text, {super.key});
+  const LinkText(this.text, {super.key, this.confirmLinks = true});
   final String text;
+
+  /// Off: a tapped link opens without the confirmation.
+  final bool confirmLinks;
 
   @override
   State<LinkText> createState() => _LinkTextState();
@@ -83,7 +96,7 @@ class _LinkTextState extends State<LinkText> {
 
   TextSpan _linkSpan(TextPart p, TextStyle style) {
     final url = p.url!;
-    final recognizer = TapGestureRecognizer()..onTap = () => openLink(context, url);
+    final recognizer = TapGestureRecognizer()..onTap = () => openLink(context, url, confirm: widget.confirmLinks);
     _recognizers.add(recognizer);
     final at = p.text.toLowerCase().indexOf(url.host.toLowerCase());
     if (at < 0) {
@@ -139,10 +152,11 @@ class LinkCard extends StatelessWidget {
           child: ClipRRect(
             borderRadius: BorderRadius.circular(16),
             child: InkWell(
-              onTap: uri == null ? null : () => openLink(context, uri),
+              onTap: uri == null ? null : () => openLink(context, uri, confirm: host.confirmLinks),
               onLongPress: () {
                 Clipboard.setData(ClipboardData(text: p.url));
-                ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text(MediaStrings.linkCopied)));
+                ScaffoldMessenger.maybeOf(context)
+                    ?.showSnackBar(const SnackBar(content: Text(MediaStrings.linkCopied)));
               },
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

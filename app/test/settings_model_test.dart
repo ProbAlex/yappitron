@@ -14,9 +14,6 @@ void main() {
         sendRead: false,
         linkPreviews: true,
         stripPhotoMetadata: false,
-        autoDownloadImages: false,
-        autoDownloadVideos: true,
-        autoDownloadFilesMaxMb: 25,
         disappearAfterSeconds: 3600,
         theme: ThemePreference.dark,
         textScale: 1.25,
@@ -48,6 +45,21 @@ void main() {
       expect(s.toJson(), AppSettings().toJson());
     });
 
+    test('the automatic download rules are not part of the synced settings any more', () {
+      final j = AppSettings(stripPhotoMetadata: false).toJson();
+      expect(j.containsKey('dlImages'), isFalse);
+      expect(j.containsKey('dlVideos'), isFalse);
+      expect(j.containsKey('dlFilesMb'), isFalse);
+    });
+
+    test('an old copy with the download rules still loads, and its values are kept for one import', () {
+      final s = AppSettings.fromJson({'dlImages': false, 'dlVideos': true, 'dlFilesMb': 25, 'typing': 'off'});
+      expect(s.typingMode, TypingMode.off);
+      expect(s.legacyAutoLoad, (images: false, videos: true, filesMb: 25));
+      expect(AppSettings.fromJson({'typing': 'off'}).legacyAutoLoad, isNull);
+      expect(s.toJson().containsKey('dlImages'), isFalse, reason: 'never written back');
+    });
+
     test('unknown keys are ignored (a newer app wrote them)', () {
       final s = AppSettings.fromJson({'typing': 'off', 'futureThing': [1, 2, 3], 'theme': 'dark'});
       expect(s.typingMode, TypingMode.off);
@@ -62,9 +74,8 @@ void main() {
     });
 
     test('wrong types are ignored', () {
-      final s = AppSettings.fromJson({'delivered': 'yes', 'dlFilesMb': 'ten', 'scale': 'big'});
+      final s = AppSettings.fromJson({'delivered': 'yes', 'scale': 'big'});
       expect(s.sendDelivered, isTrue);
-      expect(s.autoDownloadFilesMaxMb, 10);
       expect(s.textScale, 1.0);
     });
 

@@ -373,7 +373,7 @@ class _Bubble extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Flexible(child: LinkText(message.text)),
+                    Flexible(child: LinkText(message.text, confirmLinks: host.confirmLinks)),
                     ReceiptTicks(conversation: conversation, message: message),
                   ],
                 ),
