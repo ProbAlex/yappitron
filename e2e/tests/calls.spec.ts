@@ -69,12 +69,12 @@ test.describe('calls', () => {
     await button(alice.page, 'Start video call').click();
     await expectSeen(alice.page, 'Waiting for others to join');
 
-    await expectSeen(bob.page, `${alice.name} is calling`);
+    await expectSeen(bob.page, `Incoming call from ${alice.name}`);
     await shot(bob, 'incoming-call-banner-desktop');
-    await button(bob.page, 'Join').click();
+    await button(bob.page, 'Accept').click();
 
-    await expectSeen(alice.page, 'Encrypted end to end');
-    await expectSeen(bob.page, 'Encrypted end to end');
+    await expectSeen(alice.page, 'End-to-end encrypted');
+    await expectSeen(bob.page, 'End-to-end encrypted');
     // The other person's tile is there, named by username (never a device id).
     await expectTile(alice.page, bob.name, 'microphone', 45_000);
     await expectTile(bob.page, alice.name, 'microphone', 45_000);
@@ -129,8 +129,8 @@ test.describe('calls', () => {
     await control(bob.page, 'Leave call').click();
     await expectSeen(alice.page, 'Waiting for others to join', 20_000);
     await control(alice.page, 'Leave call').click();
-    await expectGone(alice.page, 'Encrypted end to end');
-    await expectGone(bob.page, 'Encrypted end to end');
+    await expectGone(alice.page, 'End-to-end encrypted');
+    await expectGone(bob.page, 'End-to-end encrypted');
   });
 
   test('a call is also readable on a phone-sized screen', async () => {
@@ -142,9 +142,9 @@ test.describe('calls', () => {
     await expect(bob.page.getByText(alice.name).first()).toBeVisible();
     await openChat(alice, bob.name);
     await button(alice.page, 'Start voice call').click();
-    await expectSeen(bob.page, `${alice.name} is calling`);
+    await expectSeen(bob.page, `Incoming call from ${alice.name}`);
     await shot(bob, 'incoming-call-banner-phone');
-    await button(bob.page, 'Join').click();
+    await button(bob.page, 'Accept').click();
     await expectTile(alice.page, bob.name, 'microphone', 45_000);
     await shot(alice, 'call-1to1-phone-alice');
     // Alice can share her screen; Bob is not offered a button that cannot work.
@@ -181,12 +181,12 @@ test.describe('calls', () => {
       // Alice rings the group; both accept from their banner.
       await button(a.page, 'Start voice call').click();
       for (const p of [b, c]) {
-        await expectSeen(p.page, `${a.name} is calling`);
-        await button(p.page, 'Join').click();
+        await expectSeen(p.page, `Incoming call from ${a.name}`);
+        await button(p.page, 'Accept').click();
       }
       // Everyone sees the two others, named by username, in a call that says it is encrypted.
       for (const [p, others] of [[a, [b, c]], [b, [a, c]], [c, [a, b]]] as [Person, Person[]][]) {
-        await expectSeen(p.page, 'Encrypted end to end');
+        await expectSeen(p.page, 'End-to-end encrypted');
         for (const o of others) await expectTile(p.page, o.name, 'microphone', 60_000);
       }
       // Audio flows to each of them from the other two.
@@ -197,7 +197,7 @@ test.describe('calls', () => {
       }
       await shot(a, 'call-group-desktop-alice');
       for (const p of [c, b, a]) await control(p.page, 'Leave call').click();
-      for (const p of [a, b, c]) await expectGone(p.page, 'Encrypted end to end');
+      for (const p of [a, b, c]) await expectGone(p.page, 'End-to-end encrypted');
     } finally {
       await a.ctx.close();
       await b.ctx.close();

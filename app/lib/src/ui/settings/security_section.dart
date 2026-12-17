@@ -10,7 +10,7 @@ import '../devices_screen.dart';
 import '../link_screen.dart';
 import '../strings/settings.dart';
 import '../theme/theme.dart';
-import '../theme/widgets.dart';
+import 'settings_group.dart';
 import 'settings_widgets.dart';
 
 /// Readable waits: "30 seconds", "2 minutes", "1 hour".
@@ -22,8 +22,9 @@ String describeWait(Duration d) {
 }
 
 class SecuritySection extends StatelessWidget {
-  const SecuritySection({super.key, required this.app});
+  const SecuritySection({super.key, required this.app, this.largeTitle});
   final YapApp app;
+  final String? largeTitle;
 
   DeviceSettings get device => app.device;
 
@@ -86,62 +87,84 @@ class SecuritySection extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([app, device]),
       builder: (context, _) {
-        return SettingsList(children: [
-          YapSwitchTile(
-            title: SettingsStrings.lockTitle,
-            subtitle: SettingsStrings.lockHelp,
-            value: device.hasPin,
-            onChanged: (on) => on ? _setPin(context) : _turnOffPin(context),
-          ),
-          if (device.hasPin) ...[
-            YapSettingsTile(
-              title: SettingsStrings.changePin,
-              icon: Icons.password_outlined,
-              onTap: () => _changePin(context),
-            ),
-            ChoiceTile<LockTimeout>(
-              title: SettingsStrings.lockTimeoutTitle,
-              subtitle: SettingsStrings.lockTimeoutHelp,
-              value: device.lockTimeout,
-              options: const [
-                ChoiceOption(LockTimeout.immediately, SettingsStrings.lockNow),
-                ChoiceOption(LockTimeout.oneMinute, SettingsStrings.lock1),
-                ChoiceOption(LockTimeout.fiveMinutes, SettingsStrings.lock5),
-                ChoiceOption(LockTimeout.fifteenMinutes, SettingsStrings.lock15),
+        return SettingsList(largeTitle: largeTitle, children: [
+          SettingsGroup(
+            children: [
+              SettingsSwitchRow(
+                title: SettingsStrings.lockTitle,
+                subtitle: SettingsStrings.lockHelp,
+                icon: Icons.pin_outlined,
+                value: device.hasPin,
+                onChanged: (on) => on ? _setPin(context) : _turnOffPin(context),
+              ),
+              if (device.hasPin) ...[
+                SettingsRow(
+                  title: SettingsStrings.changePin,
+                  icon: Icons.password_outlined,
+                  onTap: () => _changePin(context),
+                ),
+                ChoiceTile<LockTimeout>(
+                  title: SettingsStrings.lockTimeoutTitle,
+                  subtitle: SettingsStrings.lockTimeoutHelp,
+                  icon: Icons.timer_outlined,
+                  value: device.lockTimeout,
+                  options: const [
+                    ChoiceOption(LockTimeout.immediately, SettingsStrings.lockNow),
+                    ChoiceOption(LockTimeout.oneMinute, SettingsStrings.lock1),
+                    ChoiceOption(LockTimeout.fiveMinutes, SettingsStrings.lock5),
+                    ChoiceOption(LockTimeout.fifteenMinutes, SettingsStrings.lock15),
+                  ],
+                  onChanged: (v) => device.setLockTimeout(v),
+                ),
               ],
-              onChanged: (v) => device.setLockTimeout(v),
-            ),
-          ],
-          YapSwitchTile(
-            title: SettingsStrings.hideSwitcherTitle,
-            subtitle: SettingsStrings.hideSwitcherHelp,
-            value: device.hideInSwitcher,
-            onChanged: (v) => device.setHideInSwitcher(v),
+            ],
           ),
-          YapSwitchTile(
-            title: SettingsStrings.noCaptureTitle,
-            subtitle: SettingsStrings.noCaptureHelp,
-            value: device.blockScreenshots,
-            onChanged: (v) => device.setBlockScreenshots(v),
+          SettingsGroup(
+            children: [
+              SettingsSwitchRow(
+                title: SettingsStrings.hideSwitcherTitle,
+                subtitle: SettingsStrings.hideSwitcherHelp,
+                icon: Icons.web_asset_outlined,
+                value: device.hideInSwitcher,
+                onChanged: (v) => device.setHideInSwitcher(v),
+              ),
+              SettingsSwitchRow(
+                title: SettingsStrings.noCaptureTitle,
+                subtitle: SettingsStrings.noCaptureHelp,
+                icon: Icons.screenshot_monitor_outlined,
+                value: device.blockScreenshots,
+                onChanged: (v) => device.setBlockScreenshots(v),
+              ),
+            ],
           ),
-          const YapSectionHeader(title: SettingsStrings.recoveryTitle),
-          YapSettingsTile(
-            title: SettingsStrings.recoveryAction,
-            subtitle: SettingsStrings.recoveryHelp,
-            icon: Icons.key_outlined,
-            onTap: () => _newRecoveryKey(context),
+          SettingsGroup(
+            header: SettingsStrings.recoveryTitle,
+            children: [
+              SettingsRow(
+                title: SettingsStrings.recoveryAction,
+                subtitle: SettingsStrings.recoveryHelp,
+                icon: Icons.key_outlined,
+                onTap: () => _newRecoveryKey(context),
+              ),
+              SettingsRow(
+                title: SettingsStrings.devicesTitle,
+                subtitle: SettingsStrings.devicesHelp,
+                icon: Icons.devices_outlined,
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DevicesScreen(app: app))),
+              ),
+            ],
           ),
-          YapSettingsTile(
-            title: SettingsStrings.devicesTitle,
-            subtitle: SettingsStrings.devicesHelp,
-            icon: Icons.devices_outlined,
-            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DevicesScreen(app: app))),
-          ),
-          YapSettingsTile(
-            title: SettingsStrings.signOutTitle,
-            subtitle: SettingsStrings.signOutHelp,
-            icon: Icons.logout,
-            onTap: () => _signOut(context),
+          SettingsGroup(
+            destructive: true,
+            footer: SettingsStrings.signOutHelp,
+            children: [
+              SettingsRow(
+                title: SettingsStrings.signOutTitle,
+                icon: Icons.logout,
+                destructive: true,
+                onTap: () => _signOut(context),
+              ),
+            ],
           ),
         ]);
       },

@@ -7,12 +7,13 @@ import '../../state/app_state.dart';
 import '../../state/settings.dart';
 import '../strings/settings.dart';
 import '../theme/theme.dart';
-import '../theme/widgets.dart';
+import 'settings_group.dart';
 import 'settings_widgets.dart';
 
 class PrivacySection extends StatefulWidget {
-  const PrivacySection({super.key, required this.app});
+  const PrivacySection({super.key, required this.app, this.largeTitle});
   final YapApp app;
+  final String? largeTitle;
 
   @override
   State<PrivacySection> createState() => _PrivacySectionState();
@@ -154,80 +155,98 @@ class _PrivacySectionState extends State<PrivacySection> {
       builder: (context, _) {
         final s = app.settings;
         final ready = !_loading && _requests != null && _groups != null;
-        return SettingsList(children: [
-          ChoiceTile<Audience>(
-            title: SettingsStrings.requestsTitle,
-            subtitle: SettingsStrings.requestsHelp,
-            value: _requests ?? Audience.everyone,
-            enabled: ready,
-            options: const [
-              ChoiceOption(Audience.everyone, SettingsStrings.requestsEveryone, SettingsStrings.requestsEveryoneHelp),
-              ChoiceOption(Audience.nobody, SettingsStrings.requestsNobody, SettingsStrings.requestsNobodyHelp),
-            ],
-            onChanged: (v) => _setAudience(requests: v),
-          ),
-          ChoiceTile<Audience>(
-            title: SettingsStrings.groupsTitle,
-            subtitle: SettingsStrings.groupsHelp,
-            value: _groups ?? Audience.everyone,
-            enabled: ready,
-            options: const [
-              ChoiceOption(Audience.everyone, SettingsStrings.requestsEveryone, SettingsStrings.requestsEveryoneHelp),
-              ChoiceOption(Audience.nobody, SettingsStrings.requestsNobody, SettingsStrings.requestsNobodyHelp),
-            ],
-            onChanged: (v) => _setAudience(groups: v),
-          ),
-          ChoiceTile<TypingMode>(
-            title: SettingsStrings.typingTitle,
-            subtitle: SettingsStrings.typingHelp,
-            value: s.typingMode,
-            options: const [
-              ChoiceOption(TypingMode.preview, SettingsStrings.typingPreview, SettingsStrings.typingPreviewHelp),
-              ChoiceOption(TypingMode.indicator, SettingsStrings.typingIndicator, SettingsStrings.typingIndicatorHelp),
-              ChoiceOption(TypingMode.off, SettingsStrings.typingOff, SettingsStrings.typingOffHelp),
-            ],
-            onChanged: (v) => app.updateSettings((x) => x.typingMode = v),
-          ),
-          YapSwitchTile(
-            title: SettingsStrings.deliveredTitle,
-            subtitle: SettingsStrings.deliveredHelp,
-            value: s.sendDelivered,
-            onChanged: (v) => app.updateSettings((x) => x.sendDelivered = v),
-          ),
-          YapSwitchTile(
-            title: SettingsStrings.readTitle,
-            subtitle: SettingsStrings.readHelp,
-            value: s.sendRead,
-            onChanged: (v) => app.updateSettings((x) => x.sendRead = v),
-          ),
-          YapSwitchTile(
-            title: SettingsStrings.previewsTitle,
-            subtitle: SettingsStrings.previewsHelp,
-            value: s.linkPreviews,
-            onChanged: _setPreviews,
-          ),
-          const YapSectionHeader(title: SettingsStrings.blockedTitle),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(YapSpace.lg, 0, YapSpace.lg, YapSpace.sm),
-            child: Text(SettingsStrings.blockedHelp, style: Theme.of(context).textTheme.bodySmall),
-          ),
-          if (app.blockedUsers.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: YapSpace.lg, vertical: YapSpace.sm),
-              child: Text(SettingsStrings.blockedNone, style: TextStyle(color: context.yap.textMuted)),
-            ),
-          for (final name in app.blockedUsers)
-            ListTile(
-              title: Text(name),
-              trailing: TextButton(
-                onPressed: () => _unblock(name),
-                child: Text('${SettingsStrings.unblock} $name', overflow: TextOverflow.ellipsis),
+        return SettingsList(largeTitle: widget.largeTitle, children: [
+          SettingsGroup(
+            children: [
+              ChoiceTile<Audience>(
+                title: SettingsStrings.requestsTitle,
+                subtitle: SettingsStrings.requestsHelp,
+                icon: Icons.person_add_alt_outlined,
+                value: _requests ?? Audience.everyone,
+                enabled: ready,
+                options: const [
+                  ChoiceOption(Audience.everyone, SettingsStrings.requestsEveryone, SettingsStrings.requestsEveryoneHelp),
+                  ChoiceOption(Audience.nobody, SettingsStrings.requestsNobody, SettingsStrings.requestsNobodyHelp),
+                ],
+                onChanged: (v) => _setAudience(requests: v),
               ),
-            ),
-          YapSettingsTile(
-            title: SettingsStrings.blockAdd,
-            icon: Icons.block,
-            onTap: _block,
+              ChoiceTile<Audience>(
+                title: SettingsStrings.groupsTitle,
+                subtitle: SettingsStrings.groupsHelp,
+                icon: Icons.groups_outlined,
+                value: _groups ?? Audience.everyone,
+                enabled: ready,
+                options: const [
+                  ChoiceOption(Audience.everyone, SettingsStrings.requestsEveryone, SettingsStrings.requestsEveryoneHelp),
+                  ChoiceOption(Audience.nobody, SettingsStrings.requestsNobody, SettingsStrings.requestsNobodyHelp),
+                ],
+                onChanged: (v) => _setAudience(groups: v),
+              ),
+            ],
+          ),
+          SettingsGroup(
+            children: [
+              ChoiceTile<TypingMode>(
+                title: SettingsStrings.typingTitle,
+                subtitle: SettingsStrings.typingHelp,
+                icon: Icons.keyboard_outlined,
+                value: s.typingMode,
+                options: const [
+                  ChoiceOption(TypingMode.preview, SettingsStrings.typingPreview, SettingsStrings.typingPreviewHelp),
+                  ChoiceOption(TypingMode.indicator, SettingsStrings.typingIndicator, SettingsStrings.typingIndicatorHelp),
+                  ChoiceOption(TypingMode.off, SettingsStrings.typingOff, SettingsStrings.typingOffHelp),
+                ],
+                onChanged: (v) => app.updateSettings((x) => x.typingMode = v),
+              ),
+              SettingsSwitchRow(
+                title: SettingsStrings.deliveredTitle,
+                subtitle: SettingsStrings.deliveredHelp,
+                icon: Icons.done_all,
+                value: s.sendDelivered,
+                onChanged: (v) => app.updateSettings((x) => x.sendDelivered = v),
+              ),
+              SettingsSwitchRow(
+                title: SettingsStrings.readTitle,
+                subtitle: SettingsStrings.readHelp,
+                icon: Icons.visibility_outlined,
+                value: s.sendRead,
+                onChanged: (v) => app.updateSettings((x) => x.sendRead = v),
+              ),
+            ],
+          ),
+          SettingsGroup(
+            children: [
+              SettingsSwitchRow(
+                title: SettingsStrings.previewsTitle,
+                subtitle: SettingsStrings.previewsHelp,
+                icon: Icons.link,
+                value: s.linkPreviews,
+                onChanged: _setPreviews,
+              ),
+            ],
+          ),
+          SettingsGroup(
+            header: SettingsStrings.blockedTitle,
+            footer: SettingsStrings.blockedHelp,
+            children: [
+              if (app.blockedUsers.isEmpty)
+                SettingsRow(title: SettingsStrings.blockedNone),
+              for (final name in app.blockedUsers)
+                SettingsRow(
+                  title: name,
+                  icon: Icons.person_outline,
+                  tone: SettingsTone.muted,
+                  trailing: TextButton(
+                    onPressed: () => _unblock(name),
+                    child: Text('${SettingsStrings.unblock} $name', overflow: TextOverflow.ellipsis),
+                  ),
+                ),
+              SettingsRow(
+                title: SettingsStrings.blockAdd,
+                icon: Icons.block,
+                onTap: _block,
+              ),
+            ],
           ),
         ]);
       },
