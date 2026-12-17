@@ -35,9 +35,60 @@ accepts a message request, the sender may upload at most 5 files; nothing can be
 declined conversation. Only joined members can upload, members can download, and only the
 uploader can delete. An unknown file and a file you may not see give the same answer.
 
-**Display.** Photos show inline (up to 10 MB load automatically; larger ones wait for a tap).
-Other files, including videos, show as a tile and are saved to the device on tap. Inline video
-playback is not built yet.
+**Display.** Each attachment is shown by its kind, which is decided from its **file name** (the
+last extension), never from the sender's claimed type alone. `evil.md.exe` is an executable and
+is shown as a file. The sender's type only helps for names with no extension at all, and then
+only for images, video and `text/*`. Everything is checked against its bytes before it is shown.
+
+| Kind | How it is shown |
+|---|---|
+| Photo (png, jpg, gif, webp, bmp, avif, heic) | Inline. Single photo, or a grid. Tap opens a viewer. |
+| Video (mp4, m4v, webm, mov, mkv, avi, ogv) | Inline player with a poster frame. Plays only when asked. |
+| Markdown (`.md`, `.markdown`) | A preview card with a scrolling pane, and a full-screen reader. |
+| Text (txt, log, json, csv, code and config names) | Monospace preview in the same kind of card. |
+| Anything else (including SVG, PDF, audio, archives) | A file card: icon, name, size. Tap saves it. |
+
+Files of up to 10 MB that are photos load by themselves; larger ones wait for a tap, as before.
+Text and Markdown files up to 1 MB load by themselves (their preview needs the whole file).
+
+**Photos.** The frame is reserved from the stored width and height before the bytes arrive, so the
+list does not jump. A single photo is at most `min(75% of the chat column, 420 dp)` wide, is never
+drawn larger than its own pixel size, and is capped at 520 dp tall (the width gives way, the
+picture is not cropped). Without a stored size the frame is 4:3. Two photos sit side by side,
+three are one large and two small, four or more are a 2x2 grid, and a fifth or sixth photo shows
+as a "+N" count on the fourth tile. A message can carry several photos at once (the picker allows several files); they go out as
+one message and show as the grid. Photos are decoded at the size they are drawn (times the
+screen density), so a huge original does not cost its full size in memory on screen. The viewer
+decodes at about twice the screen width.
+
+**Viewer.** Full screen. Pinch to zoom, double-tap to zoom in around the tapped point (double-tap
+again to return), swipe to move between the photos of the message (arrow keys and buttons on a wide
+window). When a photo is zoomed in, swiping pans it instead of turning the page. Save and close are
+in the top bar; Escape closes.
+
+**Video.** Nothing plays by itself, and nothing plays with sound until the person taps play. The
+frame is 16:9 until the video is known. Controls: play and pause, a seek bar with the time, mute,
+and full screen (the same controller, in a full-screen dialog). The decrypted bytes are kept only
+while the video is loaded: on the web they become a `Blob` read through a `blob:` URL (revoked on
+release); on the phone and desktop platforms that play inline they are written to a temporary
+folder that is deleted when the video is released. Names from messages are reduced to their last
+path part before they touch the disk.
+
+**Text and Markdown.** The first 200 KB of a file is shown, and the card says so when the file is
+longer. A file is shown as text only if its bytes are text: a NUL byte, or bytes that are not
+valid UTF-8, means it is shown as a plain file. The cut never splits a character. JSON is
+pretty-printed when the whole file is shown and parses. Plain text is selectable and scrolls
+sideways for long lines. Monospace text uses Liberation Mono (SIL Open Font License), bundled with
+the app, so the web build never fetches a font from elsewhere. Markdown uses GitHub-style rules: headings, lists, task lists, code
+blocks (monospace, scroll sideways), tables, block quotes, and links. A link opens only after the
+confirmation sheet shows its real address, and only if it is a web address (http or https, no
+credentials). Pictures inside Markdown are never fetched: they show as a placeholder with the
+host name, so the other site cannot learn who is reading. A Markdown card is at most 320 dp tall on a
+phone and 420 dp on a wide window, with a soft fade at its bottom when more is below. A short
+plain-text file gets a card only as tall as its lines.
+
+**Files.** Icon by kind, the name (shortened in the middle when it does not fit, so the extension
+stays visible), the size, and a tap to save.
 
 ## Links
 
@@ -62,10 +113,46 @@ playback is not built yet.
   previews per 10 minutes per account. Tests cover each of these, including that the real
   fetcher refuses a live server on localhost and the LAN address of the NAS.
 - Preview text is displayed as text, never interpreted as markup.
+- **Display.** A link in a message is tappable and its domain is bold, so the place it goes is
+  easy to see. A card (picture, site name with a globe icon, title on at most two lines, one line
+  of description) is shown as its own block under the text, on the same side as the message. Tap
+  opens the link after the confirmation. Long press copies the link. While the sender's app is
+  building a card, a small chip above the composer shows the site, with a button to send the
+  message without the card. Pictures in cards are the encrypted copies on our server, shown at
+  their own size, so nothing is fetched from the linked site.
+
+## Platform support
+
+| Platform | Photos, Markdown, text, files | Video |
+|---|---|---|
+| Web (tested in Chromium) | yes | inline, from a `blob:` URL |
+| Android, iOS, macOS | yes (code written, not built on the dev machine) | inline, through `video_player` |
+| Linux, Windows | yes | **not inline.** `video_player` has no implementation there, so the play button saves the video to a temporary file and opens it in the system's video player. The file stays in the temporary folder until the system clears it. |
+
+Limitation on Linux and Windows: the video card looks the same, but the video plays in another
+program, not in the chat.
+
+Verified on the dev machine: the web build, in Chromium at phone 390x844 and desktop 1280x800
+(end-to-end spec and screenshots), and the unit and widget tests (Dart VM, no browser). The Linux
+desktop build was not run. Android, iOS, macOS and Windows are written but not built here.
+
+## Tests
+
+- `app/test/media/`: classification (including `evil.md.exe`), text preview truncation and the
+  binary guard, image frame maths at several widths, grid layouts for 1 to 6 photos, middle
+  shortening of names, the Markdown pane's height cap and scrolling, link card and its tap and
+  copy behaviour.
+- `e2e/tests/media.spec.ts`: Alice sends a photo, a video, a Markdown file, a text file and a
+  message with a link (her previews are on, and the page is served from a loopback test server);
+  Bob sees each one through the accessibility tree, plays the video, and screenshots are saved to
+  `e2e/screenshots/` (git-ignored) at 390x844 and 1280x800. The test fixtures are in
+  `e2e/fixtures/`. The WebM was recorded from a canvas in Chromium (no ffmpeg with the needed
+  input formats is installed here).
 
 ## Not built yet
 
-Inline video/audio playback, image thumbnails in the message (large photos load in full),
-streaming upload/download for very large files (the file format already supports it), drag and
-drop and paste, voice messages, caption editing, deleting a sent file from the chat, cleanup of
-files whose message failed to send after a crash, and deleting files when an account is removed.
+Inline audio playback, image thumbnails in the message (the full photo is downloaded and then
+decoded at the displayed size), streaming upload/download for very large files (the file format
+already supports it), drag and drop and paste, voice messages, caption editing, deleting a sent
+file from the chat, cleanup of files whose message failed to send after a crash, and deleting
+files when an account is removed.

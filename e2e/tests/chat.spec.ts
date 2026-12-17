@@ -196,7 +196,9 @@ test('a photo and a file are sent through the browser, shown inline / downloadab
 
   // Bob saves the file: what he downloads is exactly what Alice picked.
   const download = bob.page.waitForEvent('download');
-  await bob.page.getByRole('button', { name: new RegExp(`File notes.txt, ${note.length} B`) }).click();
+  // A text file is shown as a preview; its save button is the way to the file itself.
+  await expect(bob.page.getByLabel('Text file notes.txt')).toBeVisible();
+  await bob.page.getByRole('button', { name: 'Save file' }).last().click();
   const saved = await download;
   expect(saved.suggestedFilename()).toBe('notes.txt');
   const path = await saved.path();

@@ -1,0 +1,394 @@
+import 'dart:math' as math;
+// Markdown and text files: a preview in a card with a maximum height that scrolls inside it,
+// and a full-screen reader. Only the first part of a long file is shown. A file whose bytes
+// are not text is shown as a plain file instead.
+
+import 'dart:typed_data';
+
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:markdown/markdown.dart' show ExtensionSet;
+import 'package:material_ui/material_ui.dart';
+
+import '../../state/links.dart';
+import '../../state/models.dart';
+import '../../state/mime.dart';
+import '../strings/media.dart';
+import 'classify.dart';
+import 'file_card.dart';
+import 'links.dart';
+import 'media_host.dart';
+
+/// Pane height in the chat: a little taller on a wide window.
+double previewHeight(double windowWidth) => windowWidth >= 700 ? 420 : 320;
+
+class DocumentCard extends StatefulWidget {
+  const DocumentCard({super.key, required this.host, required this.attachment, required this.maxWidth, required this.markdown});
+  final MediaHost host;
+  final Attachment attachment;
+  final double maxWidth;
+
+  /// Render as Markdown (otherwise monospace text).
+  final bool markdown;
+
+  @override
+  State<DocumentCard> createState() => _DocumentCardState();
+}
+
+class _DocumentCardState extends State<DocumentCard> {
+  Future<TextPreview?>? _future;
+
+  Attachment get a => widget.attachment;
+
+  @override
+  void initState() {
+    super.initState();
+    if (a.size <= kAutoLoadTextBytes) _future = _read();
+  }
+
+  Future<TextPreview?> _read() async {
+    final Uint8List bytes = await widget.host.load(a);
+    return textPreview(bytes, name: a.name);
+  }
+
+  void _load() => setState(() => _future = _read());
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final future = _future;
+    if (future == null) {
+      return _frame(
+        context,
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: TextButton.icon(
+              onPressed: _load,
+              icon: const Icon(Icons.article_outlined),
+              label: Text(MediaStrings.loadText(formatBytes(a.size))),
+            ),
+          ),
+        ),
+      );
+    }
+    return FutureBuilder<TextPreview?>(
+      future: future,
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return _frame(
+            context,
+            child: const Center(child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))),
+          );
+        }
+        final preview = snap.data;
+        if (snap.hasError || preview == null) {
+          // Not text after all (or unreadable): show it as a file.
+          return FileCard(host: widget.host, attachment: a, width: widget.maxWidth);
+        }
+        return _frame(
+          context,
+          height: _paneHeight(context, preview),
+          child: _Scrolling(
+            child: DocumentBody(preview: preview, markdown: widget.markdown),
+          ),
+          footer: preview.truncated ? MediaStrings.showingFirstPart : null,
+          onOpen: () => _openReader(context, preview),
+          scheme: scheme,
+        );
+      },
+    );
+  }
+
+  Widget _frame(BuildContext context, {required Widget child, double? height, String? footer, VoidCallback? onOpen, ColorScheme? scheme}) {
+    final s = scheme ?? Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return Semantics(
+      container: true,
+      label: widget.markdown ? MediaStrings.markdownLabel(a.name) : MediaStrings.textLabel(a.name),
+      child: SizedBox(
+        width: widget.maxWidth,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: s.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: s.outlineVariant),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+                  child: Row(
+                    children: [
+                      Icon(widget.markdown ? Icons.article_outlined : Icons.description_outlined, size: 18, color: s.onSurfaceVariant),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.labelLarge),
+                      ),
+                      if (onOpen != null) TextButton(onPressed: onOpen, child: const Text(MediaStrings.open)),
+                      IconButton(
+                        tooltip: MediaStrings.saveFile,
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.download, size: 20),
+                        onPressed: () => widget.host.save(context, a),
+                      ),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: s.outlineVariant),
+                if (height != null) SizedBox(height: height, child: child) else Padding(padding: const EdgeInsets.all(4), child: child),
+                if (footer != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+                    child: Text(footer, style: text.labelSmall?.copyWith(color: s.onSurfaceVariant)),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Plain text does not wrap, so its height is its line count. A short file gets a short card;
+  /// Markdown (whose height depends on its layout) gets the full pane.
+  double _paneHeight(BuildContext context, TextPreview preview) {
+    final max = previewHeight(MediaQuery.sizeOf(context).width);
+    if (widget.markdown) return max;
+    const lineHeight = 13 * 1.35;
+    const padding = 28.0;
+    final lines = '\n'.allMatches(preview.text).length + 1;
+    return math.min(max, lines * lineHeight + padding);
+  }
+
+  void _openReader(BuildContext context, TextPreview preview) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => Dialog.fullscreen(
+        child: Scaffold(
+          appBar: AppBar(
+            title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            actions: [
+              IconButton(tooltip: MediaStrings.saveFile, icon: const Icon(Icons.download), onPressed: () => widget.host.save(context, a)),
+              IconButton(tooltip: MediaStrings.closeViewer, icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
+            ],
+          ),
+          body: SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _ReaderBody(preview: preview, markdown: widget.markdown),
+                  if (preview.truncated)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Text(MediaStrings.showingFirstPart, style: Theme.of(context).textTheme.labelSmall),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The text of a document. Markdown links open through the link confirmation, after a check
+/// that they are web addresses. Pictures are never loaded.
+class DocumentBody extends StatelessWidget {
+  const DocumentBody({super.key, required this.preview, required this.markdown});
+  final TextPreview preview;
+  final bool markdown;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!markdown) {
+      return _PlainText(text: preview.text);
+    }
+    return _MarkdownText(text: preview.text);
+  }
+}
+
+class _ReaderBody extends StatelessWidget {
+  const _ReaderBody({required this.preview, required this.markdown});
+  final TextPreview preview;
+  final bool markdown;
+
+  @override
+  Widget build(BuildContext context) => markdown ? _MarkdownText(text: preview.text) : _PlainText(text: preview.text);
+}
+
+/// Plain text: monospace, selectable, long lines scroll sideways.
+class _PlainText extends StatelessWidget {
+  const _PlainText({required this.text});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.all(12),
+      // SelectionArea keeps the text selectable and readable by screen readers (a SelectableText
+      // shows up as an empty text field to them). No wrapping: long lines scroll sideways.
+      child: SelectionArea(
+        child: Text(
+          text,
+          style: TextStyle(fontFamily: 'YapMono', fontSize: 13, height: 1.35, color: Theme.of(context).colorScheme.onSurface),
+        ),
+      ),
+    );
+  }
+}
+
+class _MarkdownText extends StatelessWidget {
+  const _MarkdownText({required this.text});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: MarkdownBody(
+        data: text,
+        selectable: false,
+        extensionSet: ExtensionSet.gitHubWeb,
+        styleSheet: _sheet(context),
+        onTapLink: (_, href, _) {
+          final url = href == null ? null : validWebLink(href);
+          if (url != null) openLink(context, url);
+        },
+        imageBuilder: (uri, title, alt) => _PictureNotLoaded(uri: uri),
+      ),
+    );
+  }
+}
+
+/// Markdown styling from the app's colours. Built from [DefaultTextStyle] rather than the theme
+/// object, so it works with the design library the rest of the app uses.
+MarkdownStyleSheet _sheet(BuildContext context) {
+  final scheme = Theme.of(context).colorScheme;
+  final base = DefaultTextStyle.of(context).style.copyWith(fontSize: 15, height: 1.45, color: scheme.onSurface);
+  TextStyle heading(double size) => base.copyWith(fontSize: size, fontWeight: FontWeight.w700, height: 1.25);
+  final code = TextStyle(fontFamily: 'YapMono', fontSize: 13, color: scheme.onSurface);
+  return MarkdownStyleSheet(
+    p: base,
+    pPadding: const EdgeInsets.only(bottom: 6),
+    h1: heading(22),
+    h2: heading(19),
+    h3: heading(17),
+    h4: heading(15),
+    h5: heading(15),
+    h6: heading(14),
+    a: TextStyle(color: scheme.primary, decoration: TextDecoration.underline, decorationColor: scheme.primary),
+    strong: const TextStyle(fontWeight: FontWeight.w700),
+    em: const TextStyle(fontStyle: FontStyle.italic),
+    del: const TextStyle(decoration: TextDecoration.lineThrough),
+    code: code,
+    codeblockPadding: const EdgeInsets.all(10),
+    codeblockDecoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(8)),
+    blockquote: base.copyWith(color: scheme.onSurfaceVariant),
+    blockquotePadding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+    blockquoteDecoration: BoxDecoration(
+      border: Border(left: BorderSide(color: scheme.outline, width: 3)),
+    ),
+    listBullet: base,
+    tableBorder: TableBorder.all(color: scheme.outlineVariant),
+    tableCellsPadding: const EdgeInsets.all(6),
+    tableHead: base.copyWith(fontWeight: FontWeight.w700),
+    tableBody: base,
+  );
+}
+
+/// A picture inside a document: shown as a placeholder, never fetched (that would tell the
+/// other site who is reading).
+class _PictureNotLoaded extends StatelessWidget {
+  const _PictureNotLoaded({required this.uri});
+  final Uri uri;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final host = uri.host.isEmpty ? '' : uri.host;
+    final web = validWebLink(uri.toString());
+    return Semantics(
+      button: web != null,
+      label: MediaStrings.pictureFrom(host),
+      child: InkWell(
+        onTap: web == null ? null : () => openLink(context, web),
+        child: Container(
+          margin: const EdgeInsets.symmetric(vertical: 4),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(8)),
+          child: Row(
+            children: [
+              Icon(Icons.image_not_supported_outlined, size: 20, color: scheme.onSurfaceVariant),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  host.isEmpty ? MediaStrings.pictureNotLoaded : '${MediaStrings.pictureFrom(host)}. ${MediaStrings.pictureNotLoaded}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Scrolls its child vertically. A soft fade at the bottom shows that more is below.
+class _Scrolling extends StatefulWidget {
+  const _Scrolling({required this.child});
+  final Widget child;
+
+  @override
+  State<_Scrolling> createState() => _ScrollingState();
+}
+
+class _ScrollingState extends State<_Scrolling> {
+  bool _more = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Stack(
+      children: [
+        NotificationListener<Notification>(
+          onNotification: (n) {
+            if (n is ScrollMetricsNotification || n is ScrollNotification) {
+              final m = n is ScrollMetricsNotification ? n.metrics : (n as ScrollNotification).metrics;
+              final more = m.pixels < m.maxScrollExtent - 2;
+              if (more != _more) setState(() => _more = more);
+            }
+            return false;
+          },
+          child: SingleChildScrollView(child: widget.child),
+        ),
+        if (_more)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 28,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [scheme.surfaceContainerHigh.withValues(alpha: 0), scheme.surfaceContainerHigh],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}

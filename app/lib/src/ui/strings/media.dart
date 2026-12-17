@@ -1,0 +1,53 @@
+// Every user-visible string of the media widgets: photos, videos, files, links and previews.
+// Plain, short, warm. Keep it that way when editing.
+
+abstract final class MediaStrings {
+  // Photos
+  static String photoLabel(String name) => 'Photo $name';
+  static String loadPhoto(String size) => 'Load photo ($size)';
+  static const couldNotLoadPhoto = 'Could not load this photo';
+  static const tryAgain = 'Try again';
+  static const closeViewer = 'Close';
+  static const savePhoto = 'Save';
+  static const previousPhoto = 'Previous photo';
+  static const nextPhoto = 'Next photo';
+  static String photoCount(int shown, int total) => '$shown of $total';
+
+  // Links
+  static String linkPreview(String title) => 'Link preview: $title';
+  static String openLinkTitle(String host) => 'Open $host?';
+  static const openLinkBody = 'This link goes to:';
+  static const cancel = 'Cancel';
+  static String openHost(String host) => 'Open $host';
+  static const linkCopied = 'Link copied';
+  static const copyLinkHint = 'Long press to copy the link';
+  static String buildingPreview(String host) => 'Building a preview of $host';
+  static const sendWithoutPreview = 'Send without a preview';
+  static const pictureNotLoaded = 'Pictures from other sites are not loaded here, to keep your address private.';
+  static String pictureFrom(String host) => 'Picture from $host';
+
+  // Videos
+  static String videoLabel(String name) => 'Video $name';
+  static const playVideo = 'Play';
+  static const pauseVideo = 'Pause';
+  static const mute = 'Mute';
+  static const unmute = 'Unmute';
+  static const fullScreen = 'Full screen';
+  static const exitFullScreen = 'Exit full screen';
+  static const seekVideo = 'Position';
+  static const videoCouldNotPlay = 'This video could not be played here. You can save it and open it on your device.';
+  static const videoOpensOutside = 'Opens in your video player';
+  static const videoOpened = 'Opened in your video player';
+
+  // Text and markdown
+  static String textLabel(String name) => 'Text file $name';
+  static String markdownLabel(String name) => 'Markdown document $name';
+  static String loadText(String size) => 'Load preview ($size)';
+  static const showingFirstPart = 'Showing the first 200 KB. Save the file to see all of it.';
+  static const open = 'Open';
+
+  // Files
+  static String fileLabel(String name, String size) => 'File $name, $size. Save';
+  static const saveFile = 'Save file';
+  static const couldNotSave = 'Could not save the file';
+}

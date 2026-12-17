@@ -14,8 +14,19 @@ extension YapAppMessaging on YapApp {
     if (!linkPreviews) return const [];
     final urls = extractUrls(text);
     if (urls.isEmpty) return const [];
+    // The composer shows the card as "being built" and can cancel it (the message then goes
+    // out without a card).
+    final skipped = Completer<void>();
+    pendingPreview.value = PendingPreview(
+      url: urls.first.toString(),
+      skip: () {
+        if (!skipped.isCompleted) skipped.complete();
+      },
+    );
     try {
-      final p = await api.linkPreview(urls.first.toString()).timeout(const Duration(seconds: 5));
+      final fetched = api.linkPreview(urls.first.toString()).timeout(const Duration(seconds: 5));
+      final LinkPreviewDto? p = await Future.any<LinkPreviewDto?>([fetched, skipped.future.then((_) => null)]);
+      if (p == null) return const [];
       Attachment? image;
       final bytes = p.imageBytes;
       if (bytes != null && p.imageMime != null) {
@@ -29,6 +40,8 @@ extension YapAppMessaging on YapApp {
       return [LinkPreview(url: urls.first.toString(), title: p.title, description: p.description, site: p.site, image: image)];
     } catch (_) {
       return const [];
+    } finally {
+      pendingPreview.value = null;
     }
   }
 

@@ -159,6 +159,9 @@ class YapApp extends ChangeNotifier {
   /// Accounts this person has blocked (fetched from the server; see app_state_settings.dart).
   List<String> blockedUsers = const [];
 
+  /// The link preview being fetched for the message being sent, if any (shown by the composer).
+  final pendingPreview = ValueNotifier<PendingPreview?>(null);
+
   /// Conversations with an upload in progress.
   final Set<String> busy = {};
 
@@ -216,6 +219,7 @@ class YapApp extends ChangeNotifier {
     }
     _rt?.close();
     api.close();
+    pendingPreview.dispose();
     super.dispose();
   }
 }

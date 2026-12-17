@@ -1,22 +1,24 @@
-// Showing and sending files, and tappable links with preview cards, inside chat bubbles.
-
-import 'dart:async';
-import 'dart:typed_data';
+// Choosing, sending and saving files, and the glue that shows each attachment of a message with
+// the widget for its kind (see ui/media/).
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../api/api_client.dart';
 import '../state/app_state.dart';
 import '../state/image_size.dart';
-import '../state/links.dart';
 import '../state/mime.dart';
 import '../state/models.dart';
+import 'media/classify.dart';
+import 'media/document_card.dart';
+import 'media/file_card.dart';
+import 'media/image_tile.dart';
+import 'media/media_host.dart';
+import 'media/video_card.dart';
+import 'strings/media.dart';
 
-/// Images up to this size load by themselves; bigger ones wait for a tap (data and memory).
-const _autoLoadImageBytes = 10 * 1024 * 1024;
+/// Images up to this size are read to find their dimensions when they are chosen.
+const _measureImageBytes = 10 * 1024 * 1024;
 
 // ---------------------------------------------------------------- picking
 
@@ -32,7 +34,7 @@ Future<List<OutgoingFile>> pickOutgoingFiles() async {
     final bytes = await f.readAsBytes();
     final mime = mimeForName(f.name);
     int? w, h;
-    if (mime.startsWith('image/') && mime != 'image/svg+xml' && bytes.length <= _autoLoadImageBytes) {
+    if (mime.startsWith('image/') && mime != 'image/svg+xml' && bytes.length <= _measureImageBytes) {
       final size = await imageSize(bytes);
       w = size?.$1;
       h = size?.$2;
@@ -59,7 +61,7 @@ Future<String?> confirmSend(BuildContext context, List<OutgoingFile> files, Stri
               ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                leading: Icon(_iconFor(f.mime)),
+                leading: Icon(fileIcon(f.name, f.mime)),
                 title: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text(formatBytes(f.bytes.length)),
               ),
@@ -82,14 +84,6 @@ Future<String?> confirmSend(BuildContext context, List<OutgoingFile> files, Stri
   );
 }
 
-IconData _iconFor(String mime) {
-  if (mime.startsWith('image/')) return Icons.image_outlined;
-  if (mime.startsWith('video/')) return Icons.movie_outlined;
-  if (mime.startsWith('audio/')) return Icons.audiotrack_outlined;
-  if (mime == 'application/pdf') return Icons.picture_as_pdf_outlined;
-  return Icons.insert_drive_file_outlined;
-}
-
 // ---------------------------------------------------------------- saving
 
 Future<void> saveAttachment(BuildContext context, YapApp app, Attachment a) async {
@@ -100,308 +94,52 @@ Future<void> saveAttachment(BuildContext context, YapApp app, Attachment a) asyn
   } on ApiException catch (e) {
     messenger.showSnackBar(SnackBar(content: Text(e.message)));
   } catch (_) {
-    messenger.showSnackBar(const SnackBar(content: Text('Could not save the file')));
+    messenger.showSnackBar(const SnackBar(content: Text(MediaStrings.couldNotSave)));
   }
 }
+
+/// What the media widgets use to load and save attachments of [app].
+MediaHost mediaHostFor(YapApp app) => MediaHost(load: app.loadAttachment, save: (context, a) => saveAttachment(context, app, a));
 
 // ---------------------------------------------------------------- display
 
-/// All attachments of one message.
-class AttachmentList extends StatelessWidget {
-  const AttachmentList({super.key, required this.app, required this.attachments});
-  final YapApp app;
+/// All attachments of one message: photos as one image or a grid, then each other file with
+/// the widget for its kind. [width] is the width media may take in the chat column.
+class AttachmentGroup extends StatelessWidget {
+  const AttachmentGroup({super.key, required this.host, required this.attachments, required this.width, required this.mine});
+  final MediaHost host;
   final List<Attachment> attachments;
+  final double width;
 
-  @override
-  Widget build(BuildContext context) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final a in attachments)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: a.kind == AttachmentKind.image
-                  ? ImageAttachment(app: app, attachment: a)
-                  : FileAttachment(app: app, attachment: a),
-            ),
-        ],
-      );
-}
-
-class ImageAttachment extends StatefulWidget {
-  const ImageAttachment({super.key, required this.app, required this.attachment, this.maxHeight = 320});
-  final YapApp app;
-  final Attachment attachment;
-  final double maxHeight;
-
-  @override
-  State<ImageAttachment> createState() => _ImageAttachmentState();
-}
-
-class _ImageAttachmentState extends State<ImageAttachment> {
-  Future<Uint8List>? _bytes;
-
-  Attachment get a => widget.attachment;
-
-  @override
-  void initState() {
-    super.initState();
-    if (a.size <= _autoLoadImageBytes) _load();
-  }
-
-  void _load() => setState(() => _bytes = widget.app.loadAttachment(a));
+  /// Written by this account: the items line up with the right-hand edge of the chat.
+  final bool mine;
 
   @override
   Widget build(BuildContext context) {
-    final ratio = (a.width != null && a.height != null && a.height! > 0) ? a.width! / a.height! : 4 / 3;
-    final scheme = Theme.of(context).colorScheme;
-    Widget placeholder(Widget child) => Container(color: scheme.surfaceContainerHigh, alignment: Alignment.center, child: child);
-    final future = _bytes;
-    final Widget content;
-    if (future == null) {
-      content = placeholder(TextButton.icon(
-        onPressed: _load,
-        icon: const Icon(Icons.download),
-        label: Text('Load image (${formatBytes(a.size)})'),
-      ));
-    } else {
-      content = FutureBuilder<Uint8List>(
-        future: future,
-        builder: (context, snap) {
-          if (snap.hasError) {
-            final msg = snap.error is ApiException ? (snap.error as ApiException).message : 'Could not load the image';
-            return placeholder(Padding(
-              padding: const EdgeInsets.all(8),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Text(msg, textAlign: TextAlign.center),
-                TextButton(onPressed: _load, child: const Text('Try again')),
-              ]),
-            ));
-          }
-          final bytes = snap.data;
-          if (bytes == null) return placeholder(const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)));
-          return GestureDetector(
-            onTap: () => showImageViewer(context, widget.app, a, bytes),
-            child: Semantics(
-              label: 'Photo ${a.name}',
-              image: true,
-              child: Image.memory(
-                bytes,
-                fit: BoxFit.cover,
-                cacheWidth: 960,
-                gaplessPlayback: true,
-                errorBuilder: (context, _, _) => placeholder(FileAttachment(app: widget.app, attachment: a)),
-              ),
-            ),
-          );
-        },
-      );
-    }
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: widget.maxHeight, maxWidth: 360),
-      child: ClipRRect(borderRadius: BorderRadius.circular(12), child: AspectRatio(aspectRatio: ratio, child: content)),
-    );
-  }
-}
-
-Future<void> showImageViewer(BuildContext context, YapApp app, Attachment a, Uint8List bytes) {
-  return showDialog<void>(
-    context: context,
-    builder: (context) => Dialog.fullscreen(
-      backgroundColor: Colors.black,
-      child: Stack(
-        children: [
-          Positioned.fill(child: InteractiveViewer(maxScale: 6, child: Center(child: Image.memory(bytes, fit: BoxFit.contain)))),
-          Positioned(
-            top: 8,
-            right: 8,
-            child: Row(children: [
-              IconButton(
-                tooltip: 'Save',
-                color: Colors.white,
-                icon: const Icon(Icons.download),
-                onPressed: () => saveAttachment(context, app, a),
-              ),
-              IconButton(
-                tooltip: 'Close',
-                color: Colors.white,
-                icon: const Icon(Icons.close),
-                onPressed: () => Navigator.pop(context),
-              ),
-            ]),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-/// Anything that is not shown inline: videos, audio, documents. Saved to the device on request.
-class FileAttachment extends StatelessWidget {
-  const FileAttachment({super.key, required this.app, required this.attachment});
-  final YapApp app;
-  final Attachment attachment;
-
-  @override
-  Widget build(BuildContext context) {
-    final a = attachment;
-    final scheme = Theme.of(context).colorScheme;
-    return Semantics(
-      button: true,
-      label: 'File ${a.name}, ${formatBytes(a.size)}. Save',
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () => saveAttachment(context, app, a),
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 320),
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: scheme.surface.withValues(alpha: 0.6),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: scheme.outlineVariant),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(_iconFor(a.mime), size: 32, color: scheme.primary),
-              const SizedBox(width: 10),
-              Flexible(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(a.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-                    Text(formatBytes(a.size), style: Theme.of(context).textTheme.bodySmall),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              const Icon(Icons.download, size: 20),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------- links
-
-/// Open a link the person tapped, after showing where it really goes. Links in messages can
-/// come from strangers, and the visible text of a link is not always its destination.
-Future<void> openLink(BuildContext context, Uri url) async {
-  final go = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('Open this link?'),
-      content: SelectableText(url.toString()),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: Text('Open ${url.host}')),
+    final photos = [
+      for (final a in attachments)
+        if (classifyAttachment(a.name, a.mime) == MediaKind.image) a,
+    ];
+    final others = [
+      for (final a in attachments)
+        if (classifyAttachment(a.name, a.mime) != MediaKind.image) a,
+    ];
+    // Not stretched: each item keeps its own width (media is capped). Items of a message line up
+    // on the message's side, so a narrow photo sits flush with a wide card above or below it.
+    return Column(
+      crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (photos.isNotEmpty) ImageGroup(host: host, images: photos, maxWidth: width),
+        for (final a in others) Padding(padding: const EdgeInsets.only(top: 4), child: _one(a)),
       ],
-    ),
-  );
-  if (go == true) await launchUrl(url, mode: LaunchMode.externalApplication);
-}
-
-/// Message text with its links made tappable.
-class LinkText extends StatefulWidget {
-  const LinkText(this.text, {super.key});
-  final String text;
-
-  @override
-  State<LinkText> createState() => _LinkTextState();
-}
-
-class _LinkTextState extends State<LinkText> {
-  final _recognizers = <TapGestureRecognizer>[];
-
-  @override
-  void dispose() {
-    for (final r in _recognizers) {
-      r.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    for (final r in _recognizers) {
-      r.dispose();
-    }
-    _recognizers.clear();
-    final parts = splitLinks(widget.text);
-    if (parts.every((p) => !p.isLink)) return SelectableText(widget.text);
-    final linkColor = Theme.of(context).colorScheme.primary;
-    return SelectableText.rich(TextSpan(children: [
-      for (final p in parts)
-        if (p.url == null)
-          TextSpan(text: p.text)
-        else
-          TextSpan(
-            text: p.text,
-            style: TextStyle(color: linkColor, decoration: TextDecoration.underline),
-            recognizer: (TapGestureRecognizer()..onTap = () => openLink(context, p.url!)).also(_recognizers.add),
-          ),
-    ]));
-  }
-}
-
-extension<T> on T {
-  T also(void Function(T) f) {
-    f(this);
-    return this;
-  }
-}
-
-/// A card under a message summarising a link. Built by the sender; opening it asks first.
-class LinkPreviewCard extends StatelessWidget {
-  const LinkPreviewCard({super.key, required this.app, required this.preview});
-  final YapApp app;
-  final LinkPreview preview;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = preview;
-    final scheme = Theme.of(context).colorScheme;
-    final uri = Uri.tryParse(p.url);
-    final site = p.site ?? uri?.host ?? '';
-    return Semantics(
-      link: true,
-      label: 'Link preview: ${p.title ?? site}',
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: uri == null ? null : () => openLink(context, uri),
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 340),
-          decoration: BoxDecoration(
-            color: scheme.surface.withValues(alpha: 0.6),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: scheme.outlineVariant),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (p.image != null) ImageAttachment(app: app, attachment: p.image!, maxHeight: 180),
-              Padding(
-                padding: const EdgeInsets.all(10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(site, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: scheme.primary)),
-                    if (p.title != null)
-                      Text(p.title!, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-                    if (p.description != null)
-                      Text(p.description!, maxLines: 3, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
+
+  Widget _one(Attachment a) => switch (classifyAttachment(a.name, a.mime)) {
+    MediaKind.video => VideoCard(host: host, attachment: a, maxWidth: width),
+    MediaKind.markdown => DocumentCard(host: host, attachment: a, maxWidth: width, markdown: true),
+    MediaKind.text => DocumentCard(host: host, attachment: a, maxWidth: width, markdown: false),
+    MediaKind.image || MediaKind.file => FileCard(host: host, attachment: a, width: width),
+  };
 }
