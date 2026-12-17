@@ -366,11 +366,11 @@ Future<void> _toggleLinkPreviews(BuildContext context, YapApp app) async {
   final ok = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text(HomeStrings.previewsTitle),
-      content: const Text(HomeStrings.previewsBody),
+      title: const Text(SettingsStrings.previewsDialogTitle),
+      content: const Text(SettingsStrings.previewsDialogBody),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text(HomeStrings.previewsKeepOff)),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text(HomeStrings.previewsTurnOn)),
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text(SettingsStrings.previewsKeepOff)),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text(SettingsStrings.previewsTurnOn)),
       ],
     ),
   );

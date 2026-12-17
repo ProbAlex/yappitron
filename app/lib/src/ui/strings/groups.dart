@@ -22,6 +22,7 @@ abstract final class GroupStrings {
   static const readOnlyGroup = 'You cannot send messages to this group any more.';
   static const nameTooLong = 'The name is too long (64 characters at most).';
   static const groupFallback = 'Group';
+  static const groupGone = 'This group is no longer here';
 
   // ----- new group -----
 

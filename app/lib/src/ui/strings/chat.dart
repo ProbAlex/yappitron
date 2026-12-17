@@ -11,6 +11,14 @@ abstract final class ChatStrings {
   static const decline = 'Decline';
   static const accept = 'Accept';
   static const couldNotSendFile = 'Could not send the file';
+  static const chatMenuTooltip = 'Chat menu';
+
+  // ----- the dialog that asks before files go out -----
+  static String sendTo(String peer) => 'Send to $peer';
+  static String moreFiles(int n) => 'and $n more';
+  static const captionLabel = 'Caption (optional)';
+  static const cancel = 'Cancel';
+  static const send = 'Send';
 
   // ----- composer -----
   static const readOnlyHint = 'Read-only';

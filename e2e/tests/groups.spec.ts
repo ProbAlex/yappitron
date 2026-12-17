@@ -1,100 +1,15 @@
 import { test, expect, Browser, BrowserContext, Page } from '@playwright/test';
-import { readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { button, fill, signup } from './helpers';
 
 // Group chats in the browser: three people (Alice creates, Bob and Carol accept), messages with
 // the right senders, two people typing at once, and screenshots for a visual check.
 
-const MAIL_FILE = process.env.E2E_MAIL_FILE;
-const RESEND_KEY = process.env.E2E_RESEND_KEY;
-const PASSWORD = 'correct horse battery staple';
 /** Playwright runs from the e2e/ directory (see e2e/run.sh). */
 const SHOTS = join(process.cwd(), 'screenshots');
 
 const foreignRequests: string[] = [];
-
-const emailFor = (username: string) =>
-  RESEND_KEY ? `delivered+${username}@resend.dev` : `${username}@example.test`;
-
-async function codeFromFile(to: string): Promise<string | undefined> {
-  if (!MAIL_FILE || !existsSync(MAIL_FILE)) return undefined;
-  const mails = readFileSync(MAIL_FILE, 'utf8').trim().split('\n').filter(Boolean)
-    .map((l) => JSON.parse(l)).filter((m) => m.to === to);
-  // The server keeps only the latest code for an address: take the newest mail.
-  if (process.env.E2E_DEBUG && mails.length) console.log(`[mail] ${to}: ${mails.map((m) => m.subject).join(' | ')}`);
-  return mails.length ? /(\d{6})/.exec(mails[mails.length - 1].subject)![1] : undefined;
-}
-
-async function codeFromResend(to: string): Promise<string | undefined> {
-  const res = await fetch('https://api.resend.com/emails?limit=40', { headers: { authorization: `Bearer ${RESEND_KEY}` } });
-  if (!res.ok) return undefined;
-  const { data } = (await res.json()) as { data: { to: string[]; subject: string }[] };
-  const mail = data.find((m) => m.to.includes(to));
-  return mail ? /code: (\d{6})/.exec(mail.subject)?.[1] : undefined;
-}
-
-async function codeFor(to: string): Promise<string> {
-  for (let i = 0; i < 80; i++) {
-    const code = RESEND_KEY ? await codeFromResend(to) : await codeFromFile(to);
-    if (code) return code;
-    await new Promise((r) => setTimeout(r, RESEND_KEY ? 1500 : 100));
-  }
-  throw new Error(`no email for ${to}`);
-}
-
-/** Type into a Flutter text field found by its accessible name (see chat.spec.ts for why). */
-async function fill(page: Page, name: string | RegExp, text: string) {
-  const field = page.getByRole('textbox', { name, exact: typeof name === 'string' });
-  await field.waitFor({ timeout: 20_000 });
-  try {
-    await expect(field).toBeFocused({ timeout: 1500 });
-  } catch {
-    await field.click();
-    await expect(field).toBeFocused();
-  }
-  await page.waitForTimeout(400);
-  for (let attempt = 0; attempt < 5; attempt++) {
-    await page.keyboard.press('Control+A');
-    await page.keyboard.type(text, { delay: 8 });
-    await page.waitForTimeout(300);
-    const value = await field.inputValue().catch((e: Error) => `(unreadable: ${e.message.split('\n')[0]})`);
-    if (value === text) return;
-    if (process.env.E2E_DEBUG) console.log(`[fill] "${name}" holds ${JSON.stringify(value)}, wanted ${JSON.stringify(text)}`);
-    await field.click();
-    await page.waitForTimeout(400);
-  }
-  throw new Error(`could not type into "${name}"`);
-}
-
-const button = (page: Page, name: string | RegExp) =>
-  page.getByRole('button', { name, exact: typeof name === 'string' });
-
-async function signup(page: Page, username: string) {
-  const email = emailFor(username);
-  await page.goto('/');
-  await button(page, 'Create an account').click();
-  await fill(page, 'Email address', email);
-  await button(page, 'Send me a code').click();
-  // Give a repeated send (if the app makes one) time to land, so the newest code is the one used.
-  await page.waitForTimeout(1500);
-  const code = await codeFor(email);
-  await fill(page, 'Verification code', code);
-  await button(page, 'Verify').click();
-  // A refused code is reported on the page; say which code was sent, so a failed attempt can be read.
-  const refused = page.getByText('invalid or expired code');
-  if (await refused.waitFor({ timeout: 3_000 }).then(() => true, () => false)) {
-    throw new Error(`verification refused for ${email} with code ${code}`);
-  }
-  await page.getByRole('textbox', { name: 'Username', exact: true }).waitFor({ timeout: 40_000 });
-  await fill(page, 'Username', username);
-  await fill(page, 'Password', PASSWORD);
-  await fill(page, 'Repeat password', PASSWORD);
-  await button(page, 'Create account').click();
-  await expect(page.getByText('Save your recovery key').first()).toBeVisible({ timeout: 20_000 });
-  await page.getByRole('checkbox', { name: 'I have saved my recovery key' }).click();
-  await button(page, 'Continue').click();
-  await expect(page.getByText('No conversations yet').first()).toBeVisible({ timeout: 20_000 });
-}
 
 const openPages: { who: string; page: Page }[] = [];
 

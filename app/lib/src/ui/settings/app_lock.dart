@@ -9,6 +9,7 @@ import '../../state/settings_device.dart';
 import '../strings/settings.dart';
 import '../theme/theme.dart';
 import 'security_section.dart' show describeWait;
+import '../strings/home.dart';
 
 class AppLockGate extends StatefulWidget {
   const AppLockGate({super.key, required this.app, required this.child});
@@ -107,7 +108,7 @@ class _Cover extends StatelessWidget {
     return Material(
       color: context.yap.canvas,
       child: Center(
-        child: Text('Yappitron', style: Theme.of(context).textTheme.titleLarge?.copyWith(color: context.yap.textMuted)),
+        child: Text(HomeStrings.appName, style: Theme.of(context).textTheme.titleLarge?.copyWith(color: context.yap.textMuted)),
       ),
     );
   }

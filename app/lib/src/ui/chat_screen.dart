@@ -124,56 +124,72 @@ class _ChatScreenState extends State<ChatScreen> {
               ChatMenuButton(app: app, conversation: c),
             ],
           ),
-          body: Column(
-            children: [
-              if (c.state == ConversationState.invited)
-                c.isGroup ? GroupInviteBanner(app: app, conversation: c) : _RequestBanner(app: app, conversation: c),
-              if (c.stale) c.isGroup ? const GroupRemovedBanner() : _StaleBanner(app: app, conversation: c),
-              if (c.state == ConversationState.declined)
-                const MaterialBanner(
-                  content: Text(ChatStrings.declinedBanner),
-                  actions: [SizedBox.shrink()],
-                ),
-              Expanded(
-                child: _Messages(app: app, conversation: c, scroll: _scroll),
+          body: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: YapLayout.maxChatWidth,
               ),
-              if (app.busy.contains(c.id)) const LinearProgressIndicator(),
-              ValueListenableBuilder<PendingPreview?>(
-                valueListenable: app.pendingPreview,
-                builder: (context, pending, _) => pending == null
-                    ? const SizedBox.shrink()
-                    : PreviewBuildingChip(pending: pending),
-              ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: YapSpace.lg,
-                    vertical: YapSpace.xs,
-                  ),
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      _error!,
-                      style: TextStyle(color: context.yap.danger),
+              child: Column(
+                children: [
+                  if (c.state == ConversationState.invited)
+                    c.isGroup
+                        ? GroupInviteBanner(app: app, conversation: c)
+                        : _RequestBanner(app: app, conversation: c),
+                  if (c.stale)
+                    c.isGroup
+                        ? const GroupRemovedBanner()
+                        : _StaleBanner(app: app, conversation: c),
+                  if (c.state == ConversationState.declined)
+                    const MaterialBanner(
+                      content: Text(ChatStrings.declinedBanner),
+                      actions: [SizedBox.shrink()],
+                    ),
+                  Expanded(
+                    child: _Messages(
+                      app: app,
+                      conversation: c,
+                      scroll: _scroll,
                     ),
                   ),
-                ),
-              _Composer(
-                controller: _text,
-                focus: _focus,
-                enabled: c.state == ConversationState.joined && !c.stale,
-                hint: c.stale
-                    ? ChatStrings.readOnlyHint
-                    : c.state == ConversationState.invited
+                  if (app.busy.contains(c.id)) const LinearProgressIndicator(),
+                  ValueListenableBuilder<PendingPreview?>(
+                    valueListenable: app.pendingPreview,
+                    builder: (context, pending, _) => pending == null
+                        ? const SizedBox.shrink()
+                        : PreviewBuildingChip(pending: pending),
+                  ),
+                  if (_error != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: YapSpace.lg,
+                        vertical: YapSpace.xs,
+                      ),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          _error!,
+                          style: TextStyle(color: context.yap.danger),
+                        ),
+                      ),
+                    ),
+                  _Composer(
+                    controller: _text,
+                    focus: _focus,
+                    enabled: c.state == ConversationState.joined && !c.stale,
+                    hint: c.stale
+                        ? ChatStrings.readOnlyHint
+                        : c.state == ConversationState.invited
                         ? ChatStrings.acceptToReply
                         : c.isGroup
-                            ? GroupStrings.composerHint
-                            : ChatStrings.messageHint(c.peer),
-                onChanged: (v) => app.onDraftChanged(c, v),
-                onSend: () => _send(c),
-                onAttach: () => _attach(c),
+                        ? GroupStrings.composerHint
+                        : ChatStrings.messageHint(c.peer),
+                    onChanged: (v) => app.onDraftChanged(c, v),
+                    onSend: () => _send(c),
+                    onAttach: () => _attach(c),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         );
       },
@@ -270,8 +286,11 @@ class _Messages extends StatelessWidget {
             app: app,
             conversation: c,
             message: m,
-            showTime: prev == null || m.time.difference(prev.time).inMinutes >= 5,
-            columnWidth: constraints.maxWidth - (c.isGroup && !m.mine ? groupAvatarSlot : 0),
+            showTime:
+                prev == null || m.time.difference(prev.time).inMinutes >= 5,
+            columnWidth:
+                constraints.maxWidth -
+                (c.isGroup && !m.mine ? groupAvatarSlot : 0),
           );
           if (!c.isGroup) return bubble;
           final edges = runEdges(msgs, idx);
@@ -321,7 +340,8 @@ class _Bubble extends StatelessWidget {
             child: Text(
               shortTime(message.time),
               textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(color: context.yap.textMuted),
+              style: Theme.of(context).textTheme.labelSmall
+                  ?.copyWith(color: context.yap.textMuted),
             ),
           ),
         if (message.attachments.isNotEmpty)
@@ -338,20 +358,37 @@ class _Bubble extends StatelessWidget {
           Align(
             alignment: align,
             child: Semantics(
-              label: mine ? ChatStrings.saidByMe(message.text) : ChatStrings.saidByThem(message.text),
+              label: mine
+                  ? ChatStrings.saidByMe(message.text)
+                  : ChatStrings.saidByThem(message.text),
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: YapSpace.xxs),
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: columnWidth * kMediaColumnFraction),
+                  constraints: BoxConstraints(
+                    maxWidth: columnWidth * kMediaColumnFraction,
+                  ),
                   child: YapBubble(
                     mine: mine,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 9,
+                    ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        Flexible(child: LinkText(message.text, confirmLinks: host.confirmLinks, onAccent: mine)),
-                        ReceiptTicks(conversation: conversation, message: message, onBubble: true),
+                        Flexible(
+                          child: LinkText(
+                            message.text,
+                            confirmLinks: host.confirmLinks,
+                            onAccent: mine,
+                          ),
+                        ),
+                        ReceiptTicks(
+                          conversation: conversation,
+                          message: message,
+                          onBubble: true,
+                        ),
                       ],
                     ),
                   ),
@@ -363,7 +400,10 @@ class _Bubble extends StatelessWidget {
           Align(
             alignment: align,
             child: Padding(
-              padding: const EdgeInsets.only(top: YapSpace.xs, bottom: YapSpace.xxs),
+              padding: const EdgeInsets.only(
+                top: YapSpace.xs,
+                bottom: YapSpace.xxs,
+              ),
               child: LinkCard(host: host, preview: p, width: media),
             ),
           ),
@@ -401,7 +441,12 @@ class _Composer extends StatelessWidget {
   Widget build(BuildContext context) {
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(YapSpace.md, YapSpace.xs, YapSpace.md, YapSpace.md),
+        padding: const EdgeInsets.fromLTRB(
+          YapSpace.md,
+          YapSpace.xs,
+          YapSpace.md,
+          YapSpace.md,
+        ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
@@ -435,7 +480,9 @@ class _Composer extends StatelessWidget {
                   decoration: InputDecoration(
                     labelText: hint,
                     border: const OutlineInputBorder(
-                      borderRadius: BorderRadius.all(Radius.circular(YapRadius.pill)),
+                      borderRadius: BorderRadius.all(
+                        Radius.circular(YapRadius.pill),
+                      ),
                     ),
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 18,

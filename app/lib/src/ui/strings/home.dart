@@ -41,16 +41,4 @@ abstract final class HomeStrings {
   static const usernameLabel = 'Their username';
   static const cancel = 'Cancel';
   static const startChat = 'Start chat';
-
-  // ----- link previews switch -----
-  static const previewsTitle = 'Show link previews?';
-  static const previewsBody =
-      'When you send a link, your app asks the Yappitron server to load that page, so a card with '
-      'its title, summary and picture can ride along with your message.\n\n'
-      '• The server sees the link, but not who you send it to. It keeps nothing.\n'
-      '• The card is encrypted like the rest of the message.\n'
-      '• The person you send it to never contacts the site, so the site never learns their address.\n\n'
-      'Leave it off and links still open when tapped. Nothing about them reaches the server.';
-  static const previewsKeepOff = 'Keep off';
-  static const previewsTurnOn = 'Turn on';
 }

@@ -11,6 +11,7 @@ import '../strings/groups.dart';
 import '../theme/theme.dart';
 import 'group_avatar.dart';
 import 'group_text.dart';
+import '../strings/home.dart';
 
 /// Everyone in the group except me, in the order the server lists them.
 List<String> _others(Conversation c, String? me) =>
@@ -63,12 +64,12 @@ class GroupInviteTile extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           IconButton(
-            tooltip: 'Decline ${c.title}',
+            tooltip: HomeStrings.declineTooltip(c.title),
             icon: const Icon(Icons.close),
             onPressed: () => _run(context, () => app.decline(c)),
           ),
           IconButton(
-            tooltip: 'Accept ${c.title}',
+            tooltip: HomeStrings.acceptTooltip(c.title),
             icon: Icon(Icons.check, color: context.yap.accent),
             onPressed: () => _run(context, () => app.accept(c)),
           ),
