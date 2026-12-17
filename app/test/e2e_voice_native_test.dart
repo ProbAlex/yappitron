@@ -62,7 +62,8 @@ void main() {
     await bob.markPlayed(convId, message.seq);
     expect(bob.isPlayed(convId, message.seq), isTrue);
     expect(bob.nextUnplayedVoice(convId, 0), isNull);
-    expect(alice.isPlayed(convId, message.seq), isFalse, reason: 'the mark is local to the device that played it');
+    // The mark is local: Alice's record has no played mark for Bob's copy (her own messages count as played by rule).
+    expect(alice.conversation(convId)!.playedVoice, isEmpty, reason: 'the mark is local to the device that played it');
 
     // The sender's own copy is a voice message too, and counts as played.
     final mine = alice.conversation(convId)!.messages.lastWhere((m) => m.attachments.isNotEmpty);
