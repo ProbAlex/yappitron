@@ -44,8 +44,12 @@ Devices and in-progress OPAQUE exchanges live inside the core and are named by `
 | 17 | `CONV_COMMIT_DISCARD` | handle, group id | - (drop it; the group is unchanged) |
 | 18 | `KEY_PACKAGE_SIGNER` | key package | the signature public key it claims |
 | 19 | `DEVICE_SIGNER` | handle | this device's signature public key |
-| 13 | `TYPING_SEAL` | handle, group id, seq (u64 LE), text | frame |
-| 14 | `TYPING_OPEN` | handle, group id, frame | seq (u64 LE), text |
+| 24 | `CONV_REMOVE_MEMBERS_STAGED` | handle, group id, identity prefix... (`bob/` = all of bob's devices) | commit (NOT applied yet; confirm or discard like an add). Error if nobody matches; this device is never removed |
+| 25 | `CONV_ROSTER` | handle, group id | per device: leaf (u32 LE), identity, signature key |
+| 26 | `CONV_IS_ACTIVE` | handle, group id | 1 byte: 0 once this device was removed |
+| 27 | `CONV_EXPORT_SECRET` | handle, group id, label, context, length (u32 LE) | MLS exporter bytes for the current epoch (call keys); removed members cannot derive them |
+| 13 | `TYPING_SEAL` | handle, group id, seq (u64 LE), mode (1 byte: 0 preview, 1 indicator), text | signed frame |
+| 14 | `TYPING_OPEN` | handle, group id, frame | seq (u64 LE), mode (1 byte), text, sender identity (`username/device-id`, verified by signature) |
 | 20 | `AUTH_REGISTER_START` | password | state handle, request |
 | 21 | `AUTH_REGISTER_FINISH` | state handle, password, username, server id, response | upload |
 | 22 | `AUTH_LOGIN_START` | password | state handle, request |
@@ -78,3 +82,16 @@ epochs, so messages that were in flight when a device was added can still be rea
 exchange is needed and the key changes whenever membership changes. Frames are full draft
 snapshots (a lost frame is harmless), padded to 256/512/1024/2048-byte buckets, and
 authenticated with the epoch and conversation id. Frames from a different epoch are rejected.
+
+Format v2 (groups): everyone in a group shares the typing key, so the AEAD alone cannot say who
+sent a frame. Each frame carries the sender's leaf index and ends with an Ed25519 signature by
+that device's MLS signature key over the frame and conversation id; `TYPING_OPEN` verifies it
+against the roster and returns the verified sender. Mode 1 ("indicator") seals an empty draft, so
+the other members only learn that someone is typing. The ciphertext is padded like any frame.
+
+## Groups
+
+A group is an MLS group with up to 10 accounts. Anyone in it may add members (`CONV_ADD_MEMBERS*`).
+Removing (a kick, a leave, a declined invite) is a Remove commit made by a remaining member
+(`CONV_REMOVE_MEMBERS_STAGED`): until it lands, the departed devices still hold the keys of the
+current epoch. After it, they cannot derive the typing key or call keys of later epochs.

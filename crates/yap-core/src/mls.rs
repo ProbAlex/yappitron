@@ -30,6 +30,10 @@ pub enum Error {
     /// This device sent the message itself. MLS cannot decrypt a sender's own ciphertext, so
     /// callers keep the plaintext when sending and skip the echo.
     OwnMessage,
+    /// A live-typing frame that is malformed, from another epoch, or not signed by a member.
+    Typing(&'static str),
+    /// Nobody in the group matches (for example when removing an account that is already gone).
+    NoSuchMember,
 }
 
 impl std::fmt::Display for Error {
@@ -41,6 +45,8 @@ impl std::fmt::Display for Error {
             Error::NoSuchConversation => write!(f, "no such conversation"),
             Error::BadBlob => write!(f, "cannot open device data (wrong key or corrupted)"),
             Error::OwnMessage => write!(f, "own message"),
+            Error::Typing(w) => write!(f, "typing frame rejected: {w}"),
+            Error::NoSuchMember => write!(f, "no such member"),
         }
     }
 }
@@ -96,6 +102,26 @@ fn decode_storage(mut buf: &[u8]) -> Result<HashMap<Vec<u8>, Vec<u8>>, Error> {
 pub struct Decrypted {
     pub plaintext: Vec<u8>,
     /// The sender's MLS credential identity (`username/device-id`), authenticated by MLS.
+    pub sender: Vec<u8>,
+}
+
+/// One device (leaf) of a group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RosterEntry {
+    pub leaf: u32,
+    /// MLS credential identity: `username/device-id`.
+    pub identity: Vec<u8>,
+    /// The device's signature public key.
+    pub signature_key: Vec<u8>,
+}
+
+/// A verified live-typing frame.
+#[derive(Debug, PartialEq, Eq)]
+pub struct TypingFrame {
+    pub seq: u64,
+    pub mode: u8,
+    pub text: String,
+    /// Authenticated sender identity (`username/device-id`).
     pub sender: Vec<u8>,
 }
 
@@ -370,6 +396,146 @@ impl Device {
 
     pub fn member_count(&self, group_id: &[u8]) -> Result<usize, Error> {
         Ok(self.group(group_id)?.members().count())
+    }
+
+    /// Every device currently in the group, with the key it signs with.
+    pub fn roster(&self, group_id: &[u8]) -> Result<Vec<RosterEntry>, Error> {
+        let group = self.group(group_id)?;
+        group
+            .members()
+            .map(|m| {
+                let identity = BasicCredential::try_from(m.credential.clone())
+                    .map_err(mls)?
+                    .identity()
+                    .to_vec();
+                Ok(RosterEntry {
+                    leaf: m.index.u32(),
+                    identity,
+                    signature_key: m.signature_key,
+                })
+            })
+            .collect()
+    }
+
+    /// False once this device was removed from the group (or never joined it fully).
+    pub fn is_active(&self, group_id: &[u8]) -> Result<bool, Error> {
+        Ok(self.group(group_id)?.is_active())
+    }
+
+    /// Build a commit that removes every device whose identity starts with one of `prefixes`
+    /// (`b"bob/"` removes all of bob's devices, `b"bob/<device-id>"` one device), WITHOUT
+    /// applying it. Post the commit, then [`Device::confirm_pending`] on success or
+    /// [`Device::discard_pending`] if the server refused it. This device is never removed.
+    /// Removed devices lose the keys for every later epoch.
+    pub fn remove_members_staged(
+        &self,
+        group_id: &[u8],
+        prefixes: &[&[u8]],
+    ) -> Result<Vec<u8>, Error> {
+        let mut group = self.group(group_id)?;
+        let own = group.own_leaf_index();
+        let leaves: Vec<LeafNodeIndex> = group
+            .members()
+            .filter(|m| m.index != own)
+            .filter_map(|m| {
+                let id = BasicCredential::try_from(m.credential.clone()).ok()?;
+                prefixes
+                    .iter()
+                    .any(|p| id.identity().starts_with(p))
+                    .then_some(m.index)
+            })
+            .collect();
+        if leaves.is_empty() {
+            return Err(Error::NoSuchMember);
+        }
+        let (commit, _welcome, _info) = group
+            .remove_members(&self.provider, &self.signer, &leaves)
+            .map_err(mls)?;
+        commit.tls_serialize_detached().map_err(codec)
+    }
+
+    /// Secret bytes from the current epoch's MLS exporter (RFC 9420 section 8.5). Everyone in
+    /// the epoch derives the same bytes for the same label and context, and removed members
+    /// cannot derive them for later epochs. Used for call media keys.
+    pub fn export_secret(
+        &self,
+        group_id: &[u8],
+        label: &str,
+        context: &[u8],
+        len: usize,
+    ) -> Result<Vec<u8>, Error> {
+        self.group(group_id)?
+            .export_secret(self.provider.crypto(), label, context, len)
+            .map_err(mls)
+    }
+
+    /// Seal a live-typing frame (signed by this device). `mode` is [`crate::typing::MODE_PREVIEW`]
+    /// or [`crate::typing::MODE_INDICATOR`] (text is dropped).
+    pub fn typing_seal(
+        &self,
+        group_id: &[u8],
+        seq: u64,
+        mode: u8,
+        text: &str,
+    ) -> Result<Vec<u8>, Error> {
+        use openmls_traits::signatures::Signer as _;
+        let group = self.group(group_id)?;
+        let key = self.typing_key(group_id)?;
+        let mut frame = crate::typing::seal(
+            &key,
+            group.epoch().as_u64(),
+            group_id,
+            seq,
+            mode,
+            group.own_leaf_index().u32(),
+            text,
+        );
+        let sig = self
+            .signer
+            .sign(&crate::typing::signed_part(group_id, &frame))
+            .map_err(mls)?;
+        frame.extend(sig);
+        Ok(frame)
+    }
+
+    /// Verify and open a live-typing frame from the current epoch. Frames from another epoch,
+    /// frames not signed by the leaf they claim, and frames from non-members are rejected.
+    pub fn typing_open(&self, group_id: &[u8], frame: &[u8]) -> Result<TypingFrame, Error> {
+        use openmls_traits::crypto::OpenMlsCrypto as _;
+        let group = self.group(group_id)?;
+        let body_len = frame
+            .len()
+            .checked_sub(crate::typing::SIG_LEN)
+            .ok_or(Error::Typing("truncated"))?;
+        let (body, sig) = frame.split_at(body_len);
+        let epoch = crate::typing::epoch_of(body).map_err(|_| Error::Typing("malformed"))?;
+        if epoch != group.epoch().as_u64() {
+            return Err(Error::Typing("different epoch"));
+        }
+        let opened = crate::typing::open(&self.typing_key(group_id)?, group_id, body)
+            .map_err(|_| Error::Typing("cannot be opened"))?;
+        let member = group
+            .member_at(LeafNodeIndex::new(opened.leaf))
+            .ok_or(Error::Typing("unknown sender"))?;
+        self.provider
+            .crypto()
+            .verify_signature(
+                CIPHERSUITE.signature_algorithm(),
+                &crate::typing::signed_part(group_id, body),
+                &member.signature_key,
+                sig,
+            )
+            .map_err(|_| Error::Typing("bad signature"))?;
+        let sender = BasicCredential::try_from(member.credential)
+            .map_err(mls)?
+            .identity()
+            .to_vec();
+        Ok(TypingFrame {
+            seq: opened.seq,
+            mode: opened.mode,
+            text: opened.text,
+            sender,
+        })
     }
 
     /// 32-byte key for live-typing frames, derived from the current epoch's exporter secret.

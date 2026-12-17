@@ -1,0 +1,11 @@
+<!-- macOS (sandboxed) keys for calls, to merge into macos/Runner/DebugProfile.entitlements and Release.entitlements.
+     Source: livekit_client 2.15.0 example/macos/Runner/*.entitlements. Screen recording itself needs no
+     entitlement; the user grants "Screen & System Audio Recording" in System Settings (TCC) at first use. NOT BUILT. -->
+<key>com.apple.security.device.audio-input</key>
+<true/>
+<key>com.apple.security.device.camera</key>
+<true/>
+<key>com.apple.security.network.client</key>
+<true/>
+<key>com.apple.security.network.server</key>
+<true/>

@@ -6,15 +6,21 @@
 - Passwords (OPAQUE: the server never receives them).
 - Email addresses (only a keyed hash is stored).
 - Message timestamps and senders (stored log keeps conversation id, sequence number, ciphertext only).
+- **Call media, in any form.** Audio, video and screen share are encrypted by the clients with keys from the MLS group. The SFU and the gateway only forward or relay the ciphertext, and they never hold the keys.
 
 ## The server necessarily knows
 
 - Usernames, and which accounts have accepted contact with each other.
+- **Who has blocked whom.** A block is stored as a pair of account ids (and is removed when either account is deleted). The server therefore knows a person's full block list, though not when each block was made. The blocked person is not told they were blocked: a waiting request from them is declined, which looks like any other decline.
+- Each account's privacy flags (`allow_requests`, `allow_groups`: `everyone` or `nobody`). They are stored in plain text because the server must enforce them.
+- The size and version number of each account's synced settings (their content is sealed by the client under the history key, so the server cannot read it).
 - Which devices are connected at a given moment (held in RAM, never persisted).
 - Message sizes and the order in which ciphertexts arrive.
 - That an attachment exists, its size, its conversation and uploading account. Not its content, name, type or dimensions.
 - If a sender turns link previews on: the web address they preview, at that moment (not the recipient, nothing stored). Off by default; see [MEDIA.md](MEDIA.md).
 - IP addresses of connecting clients, transiently. They are not logged.
+- **Calls** (only when enabled; see the Calls section of [API.md](API.md)). The gateway knows, for each token it issues, the account, the device id, the conversation and the call id, so it knows who is in which call with whom. It relays the signalling in clear to itself (the SDP and ICE candidates, which include the clients' own addresses), so it sees what the SFU sees. It can refuse or drop calls; it cannot decrypt them.
+- **Calls at the SFU** (the LiveKit server, on the home server). It sees, per room: the room name (an HMAC, unlinkable to the conversation without the server secret), the identity of every participant (their device id), when each one connected, and the IP address each one connects from. Behind frp it may see the VPS address rather than the client's (not verified). It sees the size and timing of media packets and when they are sent. It never sees content or keys. Its config logs at `warn` only; the one line it writes for a rejected token shows the method, path and error, not the token or the identity. Nothing about participants is persisted.
 
 ## On the device
 
@@ -59,4 +65,7 @@
 - **File sizes**: attachments are not padded, so a file's size is visible to the server and to anyone watching the network.
 - **Traffic analysis**: timing and size of live-typing frames can leak information. Frames are padded to size buckets; timing is batched at 200 ms.
 - **Third parties**: the SMTP relay sees recipient addresses and send times of verification emails. Push services (v0.2) will see that a notification was sent, not its content.
+- **Calls: device ids are stable.** The SFU identity is the device id, so the same device is recognisable across calls and rooms. Per-call pseudonyms would prevent that and are not implemented. Room names are still unlinkable to conversations.
+- **Calls: removal is not instant.** A token is valid for 10 minutes and the SFU keeps an open connection until it ends. The gateway issues new tokens only to joined members, so a removed member cannot rejoin, but one already in a call stays there until the call ends.
+- **Calls: group size** is limited to 10 by the SFU. That limit is not yet tested with an 11th join.
 - **No audit**: this code has not been independently reviewed.

@@ -6,6 +6,8 @@ extension YapAppConversations on YapApp {
   // --------------------------------------------------------- conversations
 
   void markRead(Conversation c) {
+    // Opening a chat is what reads it, even when nothing is unread (see app_state_receipts.dart).
+    scheduleReceipts(c);
     if (c.unread == 0) return;
     c.unread = 0;
     _saveConvs();
@@ -46,6 +48,7 @@ extension YapAppConversations on YapApp {
     c.state = ConversationState.joined;
     await _saveConvs();
     notifyListeners();
+    scheduleReceipts(c);
   }
 
   Future<void> decline(Conversation c) async {

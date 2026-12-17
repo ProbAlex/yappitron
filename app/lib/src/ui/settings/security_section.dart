@@ -1,0 +1,291 @@
+// Security: the PIN and when it applies, the app switcher and screenshots (this device only),
+// the recovery key, linked devices and signing out.
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../api/api_client.dart';
+import '../../state/app_state.dart';
+import '../../state/settings_device.dart';
+import '../devices_screen.dart';
+import '../link_screen.dart';
+import '../strings/settings.dart';
+import '../theme/theme.dart';
+import '../theme/widgets.dart';
+import 'settings_widgets.dart';
+
+/// Readable waits: "30 seconds", "2 minutes", "1 hour".
+String describeWait(Duration d) {
+  final s = d.inSeconds;
+  if (s < 60) return '$s seconds';
+  if (s < 3600) return '${(s / 60).ceil()} minutes';
+  return '${(s / 3600).ceil()} hours';
+}
+
+class SecuritySection extends StatelessWidget {
+  const SecuritySection({super.key, required this.app});
+  final YapApp app;
+
+  DeviceSettings get device => app.device;
+
+  Future<void> _setPin(BuildContext context) async {
+    final pin = await showDialog<String>(context: context, builder: (_) => const _NewPinDialog());
+    if (pin == null) return;
+    await device.setPin(pin);
+  }
+
+  Future<void> _turnOffPin(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => _CheckPinDialog(device: device, title: SettingsStrings.pinTurnOffTitle, body: SettingsStrings.pinTurnOffBody),
+    );
+    if (ok == true) await device.removePin();
+  }
+
+  Future<void> _changePin(BuildContext context) async {
+    final checked = await showDialog<bool>(
+      context: context,
+      builder: (_) => _CheckPinDialog(device: device, title: SettingsStrings.changePin, body: SettingsStrings.pinTurnOffBody),
+    );
+    if (checked != true || !context.mounted) return;
+    await _setPin(context);
+  }
+
+  Future<void> _newRecoveryKey(BuildContext context) async {
+    final ok = await confirmDialog(
+      context,
+      title: SettingsStrings.recoveryConfirmTitle,
+      body: SettingsStrings.recoveryConfirmBody,
+      action: SettingsStrings.recoveryAction,
+      destructive: true,
+    );
+    if (!ok || !context.mounted) return;
+    try {
+      await app.createNewRecoveryKey();
+      if (context.mounted && app.recoveryKeyToShow != null) {
+        await showRecoveryKeyDialog(context, app, app.recoveryKeyToShow!);
+      }
+    } on ApiException catch (e) {
+      if (context.mounted) settingsSnack(context, e.message);
+    }
+  }
+
+  Future<void> _signOut(BuildContext context) async {
+    final ok = await confirmDialog(
+      context,
+      title: SettingsStrings.signOutConfirmTitle,
+      body: SettingsStrings.signOutConfirmBody,
+      action: SettingsStrings.signOutAction,
+    );
+    if (!ok) return;
+    await app.logout();
+    if (context.mounted) Navigator.of(context).popUntil((r) => r.isFirst);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([app, device]),
+      builder: (context, _) {
+        return SettingsList(children: [
+          YapSwitchTile(
+            title: SettingsStrings.lockTitle,
+            subtitle: SettingsStrings.lockHelp,
+            value: device.hasPin,
+            onChanged: (on) => on ? _setPin(context) : _turnOffPin(context),
+          ),
+          if (device.hasPin) ...[
+            YapSettingsTile(
+              title: SettingsStrings.changePin,
+              icon: Icons.password_outlined,
+              onTap: () => _changePin(context),
+            ),
+            ChoiceTile<LockTimeout>(
+              title: SettingsStrings.lockTimeoutTitle,
+              subtitle: SettingsStrings.lockTimeoutHelp,
+              value: device.lockTimeout,
+              options: const [
+                ChoiceOption(LockTimeout.immediately, SettingsStrings.lockNow),
+                ChoiceOption(LockTimeout.oneMinute, SettingsStrings.lock1),
+                ChoiceOption(LockTimeout.fiveMinutes, SettingsStrings.lock5),
+                ChoiceOption(LockTimeout.fifteenMinutes, SettingsStrings.lock15),
+              ],
+              onChanged: (v) => device.setLockTimeout(v),
+            ),
+          ],
+          YapSwitchTile(
+            title: SettingsStrings.hideSwitcherTitle,
+            subtitle: SettingsStrings.hideSwitcherHelp,
+            value: device.hideInSwitcher,
+            onChanged: (v) => device.setHideInSwitcher(v),
+          ),
+          YapSwitchTile(
+            title: SettingsStrings.noCaptureTitle,
+            subtitle: SettingsStrings.noCaptureHelp,
+            value: device.blockScreenshots,
+            onChanged: (v) => device.setBlockScreenshots(v),
+          ),
+          const YapSectionHeader(title: SettingsStrings.recoveryTitle),
+          YapSettingsTile(
+            title: SettingsStrings.recoveryAction,
+            subtitle: SettingsStrings.recoveryHelp,
+            icon: Icons.key_outlined,
+            onTap: () => _newRecoveryKey(context),
+          ),
+          YapSettingsTile(
+            title: SettingsStrings.devicesTitle,
+            subtitle: SettingsStrings.devicesHelp,
+            icon: Icons.devices_outlined,
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DevicesScreen(app: app))),
+          ),
+          YapSettingsTile(
+            title: SettingsStrings.signOutTitle,
+            subtitle: SettingsStrings.signOutHelp,
+            icon: Icons.logout,
+            onTap: () => _signOut(context),
+          ),
+        ]);
+      },
+    );
+  }
+}
+
+/// Asks for a new PIN twice. Returns the PIN, or null when cancelled.
+class _NewPinDialog extends StatefulWidget {
+  const _NewPinDialog();
+
+  @override
+  State<_NewPinDialog> createState() => _NewPinDialogState();
+}
+
+class _NewPinDialogState extends State<_NewPinDialog> {
+  final _pin = TextEditingController();
+  final _again = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _pin.dispose();
+    _again.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (!PinGuard.isValidPin(_pin.text)) {
+      setState(() => _error = SettingsStrings.pinInvalid);
+      return;
+    }
+    if (_pin.text != _again.text) {
+      setState(() => _error = SettingsStrings.pinMismatch);
+      return;
+    }
+    Navigator.pop(context, _pin.text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text(SettingsStrings.pinDialogTitle),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(SettingsStrings.pinDialogBody),
+          const SizedBox(height: YapSpace.lg),
+          TextField(
+            controller: _pin,
+            autofocus: true,
+            obscureText: true,
+            keyboardType: TextInputType.number,
+            maxLength: 12,
+            decoration: const InputDecoration(labelText: SettingsStrings.pinLabel),
+          ),
+          TextField(
+            controller: _again,
+            obscureText: true,
+            keyboardType: TextInputType.number,
+            maxLength: 12,
+            decoration: const InputDecoration(labelText: SettingsStrings.pinConfirmLabel),
+            onSubmitted: (_) => _submit(),
+          ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: YapSpace.sm),
+              child: Text(_error!, style: TextStyle(color: context.yap.danger)),
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text(SettingsStrings.cancel)),
+        FilledButton(onPressed: _submit, child: const Text(SettingsStrings.save)),
+      ],
+    );
+  }
+}
+
+/// Asks for the current PIN. Returns true when it is right.
+class _CheckPinDialog extends StatefulWidget {
+  const _CheckPinDialog({required this.device, required this.title, required this.body});
+  final DeviceSettings device;
+  final String title;
+  final String body;
+
+  @override
+  State<_CheckPinDialog> createState() => _CheckPinDialogState();
+}
+
+class _CheckPinDialogState extends State<_CheckPinDialog> {
+  final _pin = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _pin.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final check = await widget.device.pinGuard.enter(_pin.text);
+    if (!mounted) return;
+    switch (check.result) {
+      case PinResult.correct:
+        Navigator.pop(context, true);
+      case PinResult.wrong:
+        setState(() => _error = check.wait > Duration.zero
+            ? SettingsStrings.pinWait(describeWait(check.wait))
+            : SettingsStrings.pinWrong);
+      case PinResult.waiting:
+        setState(() => _error = SettingsStrings.pinWait(describeWait(check.wait)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(widget.body),
+          const SizedBox(height: YapSpace.lg),
+          TextField(
+            controller: _pin,
+            autofocus: true,
+            obscureText: true,
+            keyboardType: TextInputType.number,
+            maxLength: 12,
+            decoration: const InputDecoration(labelText: SettingsStrings.pinLabel),
+            onSubmitted: (_) => _submit(),
+          ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: YapSpace.sm),
+              child: Text(_error!, style: TextStyle(color: context.yap.danger)),
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text(SettingsStrings.cancel)),
+        FilledButton(onPressed: _submit, child: const Text(SettingsStrings.continueAction)),
+      ],
+    );
+  }
+}

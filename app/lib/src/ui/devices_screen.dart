@@ -3,6 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import '../api/api_client.dart';
 import '../state/app_state.dart';
 import 'link_screen.dart';
+import 'strings/devices.dart';
+import 'theme/theme.dart';
+import 'theme/widgets.dart';
 
 /// The account's devices: approve new ones, remove old ones, replace the recovery key.
 class DevicesScreen extends StatefulWidget {
@@ -20,76 +23,44 @@ class _DevicesScreenState extends State<DevicesScreen> {
 
   void _reload() => setState(() => _devices = app.listDevices());
 
-  void _snack(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _snack(String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Devices')),
+      appBar: AppBar(title: const Text(DevicesStrings.title)),
       body: ListenableBuilder(
         listenable: app,
         builder: (context, _) => FutureBuilder<List<DeviceDto>>(
           future: _devices,
           builder: (context, snap) {
-            if (snap.hasError) return Center(child: Text(snap.error is ApiException ? (snap.error! as ApiException).message : '${snap.error}'));
-            final list = snap.data;
-            if (list == null) return const Center(child: CircularProgressIndicator());
-            return ListView(
-              children: [
-                for (final link in app.pendingLinks)
-                  Card(
-                    margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                    color: Theme.of(context).colorScheme.primaryContainer,
-                    child: ListTile(
-                      leading: const Icon(Icons.devices_other),
-                      title: Text('"${link.name}" wants to join'),
-                      subtitle: const Text('Compare the code and approve it'),
-                      trailing: FilledButton(
-                        onPressed: () async {
-                          await showApprovalDialog(context, app, link);
-                          _reload();
-                        },
-                        child: const Text('Review'),
-                      ),
-                    ),
-                  ),
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(16, 20, 16, 4),
-                  child: Text('Your devices', style: TextStyle(fontWeight: FontWeight.w600)),
-                ),
-                for (final d in list)
-                  ListTile(
-                    leading: Icon(d.status == 'pending' ? Icons.hourglass_top : Icons.devices),
-                    title: Text(d.name),
-                    subtitle: Text(d.current
-                        ? 'This device'
-                        : d.status == 'pending'
-                            ? 'Waiting for approval'
-                            : 'Approved'),
-                    trailing: d.current && list.where((x) => x.status == 'approved').length <= 1
-                        ? null
-                        : IconButton(
-                            tooltip: d.current ? 'Remove this device' : 'Remove ${d.name}',
-                            icon: const Icon(Icons.delete_outline),
-                            onPressed: () => _confirmRemove(d),
-                          ),
-                  ),
-                const Divider(height: 32),
-                ListTile(
-                  leading: const Icon(Icons.key),
-                  title: const Text('Create a new recovery key'),
-                  subtitle: const Text('Your old recovery key stops working'),
-                  onTap: _newRecoveryKey,
-                ),
-                const Padding(
-                  padding: EdgeInsets.all(16),
+            if (snap.hasError) {
+              final e = snap.error;
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(YapSpace.xl),
                   child: Text(
-                    'A removed device is signed out and receives nothing more. It stays a member of existing '
-                    'encrypted chats until the other person\'s app removes it.',
-                    style: TextStyle(fontSize: 12),
+                    e is ApiException ? e.message : '$e',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: context.yap.danger),
                   ),
                 ),
-              ],
+              );
+            }
+            final list = snap.data;
+            if (list == null) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            return DevicesView(
+              devices: list,
+              pending: app.pendingLinks,
+              onReview: (link) async {
+                await showApprovalDialog(context, app, link);
+                _reload();
+              },
+              onRemove: _confirmRemove,
+              onNewRecoveryKey: _newRecoveryKey,
             );
           },
         ),
@@ -98,18 +69,10 @@ class _DevicesScreenState extends State<DevicesScreen> {
   }
 
   Future<void> _confirmRemove(DeviceDto d) async {
-    final ok = await showDialog<bool>(
+    final ok = await showModalBottomSheet<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(d.current ? 'Remove this device?' : 'Remove "${d.name}"?'),
-        content: Text(d.current
-            ? 'You will be signed out here and the local messages on this device are deleted.'
-            : 'It is signed out and its local data stays on it, but it receives nothing more.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Remove')),
-        ],
-      ),
+      useSafeArea: true,
+      builder: (context) => RemoveDeviceSheet(device: d),
     );
     if (ok != true) return;
     try {
@@ -123,9 +86,200 @@ class _DevicesScreenState extends State<DevicesScreen> {
   Future<void> _newRecoveryKey() async {
     try {
       await app.createNewRecoveryKey();
-      if (mounted && app.recoveryKeyToShow != null) await showRecoveryKeyDialog(context, app, app.recoveryKeyToShow!);
+      if (mounted && app.recoveryKeyToShow != null) {
+        await showRecoveryKeyDialog(context, app, app.recoveryKeyToShow!);
+      }
     } on ApiException catch (e) {
       if (mounted) _snack(e.message);
     }
+  }
+}
+
+/// The device list, given its data. Public so it can be tested without an app.
+class DevicesView extends StatelessWidget {
+  const DevicesView({
+    super.key,
+    required this.devices,
+    required this.pending,
+    required this.onReview,
+    required this.onRemove,
+    required this.onNewRecoveryKey,
+  });
+
+  final List<DeviceDto> devices;
+  final List<PendingLink> pending;
+  final ValueChanged<PendingLink> onReview;
+  final ValueChanged<DeviceDto> onRemove;
+  final VoidCallback onNewRecoveryKey;
+
+  /// The last approved device cannot be removed here; removing it would lock the account.
+  bool _canRemove(DeviceDto d) {
+    final approved = devices.where((x) => x.status == 'approved').length;
+    return !(d.current && approved <= 1);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = context.yap;
+    final tiles = <Widget>[
+      for (final link in pending)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            YapSpace.lg,
+            YapSpace.lg,
+            YapSpace.lg,
+            0,
+          ),
+          child: YapCard(
+            child: Row(
+              children: [
+                ExcludeSemantics(
+                  child: Icon(Icons.devices_other_outlined, color: c.accent),
+                ),
+                const SizedBox(width: YapSpace.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        DevicesStrings.wantsToJoin(link.name),
+                        style: theme.textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: YapSpace.xxs),
+                      Text(
+                        DevicesStrings.compareAndApprove,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: YapSpace.sm),
+                FilledButton(
+                  onPressed: () => onReview(link),
+                  child: const Text(DevicesStrings.review),
+                ),
+              ],
+            ),
+          ),
+        ),
+      const YapSectionHeader(title: DevicesStrings.yourDevices),
+      for (final d in devices)
+        ListTile(
+          leading: Icon(
+            d.status == 'pending'
+                ? Icons.hourglass_top_outlined
+                : Icons.devices_outlined,
+          ),
+          title: Text(d.name),
+          subtitle: Text(
+            d.current
+                ? DevicesStrings.thisDevice
+                : d.status == 'pending'
+                ? DevicesStrings.waiting
+                : DevicesStrings.approved,
+          ),
+          trailing: _canRemove(d)
+              ? IconButton(
+                  tooltip: d.current
+                      ? DevicesStrings.removeThisDevice
+                      : DevicesStrings.removeDevice(d.name),
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () => onRemove(d),
+                )
+              : null,
+        ),
+      Divider(
+        height: YapSpace.xxl,
+        indent: YapSpace.lg,
+        endIndent: YapSpace.lg,
+        color: c.divider,
+      ),
+      ListTile(
+        leading: const Icon(Icons.key_outlined),
+        title: const Text(DevicesStrings.newRecoveryKey),
+        subtitle: const Text(DevicesStrings.oldKeyStops),
+        onTap: onNewRecoveryKey,
+      ),
+      Padding(
+        padding: const EdgeInsets.all(YapSpace.lg),
+        child: Text(
+          DevicesStrings.removedDeviceNote,
+          style: theme.textTheme.bodySmall,
+        ),
+      ),
+    ];
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: YapLayout.maxContentWidth),
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: YapSpace.xl),
+          children: tiles,
+        ),
+      ),
+    );
+  }
+}
+
+/// Confirms removing a device, as a bottom sheet. Cancel is a visible button; Remove uses the danger colour.
+class RemoveDeviceSheet extends StatelessWidget {
+  const RemoveDeviceSheet({super.key, required this.device});
+  final DeviceDto device;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = context.yap;
+    final d = device;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        YapSpace.lg,
+        YapSpace.xs,
+        YapSpace.lg,
+        YapSpace.lg,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(
+              d.current
+                  ? DevicesStrings.removeThisDeviceQuestion
+                  : DevicesStrings.removeDeviceQuestion(d.name),
+              style: theme.textTheme.titleLarge,
+            ),
+          ),
+          const SizedBox(height: YapSpace.sm),
+          Text(
+            d.current
+                ? DevicesStrings.removeThisDeviceBody
+                : DevicesStrings.removeOtherBody,
+            style: theme.textTheme.bodyMedium,
+          ),
+          const SizedBox(height: YapSpace.xl),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text(DevicesStrings.cancel),
+              ),
+              const SizedBox(width: YapSpace.sm),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: c.danger,
+                  foregroundColor: c.onDanger,
+                ),
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text(DevicesStrings.remove),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 }

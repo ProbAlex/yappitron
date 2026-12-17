@@ -21,6 +21,9 @@ abstract interface class LocalStore {
   /// A random 32-byte key for [name], created on first use and kept in the platform keystore.
   Future<Uint8List> secretKey(String name);
 
+  /// Forget a key made by [secretKey] (account deletion). Nothing sealed under it may remain.
+  Future<void> deleteSecretKey(String name);
+
   /// A short secret string (a session token) kept in the platform keystore.
   Future<String?> getSecret(String name);
   Future<void> putSecret(String name, String value);
@@ -67,6 +70,9 @@ class PlatformStore implements LocalStore {
   }
 
   @override
+  Future<void> deleteSecretKey(String name) => _secure.delete(key: 'key.$name');
+
+  @override
   Future<String?> getSecret(String name) => _secure.read(key: 'secret.$name');
 
   @override
@@ -99,6 +105,8 @@ class MemoryStore implements LocalStore {
 
   @override
   Future<Uint8List> secretKey(String name) async => _keys.putIfAbsent(name, () => randomBytes(32));
+  @override
+  Future<void> deleteSecretKey(String name) async => _keys.remove(name);
   @override
   Future<String?> getSecret(String name) async => _secrets[name];
   @override

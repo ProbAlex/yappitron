@@ -1,7 +1,9 @@
 //! Yappitron gateway server.
 
+pub mod account;
 pub mod auth;
 pub mod blobs;
+pub mod calls;
 pub mod chat;
 pub mod config;
 pub mod devices;
@@ -98,6 +100,12 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/conversations",
             get(chat::list_conversations).post(chat::create_conversation),
         )
+        .route("/api/v1/conversations/{id}/members", post(chat::add_member))
+        .route(
+            "/api/v1/conversations/{id}/members/{username}/remove",
+            post(chat::remove_member),
+        )
+        .route("/api/v1/conversations/{id}/leave", post(chat::leave))
         .route("/api/v1/conversations/{id}/accept", post(chat::accept))
         .route("/api/v1/conversations/{id}/decline", post(chat::decline))
         .route(
@@ -119,6 +127,35 @@ pub fn router(state: AppState) -> Router {
             get(blobs::download).delete(blobs::delete),
         )
         .route("/api/v1/link-preview", post(previews::link_preview))
+        .route(
+            "/api/v1/account/privacy",
+            get(account::get_privacy).put(account::put_privacy),
+        )
+        .route("/api/v1/blocks", get(account::list_blocks))
+        .route(
+            "/api/v1/blocks/{username}",
+            axum::routing::put(account::block).delete(account::unblock),
+        )
+        .route(
+            "/api/v1/account/settings",
+            get(account::get_settings).put(account::put_settings),
+        )
+        .route(
+            "/api/v1/account",
+            axum::routing::delete(account::delete_account),
+        )
+        .route("/api/v1/conversations/{id}/prune", post(account::prune))
+        .route(
+            "/api/v1/archive/{id}",
+            axum::routing::delete(account::delete_archive),
+        )
+        .route("/api/v1/calls/config", get(calls::config))
+        .route("/api/v1/conversations/{id}/call", post(calls::start_call))
+        // Signalling for the SFU, on this origin. `/rtc/v1` is what the v1 SDK tries first.
+        .route("/rtc", get(calls::rtc))
+        .route("/rtc/validate", get(calls::rtc_validate))
+        .route("/rtc/v1", get(calls::rtc_v1))
+        .route("/rtc/v1/validate", get(calls::rtc_v1_validate))
         .route("/ws", get(ws::ws_handler))
         .layer(DefaultBodyLimit::max(256 * 1024))
         .with_state(state)

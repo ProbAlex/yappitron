@@ -34,3 +34,69 @@ provide TLS. That proxy must:
   delivery run over it).
 - **Not log requests.** The server keeps no metadata logs; a proxy that does defeats that.
 - Send HSTS (the gateway sets the other security headers itself).
+
+## Group calls (optional)
+
+Calls run on a LiveKit SFU (`livekit/livekit-server:v1.14.0`, the `livekit` compose service). It
+forwards media that the clients encrypt themselves, so it needs no keys from you. Calls are off
+until you turn them on. To enable them:
+
+1. Generate a key pair: a key of letters and digits, and a secret of at least 32 characters (for
+   example `openssl rand -hex 32`). Put both in `.env` as `YAP_LIVEKIT_KEY` and
+   `YAP_LIVEKIT_SECRET`, with `YAP_CALLS=on`.
+2. Set `LIVEKIT_NODE_IP` to the address clients dial for media: the public address of the VPS
+   when frp fronts the server, or this server's own public address otherwise. Clients connect to
+   it directly, so it must be reachable from the internet and must not be a private address.
+3. Forward the media ports (see below) and start the stack with the profile:
+   `docker compose -f compose.yml --env-file .env --profile calls up -d --build`.
+
+The web app reaches the SFU only through the gateway (`/rtc` and `/rtc/validate` on the same
+origin, which Caddy routes to the gateway). Nothing else of the SFU is exposed: its signalling
+port stays inside the compose network.
+
+### Ports
+
+| Port | Protocol | Where | Why |
+|---|---|---|---|
+| 7881 | TCP | this server, forwarded from the VPS | ICE over TCP, for networks that block UDP |
+| 7882 | UDP | this server, forwarded from the VPS | all media (preferred) |
+
+Both must be open on the path from the internet to this server, and the same numbers must be
+forwarded on the VPS. `LIVEKIT_NODE_IP` is the address clients use, so it is the VPS address when
+frp is in front.
+
+### frp example (VPS and home side)
+
+These lines are an EXAMPLE only. `../vps` runs HAProxy for port 443, which cannot carry UDP, so the
+media ports need frp (or another UDP-capable forwarder). Adapt them to your setup. Home (`frpc.toml`), one proxy per port and per protocol:
+
+```toml
+[[proxies]]
+name = "livekit-tcp"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 7881
+remotePort = 7881
+
+[[proxies]]
+name = "livekit-udp"
+type = "udp"
+localIP = "127.0.0.1"
+localPort = 7882
+remotePort = 7882
+```
+
+Also open 7881/tcp and 7882/udp in the VPS firewall. Media over frp is relayed through a TCP tunnel
+for UDP, so loss there costs more than on a direct connection. TCP alone is the fallback that was
+tested on the spike; it works.
+
+### Privacy
+
+- The SFU logs at `warn` only (`livekit.yaml`). The config has no webhooks and no participant or room
+  logging. Do not raise the level: info and debug lines name participants.
+- Nothing about calls is stored: no room list, no participant list, no call record. The gateway
+  keeps rate-limit counters in memory only.
+- The SFU sees who connects to a room, by device id, and the address they connect from. Media is
+  encrypted end to end. See [THREAT_MODEL.md](../../docs/THREAT_MODEL.md).
+- The SFU's signalling port is not published and the gateway does not log requests (as before).
+

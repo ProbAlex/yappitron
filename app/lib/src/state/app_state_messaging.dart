@@ -6,11 +6,7 @@ extension YapAppMessaging on YapApp {
   // ---------------------------------------------------------- link previews
 
 
-  Future<void> setLinkPreviews(bool on) async {
-    linkPreviews = on;
-    await store.putString('prefs.linkPreviews.$username', on ? '1' : '0');
-    notifyListeners();
-  }
+  Future<void> setLinkPreviews(bool on) => updateSettings((s) => s.linkPreviews = on);
 
   /// A card for the first link in [text], or none. Never blocks sending for long and never
   /// fails the send: a message goes out without a card if the page cannot be fetched.
@@ -97,30 +93,59 @@ extension YapAppMessaging on YapApp {
   }
 
   Future<void> _post(Conversation c, String body, List<Attachment> atts, List<LinkPreview> previews) async {
+    await _send(c, body: body, atts: atts, previews: previews);
+    clearDraft(c);
+  }
+
+  /// Encrypt and post one message and do the local bookkeeping. [ctl] makes it a control message
+  /// (see docs/V2_PLAN.md): `rcpt`, `meta`, `timer` change state on every device and are not
+  /// shown; `sys` is a line shown in the chat ("ana added bo").
+  Future<ChatMessage> _send(
+    Conversation c, {
+    String body = '',
+    List<Attachment> atts = const [],
+    List<LinkPreview> previews = const [],
+    String? ctl,
+    Map<String, dynamic>? data,
+  }) async {
     _checkCanSend(c);
     final now = DateTime.now();
     final payload = jsonEncode({
       'v': 2,
       'ts': now.millisecondsSinceEpoch,
+      // Control messages keep a (empty) body so older apps do not choke on a missing field.
       'body': body,
       if (atts.isNotEmpty) 'att': [for (final a in atts) a.toJson()],
       if (previews.isNotEmpty) 'pv': [for (final p in previews) p.toJson()],
+      'ctl': ?ctl,
+      'cd': ?data,
     });
     final ct = core.convEncrypt(_device!, uuidBytes(c.id), Uint8List.fromList(utf8.encode(payload)));
     await _saveDevice();
     final seq = await api.postMessage(c.id, 1, ct);
-    final m = ChatMessage(seq: seq, mine: true, time: now, text: body, attachments: atts, previews: previews);
-    c.addMessage(m);
+    final m = ChatMessage(
+      seq: seq,
+      mine: true,
+      time: now,
+      text: body,
+      attachments: atts,
+      previews: previews,
+      sender: username ?? '',
+      ctl: ctl,
+      data: data,
+    );
+    if (ctl == null || m.isSystem) c.addMessage(m);
     c.sentSeqs.add(seq);
-    c.liveDraft = null;
+    if (ctl == null) c.typers.clear();
     _advanceOwn(c);
-    _archiveQueue.add((conv: c.id, message: m));
+    if (ctl != 'rcpt') _archiveQueue.add((conv: c.id, message: m));
+    if (ctl != null) _applyControl(c, m);
     await _saveMessages(c);
     await _saveConvs();
     _rt?.sendAck(c.id, c.lastSeq);
-    clearDraft(c);
     notifyListeners();
     unawaited(_flushArchive());
+    return m;
   }
 
   // ------------------------------------------------------------ attachments

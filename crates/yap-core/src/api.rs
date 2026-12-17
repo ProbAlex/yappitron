@@ -16,7 +16,6 @@ use crate::auth::{self, LoginInProgress, RegistrationInProgress};
 use crate::blob;
 use crate::link;
 use crate::mls::Device;
-use crate::typing;
 use crate::vault;
 
 /// Method ids. Keep in sync with `docs/CORE_API.md` and the Dart client.
@@ -37,6 +36,10 @@ pub mod method {
     pub const CONV_COMMIT_CONFIRM: u16 = 16;
     pub const CONV_COMMIT_DISCARD: u16 = 17;
     pub const KEY_PACKAGE_SIGNER: u16 = 18;
+    pub const CONV_REMOVE_MEMBERS_STAGED: u16 = 24;
+    pub const CONV_ROSTER: u16 = 25;
+    pub const CONV_IS_ACTIVE: u16 = 26;
+    pub const CONV_EXPORT_SECRET: u16 = 27;
     pub const DEVICE_SIGNER: u16 = 19;
     pub const TYPING_SEAL: u16 = 13;
     pub const TYPING_OPEN: u16 = 14;
@@ -275,23 +278,52 @@ fn dispatch(m: u16, a: &Args) -> Res {
         FINGERPRINT => Ok(vec![
             link::fingerprint(a.bytes(0)?, a.bytes(1)?).into_bytes(),
         ]),
+        // args: handle, group id, seq (u64), mode (1 byte), text
         TYPING_SEAL => with_device(a.u32(0)?, |d| {
-            let gid = a.bytes(1)?;
-            let key = d.typing_key(gid).map_err(err)?;
-            let epoch = d.epoch(gid).map_err(err)?;
-            Ok(vec![typing::seal(&key, epoch, gid, a.u64(2)?, a.str(3)?)])
-        }),
-        TYPING_OPEN => with_device(a.u32(0)?, |d| {
-            let (gid, frame) = (a.bytes(1)?, a.bytes(2)?);
-            // Frames from another epoch (a commit we haven't applied yet, or an old one) are
-            // simply dropped by the caller.
-            if typing::epoch_of(frame).map_err(err)? != d.epoch(gid).map_err(err)? {
-                return Err("typing frame from a different epoch".into());
-            }
-            let opened = typing::open(&d.typing_key(gid).map_err(err)?, gid, frame).map_err(err)?;
+            let mode = *a.bytes(3)?.first().ok_or("missing typing mode")?;
             Ok(vec![
-                opened.seq.to_le_bytes().to_vec(),
-                opened.text.into_bytes(),
+                d.typing_seal(a.bytes(1)?, a.u64(2)?, mode, a.str(4)?)
+                    .map_err(err)?,
+            ])
+        }),
+        // result: seq (u64 LE), mode (1 byte), text, sender identity (`username/device-id`)
+        TYPING_OPEN => with_device(a.u32(0)?, |d| {
+            let f = d.typing_open(a.bytes(1)?, a.bytes(2)?).map_err(err)?;
+            Ok(vec![
+                f.seq.to_le_bytes().to_vec(),
+                vec![f.mode],
+                f.text.into_bytes(),
+                f.sender,
+            ])
+        }),
+        // args: handle, group id, identity prefix... ; builds a Remove commit WITHOUT applying it
+        CONV_REMOVE_MEMBERS_STAGED => with_device(a.u32(0)?, |d| {
+            let prefixes = (2..a.0.len())
+                .map(|i| a.bytes(i))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(vec![
+                d.remove_members_staged(a.bytes(1)?, &prefixes)
+                    .map_err(err)?,
+            ])
+        }),
+        // result per device: leaf (u32 LE), identity, signature key (three items each)
+        CONV_ROSTER => with_device(a.u32(0)?, |d| {
+            let mut out = vec![];
+            for e in d.roster(a.bytes(1)?).map_err(err)? {
+                out.push(e.leaf.to_le_bytes().to_vec());
+                out.push(e.identity);
+                out.push(e.signature_key);
+            }
+            Ok(out)
+        }),
+        CONV_IS_ACTIVE => with_device(a.u32(0)?, |d| {
+            Ok(vec![vec![d.is_active(a.bytes(1)?).map_err(err)? as u8]])
+        }),
+        // args: handle, group id, label, context, length (u32)
+        CONV_EXPORT_SECRET => with_device(a.u32(0)?, |d| {
+            Ok(vec![
+                d.export_secret(a.bytes(1)?, a.str(2)?, a.bytes(3)?, a.u32(4)? as usize)
+                    .map_err(err)?,
             ])
         }),
         AUTH_REGISTER_START => {

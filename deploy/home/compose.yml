@@ -56,12 +56,36 @@ services:
       SMTP_FROM: ${SMTP_FROM}
       # Encrypted attachments. Point the volume at a NAS mount in production.
       YAP_BLOB_DIR: /var/lib/yappitron/blobs
+      # Group calls (profile `calls`). Off unless YAP_CALLS=on. See deploy/home/README.md.
+      YAP_CALLS: ${YAP_CALLS:-off}
+      YAP_LIVEKIT_KEY: ${YAP_LIVEKIT_KEY:-}
+      YAP_LIVEKIT_SECRET: ${YAP_LIVEKIT_SECRET:-}
+      YAP_LIVEKIT_INTERNAL: http://livekit:7880
       RUST_LOG: warn
     volumes:
       - blobs:/var/lib/yappitron/blobs
     depends_on:
       postgres:
         condition: service_healthy
+    logging: *logging
+
+  # The SFU for group calls. Only started with `--profile calls`. Its signalling port stays inside
+  # the compose network (the gateway proxies it at /rtc); only the media ports are published.
+  livekit:
+    image: livekit/livekit-server:v1.14.0
+    profiles: ["calls"]
+    restart: unless-stopped
+    command: ["--config", "/etc/livekit.yaml"]
+    environment:
+      # Empty unless calls are set up (the profile is off by default): the SFU then refuses to start,
+      # and deploy/home/README.md says what to set.
+      LIVEKIT_KEYS: "${YAP_LIVEKIT_KEY:-}: ${YAP_LIVEKIT_SECRET:-}"
+      NODE_IP: ${LIVEKIT_NODE_IP:-}
+    volumes:
+      - ./livekit/livekit.yaml:/etc/livekit.yaml:ro,Z
+    ports:
+      - "7881:7881/tcp"
+      - "7882:7882/udp"
     logging: *logging
 
   caddy:

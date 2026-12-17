@@ -28,14 +28,17 @@ async fn accepted_pair(h: &Harness) -> (Client, Client, uuid::Uuid) {
 }
 
 fn seal(c: &Client, conv: uuid::Uuid, seq: u64, text: &str) -> String {
-    let key = c.mls.typing_key(conv.as_bytes()).unwrap();
-    let epoch = c.mls.epoch(conv.as_bytes()).unwrap();
-    B64.encode(typing::seal(&key, epoch, conv.as_bytes(), seq, text))
+    let frame = c
+        .mls
+        .typing_seal(conv.as_bytes(), seq, typing::MODE_PREVIEW, text)
+        .unwrap();
+    B64.encode(frame)
 }
 
-fn open(c: &Client, conv: uuid::Uuid, frame: &str) -> typing::Opened {
-    let key = c.mls.typing_key(conv.as_bytes()).unwrap();
-    typing::open(&key, conv.as_bytes(), &B64.decode(frame).unwrap()).unwrap()
+fn open(c: &Client, conv: uuid::Uuid, frame: &str) -> yap_core::mls::TypingFrame {
+    c.mls
+        .typing_open(conv.as_bytes(), &B64.decode(frame).unwrap())
+        .unwrap()
 }
 
 #[tokio::test]

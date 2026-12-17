@@ -1,0 +1,9 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - build/**
+    - worker/**   # copied livekit_client worker sources, not spike code
+    - platform_snippets/**   # not built here (no Android/iOS SDK); see docs/spikes/calls.md
+    - web/**
+    - linux/**
