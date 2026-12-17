@@ -7,6 +7,10 @@ import 'dart:typed_data';
 import 'package:video_player/video_player.dart';
 import 'package:web/web.dart' as web;
 
+/// Whether this browser can play the type (the answer "maybe" still counts: the codecs inside
+/// may not be there, and the player reports that when it opens the file).
+bool canPlayVideo(String mime) => web.HTMLVideoElement().canPlayType(mime).isNotEmpty;
+
 /// The browser plays video from a blob URL.
 bool get inlineVideoSupported => true;
 
@@ -14,6 +18,22 @@ class StagedVideo {
   StagedVideo._(this.controller, this._url);
   final VideoPlayerController controller;
   final String _url;
+
+  /// Sets what the plugin does not: preload the metadata, and play inline on older iPhones
+  /// (webkit-playsinline). Call after initialize(), when the plugin has created the element.
+  /// The element is found by its blob URL; nothing changes when it is not found.
+  void prepareElement() {
+    final all = web.document.querySelectorAll('video');
+    for (var i = 0; i < all.length; i++) {
+      // querySelectorAll('video') returns video elements only.
+      final el = all.item(i) as web.HTMLVideoElement?;
+      if (el != null && el.src == _url) {
+        el.preload = 'metadata';
+        el.playsInline = true;
+        el.setAttribute('webkit-playsinline', '');
+      }
+    }
+  }
 
   Future<void> release() async {
     await controller.dispose();

@@ -49,6 +49,12 @@ abstract final class MediaStrings {
   static const videoCouldNotPlay = 'This video could not be played here. You can save it and open it on your device.';
   static const videoOpensOutside = 'Opens in your video player';
   static const videoOpened = 'Opened in your video player';
+  static String videoDownloading(String size) => 'Downloading $size...';
+  static const videoNetworkError = 'Could not download this video. Check your connection and try again.';
+  static const videoCouldNotDecrypt = 'This video could not be decrypted. The file may be damaged.';
+  static const videoGone = 'This video is no longer on the server.';
+  static const videoTooLarge = 'This video is too large to open in the browser. Save it to open it on your device.';
+  static const saveVideo = 'Save';
 
   // Text and markdown
   static String textLabel(String name) => 'Text file $name';
