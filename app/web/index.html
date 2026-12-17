@@ -41,10 +41,82 @@
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
+  <!-- Browser chrome colour follows the system theme. Tidepool ink and off-white. -->
+  <meta name="theme-color" content="#F7F6F2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0B1016" media="(prefers-color-scheme: dark)">
+
+  <!-- Instant splash. Plain HTML and CSS, painted before the 12 MB app has loaded. Removed by
+       yap_splash.js when Flutter draws its first frame. Matches the app's booting screen. -->
+  <style>
+    :root { color-scheme: light dark; }
+    html, body { background: #F7F6F2; margin: 0; }
+    #yap-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 2147483000;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background: #F7F6F2;
+      color: #123330;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      transition: opacity 240ms ease;
+      pointer-events: none;
+    }
+    #yap-splash.yap-gone { opacity: 0; }
+    #yap-splash .yap-mark {
+      width: 56px;
+      height: 56px;
+      border-radius: 16px;
+      background: #0B6B68;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #yap-splash .yap-mark svg { width: 30px; height: 30px; stroke: #FFFFFF; }
+    #yap-splash .yap-name {
+      font-size: 19px;
+      font-weight: 600;
+      letter-spacing: -0.3px;
+    }
+    #yap-splash .yap-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #13877F;
+      box-shadow: 0 0 10px 2px rgba(19, 135, 127, 0.35);
+      animation: yap-pulse 1600ms ease-in-out infinite;
+    }
+    @keyframes yap-pulse {
+      0%, 100% { transform: scale(0.8); opacity: 0.5; }
+      50% { transform: scale(1); opacity: 1; }
+    }
+    @media (prefers-color-scheme: dark) {
+      html, body { background: #0B1016; }
+      #yap-splash { background: #0B1016; color: #E6EDF3; }
+      #yap-splash .yap-mark { background: #63D3C6; }
+      #yap-splash .yap-mark svg { stroke: #00302B; }
+      #yap-splash .yap-dot { background: #5EE6D6; box-shadow: 0 0 10px 2px rgba(94, 230, 214, 0.3); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #yap-splash .yap-dot { animation: none; opacity: 0.8; }
+    }
+  </style>
   <title>Yappitron</title>
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
+  <div id="yap-splash" role="presentation" aria-hidden="true">
+    <div class="yap-mark">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+        <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4.5 3.5V17H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>
+      </svg>
+    </div>
+    <div class="yap-name">Yappitron</div>
+    <div class="yap-dot"></div>
+  </div>
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader
@@ -56,6 +128,8 @@
   <!-- Loads the Rust crypto core (WebAssembly) and exposes `yapCall` / `yapReady`. It is a
        separate file, not an inline script, so the strict Content-Security-Policy holds. -->
   <script type="module" src="yap_boot.js"></script>
+  <!-- Removes the splash above once Flutter has drawn its first frame. External, not inline. -->
+  <script src="yap_splash.js"></script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>
