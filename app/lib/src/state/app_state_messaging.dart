@@ -129,7 +129,7 @@ extension YapAppMessaging on YapApp {
     c.sentSeqs.add(seq);
     if (ctl == null) c.typers.clear();
     _advanceOwn(c);
-    if (ctl != 'rcpt') _archiveQueue.add((conv: c.id, message: m));
+    if (ctl != 'rcpt' && ctl != 'call') _archiveQueue.add((conv: c.id, message: m));
     if (ctl != null) _applyControl(c, m);
     await _saveMessages(c);
     await _saveConvs();

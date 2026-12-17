@@ -9,14 +9,19 @@ import 'package:flutter/foundation.dart';
 
 import '../api/api_client.dart';
 import '../api/realtime.dart';
+import '../calls/call_keys.dart';
+import '../calls/call_media.dart';
+import '../calls/livekit_media.dart';
 import '../core/codec.dart';
 import '../core/yap_core.dart';
 import '../data/local_store.dart';
+import '../ui/strings/calls.dart';
 import 'ids.dart';
 import 'image_size.dart';
 import 'links.dart';
 import 'models.dart';
 import 'recovery_key.dart';
+import 'call_session.dart';
 import 'settings.dart';
 
 part 'app_state_session.dart';
@@ -27,6 +32,7 @@ part 'app_state_typing.dart';
 part 'app_state_control.dart';
 part 'app_state_conversations.dart';
 part 'app_state_messaging.dart';
+part 'app_state_calls.dart';
 
 /// Largest file that can be sent (the server enforces its own limit too).
 const maxAttachmentBytes = 100 * 1024 * 1024;
@@ -149,6 +155,9 @@ class YapApp extends ChangeNotifier {
   /// The person's settings (synced across their devices).
   AppSettings settings = AppSettings();
 
+  /// Calls: availability, the call in progress and the ring state (see app_state_calls.dart).
+  final CallsState calls = CallsState();
+
   String get serverUrl => _serverUrl;
 
   /// This installation's device id on the server.
@@ -175,6 +184,8 @@ class YapApp extends ChangeNotifier {
   @override
   void notifyListeners() {
     if (!_disposed) super.notifyListeners();
+    // A call in progress follows the group's key schedule: rotate when the epoch moved on.
+    if (!_disposed && calls.session != null) callsOnStateChanged();
   }
 
 
@@ -193,6 +204,12 @@ class YapApp extends ChangeNotifier {
     }
     _rt?.close();
     api.close();
+    final call = calls.session;
+    if (call != null) {
+      calls.session = null;
+      call.switchTimer?.cancel();
+      unawaited(call.media.close());
+    }
     super.dispose();
   }
 }
