@@ -1,6 +1,6 @@
 // The chat list: the Chats header (large title that collapses, compose button, account menu), the
 // connection pill (only when not connected), search, filter chips, the rows and the empty, loading
-// and no-match states. Rows come from chat_row.dart; their actions from row_actions.dart.
+// and no-match states. Rows come from chat_row.dart; their actions from chat_actions_ui.dart.
 
 import 'dart:async';
 
@@ -23,7 +23,7 @@ import 'chat_preview.dart';
 import 'chat_row.dart';
 import 'compose.dart';
 import 'device_banner.dart';
-import 'row_actions.dart';
+import 'chat_actions_ui.dart';
 import 'row_entrance.dart';
 
 class ChatList extends StatefulWidget {
@@ -193,7 +193,7 @@ class _ChatListState extends State<ChatList> {
     final pref = settings.prefOf(c.id);
     final preview = chatPreview(c, blocked: app.blockedUsernames);
     final last = lastVisibleMessage(c, blocked: app.blockedUsernames);
-    final acts = chatRowActions(context, app, c);
+    final acts = chatActions(context, app, c);
     return ChatRow(
       leading: YapAvatar(name: c.peer, live: preview.typing),
       title: c.title,
@@ -209,10 +209,9 @@ class _ChatListState extends State<ChatList> {
           : null,
       selected: c.id == widget.selectedId,
       onTap: () => widget.onOpen(c),
-      // TODO(menu): the long-press menu replaces the row's "..." button; see chat_row.dart.
-      swipeStart: acts.start,
-      swipeEnd: acts.end,
-      menu: chatMenuFrom(acts),
+      swipeStart: acts.swipeStart,
+      swipeEnd: acts.swipeEnd,
+      menu: acts.menu,
       menuLabel: HomeStrings.moreActions(c.title),
     );
   }

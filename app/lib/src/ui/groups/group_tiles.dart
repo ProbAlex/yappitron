@@ -6,7 +6,7 @@ import '../../state/app_state.dart';
 import '../../state/models.dart';
 import '../home/chat_preview.dart';
 import '../home/chat_row.dart';
-import '../home/row_actions.dart';
+import '../home/chat_actions_ui.dart';
 import '../strings/groups.dart';
 import '../strings/home.dart';
 import 'group_avatar.dart';
@@ -36,7 +36,7 @@ class GroupChatTile extends StatelessWidget {
     final preview = chatPreview(c, blocked: app.blockedUsernames);
     final last = lastVisibleMessage(c, blocked: app.blockedUsernames);
     final pref = app.settings.prefOf(c.id);
-    final acts = chatRowActions(context, app, c);
+    final acts = chatActions(context, app, c);
     final now = DateTime.now();
     return ChatRow(
       selected: selected,
@@ -52,9 +52,9 @@ class GroupChatTile extends StatelessWidget {
       pinned: pref.isPinned,
       muted: app.isMuted(c.id),
       onTap: onTap,
-      swipeStart: acts.start,
-      swipeEnd: acts.end,
-      menu: chatMenuFrom(acts),
+      swipeStart: acts.swipeStart,
+      swipeEnd: acts.swipeEnd,
+      menu: acts.menu,
       menuLabel: HomeStrings.moreActions(c.title),
     );
   }

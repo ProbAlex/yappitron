@@ -7,23 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/haptics.dart';
 import '../theme/theme.dart';
-
-/// One action on a row: shown in the swipe panel, and in the row's "..." menu.
-class ChatRowAction {
-  const ChatRowAction({
-    required this.label,
-    required this.icon,
-    required this.onPressed,
-    this.destructive = false,
-  });
-
-  final String label;
-  final IconData icon;
-  final VoidCallback onPressed;
-
-  /// Deletes or blocks: drawn in the danger colour.
-  final bool destructive;
-}
+import '../widgets/action_menu.dart';
 
 class SwipeRow extends StatefulWidget {
   const SwipeRow({
@@ -37,10 +21,10 @@ class SwipeRow extends StatefulWidget {
   final Widget child;
 
   /// Revealed by a drag to the right (from the left edge).
-  final List<ChatRowAction> startActions;
+  final List<YapMenuAction> startActions;
 
   /// Revealed by a drag to the left (from the right edge).
-  final List<ChatRowAction> endActions;
+  final List<YapMenuAction> endActions;
 
   /// Off on wide layouts, where the row's menu does the same job.
   final bool enabled;
@@ -165,7 +149,7 @@ class _SwipeRowState extends State<SwipeRow> {
 
 class _Panel extends StatelessWidget {
   const _Panel({required this.actions, required this.onAction});
-  final List<ChatRowAction> actions;
+  final List<YapMenuAction> actions;
   final VoidCallback onAction;
 
   @override
@@ -181,7 +165,7 @@ class _Panel extends StatelessWidget {
               child: InkWell(
                 onTap: () {
                   onAction();
-                  a.onPressed();
+                  a.onTap();
                 },
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: YapSpace.xs),

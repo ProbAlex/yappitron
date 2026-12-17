@@ -1,7 +1,8 @@
 // One row of the chat list, for people and groups alike: avatar, name, a line of preview, the time,
-// unread state and the row's actions. On phones a swipe reveals actions (see swipe_row.dart); on
-// desktop a "..." button appears on hover or focus. Every action is also in that menu, so the keyboard
-// and screen readers reach them without a swipe.
+// unread state and the row's actions. A long-press (phones) or a right-click (desktop) opens the
+// row's menu (see action_menu.dart), and desktop also shows a "..." button on hover or focus. On
+// phones a swipe reveals the two start and end actions (see swipe_row.dart). Every action is in the
+// menu, so the keyboard and screen readers reach them without a swipe.
 
 import 'package:material_ui/material_ui.dart';
 
@@ -10,9 +11,8 @@ import '../strings/home.dart';
 import '../theme/theme.dart';
 import '../theme/widgets.dart';
 import '../theme/ghost_bubble.dart';
+import '../widgets/action_menu.dart';
 import 'swipe_row.dart';
-
-export 'swipe_row.dart' show ChatRowAction;
 
 /// Row height: a fixed 72 dp so the list scrolls evenly and the touch targets stay generous.
 const double chatRowHeight = 72;
@@ -32,11 +32,10 @@ class ChatRow extends StatefulWidget {
     this.delivery,
     this.selected = false,
     this.onTap,
-    this.onLongPress,
     this.trailing,
     this.swipeStart = const [],
     this.swipeEnd = const [],
-    this.menu,
+    this.menu = const [],
     this.menuLabel,
   });
 
@@ -59,22 +58,19 @@ class ChatRow extends StatefulWidget {
   final bool selected;
   final VoidCallback? onTap;
 
-  // TODO(menu): the long-press menu component replaces this callback's use here.
-  final VoidCallback? onLongPress;
-
   /// Replaces the time and count (invitations show accept and decline here).
   final Widget? trailing;
 
   /// Revealed by a swipe to the right (phones).
-  final List<ChatRowAction> swipeStart;
+  final List<YapMenuAction> swipeStart;
 
   /// Revealed by a swipe to the left (phones).
-  final List<ChatRowAction> swipeEnd;
+  final List<YapMenuAction> swipeEnd;
 
-  /// The actions in the "..." menu. Defaults to the swipe actions, start then end.
-  final List<ChatRowAction>? menu;
+  /// The row's menu: long-press, right-click, the "..." button and the keyboard open it.
+  final List<YapMenuEntry> menu;
 
-  /// Tooltip and name of the "..." button.
+  /// Tooltip and name of the "..." button (desktop).
   final String? menuLabel;
 
   @override
@@ -86,9 +82,6 @@ class _ChatRowState extends State<ChatRow> {
   bool _focused = false;
   bool _pressed = false;
 
-  List<ChatRowAction> get _menu =>
-      widget.menu ?? [...widget.swipeStart, ...widget.swipeEnd];
-
   void _setPressed(bool v) {
     if (_pressed != v) setState(() => _pressed = v);
   }
@@ -99,7 +92,6 @@ class _ChatRowState extends State<ChatRow> {
     final text = Theme.of(context).textTheme;
     final unreadRow = widget.unread > 0;
     final wide = ScreenClass.of(context) == ScreenClass.expanded;
-    final menu = _menu;
     final reduced = YapMotion.reduced(context);
 
     final row = SizedBox(
@@ -198,25 +190,24 @@ class _ChatRowState extends State<ChatRow> {
                     ],
                   ],
                 ),
-              if (menu.isNotEmpty)
-                _RowMenu(
-                  actions: menu,
-                  label:
-                      widget.menuLabel ?? HomeStrings.moreActions(widget.title),
-                  visible: _hovered || _focused,
-                ),
             ],
           ),
           onTap: widget.onTap,
-          onLongPress: widget.onLongPress,
         ),
       ),
+    );
+
+    final target = YapMenuTarget(
+      entries: widget.menu,
+      showMoreButton: wide && widget.menu.isNotEmpty,
+      moreLabel: widget.menuLabel ?? HomeStrings.moreActions(widget.title),
+      child: row,
     );
 
     final body = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        row,
+        target,
         Padding(
           padding: const EdgeInsets.only(left: 8 + 12 + YapAvatar.medium + 12),
           child: Divider(height: 1, thickness: 1, color: c.divider),
@@ -347,57 +338,6 @@ class _GlowDot extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// The "..." button with the row's actions. Kept in the tree at all times so keyboard focus reaches
-/// it; only its opacity follows hover and focus.
-class _RowMenu extends StatelessWidget {
-  const _RowMenu({
-    required this.actions,
-    required this.label,
-    required this.visible,
-  });
-  final List<ChatRowAction> actions;
-  final String label;
-  final bool visible;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.yap;
-    return AnimatedOpacity(
-      opacity: visible ? 1 : 0,
-      duration: YapMotion.duration(context, YapMotion.fast),
-      child: PopupMenuButton<int>(
-        tooltip: label,
-        icon: Icon(Icons.more_horiz, color: c.textMuted),
-        onSelected: (i) => actions[i].onPressed(),
-        itemBuilder: (_) => [
-          for (var i = 0; i < actions.length; i++)
-            PopupMenuItem<int>(
-              value: i,
-              child: Row(
-                children: [
-                  Icon(
-                    actions[i].icon,
-                    size: 20,
-                    color: actions[i].destructive ? c.danger : c.text,
-                  ),
-                  const SizedBox(width: YapSpace.md),
-                  Flexible(
-                    child: Text(
-                      actions[i].label,
-                      style: TextStyle(
-                        color: actions[i].destructive ? c.danger : null,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-        ],
       ),
     );
   }
