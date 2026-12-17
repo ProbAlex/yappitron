@@ -55,8 +55,8 @@ carries the whole system: **anything live glows, anything at rest is calm.**
 
 A typing preview, the speaking ring in a call, the recording waveform, a send button with something
 to send, and a new unread dot all get a soft glow in the accent colour. Everything else is quiet:
-hairline dividers, soft surfaces in layers, plenty of air. Motion has a job. It confirms a tap,
-carries a new bubble in, or shows that something is live. It is never decoration.
+hairline dividers, soft surfaces in layers, plenty of air. Motion has a job: it confirms a tap,
+carries a new bubble in, or shows that something is live.
 
 The dark ink is blue-black, not pure black, which keeps dark mode from looking like a hole.
 Light mode is warm off-white with deep teal ink, like good paper. Density is balanced: about six to
