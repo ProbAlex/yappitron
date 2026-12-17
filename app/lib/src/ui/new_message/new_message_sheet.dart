@@ -497,26 +497,56 @@ class _ToField extends StatelessWidget {
                 SizedBox(
                   key: const ValueKey('to-field'),
                   width: 170,
-                  child: TextField(
-                    controller: controller,
-                    focusNode: focusNode,
-                    autofocus: true,
-                    enabled: enabled,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    keyboardType: TextInputType.visiblePassword,
-                    textInputAction: TextInputAction.done,
-                    onChanged: onChanged,
-                    onSubmitted: onSubmitted,
-                    // Enter adds a person and keeps the cursor here. Without this Flutter drops
-                    // focus on "done".
-                    onEditingComplete: () {},
-                    decoration: const InputDecoration(
-                      labelText: NewMessageStrings.toLabel,
-                      floatingLabelBehavior: FloatingLabelBehavior.never,
-                      border: InputBorder.none,
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(vertical: 10),
+                  // The field always holds a hidden character (see the sheet's sentinel), so a
+                  // decoration label would never show and screen readers would find no name. The
+                  // name is set here, and the visible prompt is drawn under the field.
+                  child: Semantics(
+                    label: NewMessageStrings.toLabel,
+                    child: Stack(
+                      alignment: AlignmentDirectional.centerStart,
+                      children: [
+                        ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: controller,
+                          builder: (context, value, _) {
+                            final empty = value.text
+                                .replaceAll('\u200b', '')
+                                .isEmpty;
+                            if (!empty || chips.isNotEmpty) {
+                              return const SizedBox.shrink();
+                            }
+                            return IgnorePointer(
+                              child: ExcludeSemantics(
+                                child: Text(
+                                  NewMessageStrings.toLabel,
+                                  style: theme.textTheme.bodyLarge?.copyWith(
+                                    color: c.textMuted,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                        TextField(
+                          controller: controller,
+                          focusNode: focusNode,
+                          autofocus: true,
+                          enabled: enabled,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          keyboardType: TextInputType.visiblePassword,
+                          textInputAction: TextInputAction.done,
+                          onChanged: onChanged,
+                          onSubmitted: onSubmitted,
+                          // Enter adds a person and keeps the cursor here. Without this Flutter
+                          // drops focus on "done".
+                          onEditingComplete: () {},
+                          decoration: const InputDecoration(
+                            border: InputBorder.none,
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(vertical: 10),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),

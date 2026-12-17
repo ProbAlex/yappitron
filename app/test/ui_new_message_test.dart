@@ -128,7 +128,10 @@ Finder _field(String label) => find.byWidgetPredicate(
 bool _isChipRemove(Widget w) =>
     w is Tooltip && (w.message ?? '').endsWith(', remove');
 
-Finder get _to => _field(NewMessageStrings.toLabel);
+Finder get _to => find.descendant(
+  of: find.byKey(const ValueKey('to-field')),
+  matching: find.byType(TextField),
+);
 
 /// Pumps a button that opens the sheet and records what the sheet returned.
 Future<({String? Function() result})> _open(
@@ -214,6 +217,30 @@ void main() {
           reason: 'nobody chosen yet',
         );
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'the To: field has an accessible name and shows its prompt while empty and focused',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        await _open(tester, phone, FakeActions());
+        expect(
+          tester.getSemantics(_to),
+          isSemantics(
+            isTextField: true,
+            isFocused: true,
+            label: NewMessageStrings.toLabel,
+          ),
+        );
+        expect(find.text(NewMessageStrings.toLabel), findsOneWidget);
+        await _add(tester, 'bob');
+        expect(
+          find.text(NewMessageStrings.toLabel),
+          findsNothing,
+          reason: 'the prompt goes once someone is chosen',
+        );
+        semantics.dispose();
       },
     );
 
