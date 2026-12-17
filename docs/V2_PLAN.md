@@ -31,6 +31,28 @@ main  <-  preproduction  <-  feature/<name>   (one branch per feature, forked fr
 | `feature/wiring` | stored settings made real: disappearing messages, auto-download, metadata stripping, switches, PIN hash | merged |
 | `feature/calls` | LiveKit SFU, E2EE calls (DM + group), camera, screen share | merged (server + client; browser calls verified against a real SFU; native platforms unverified, see docs/CALLS.md) |
 
+## Production
+
+Deployed on 2026-12-17 from `main` (c7dbf86), with calls **off**.
+
+- Before the change: database dump, copies of the compose file and env file, the old gateway image
+  tagged `pre-v2`, and a copy of the web directory. A second dump was taken just before the cutover.
+- Migration `0005_v2.sql` was rehearsed first on a throwaway restore of the dump. All five
+  migrations applied, the new gateway started, and row counts matched. In production the same
+  migration ran on startup and the counts (accounts, conversations, members, messages, devices,
+  blobs, archive) were identical before and after.
+- Order: gateway first, then the web files. Only the gateway container was recreated.
+- Checked afterwards: the served files are byte-identical to the build, the app boots in a browser
+  with no request to any other host and no console errors, and `/api/v1/calls/config` answers 401
+  (the route exists, calls are not configured).
+- Not done in production: no sign-up smoke test, because creating an account needs a code sent to a
+  real email address. Sign-up, chat, groups, receipts, media and calls were exercised only by the
+  `e2e*` suites against a local gateway.
+- Rolling back: retag the `pre-v2` image as `local`, restore the compose and env copies, restore the
+  web copy. The migration only adds columns and tables, so the old gateway runs on the new schema.
+- Calls stay off until the home server runs LiveKit and the VPS forwards its ports (see
+  [CALLS.md](CALLS.md)).
+
 Wired on `feature/wiring`: disappearing messages (timer control message, `ex`, local expiry, `/prune`),
 auto-download rules (device-local), photo metadata stripping, markdown and link-confirm switches, PIN hash
 (Argon2id, `KDF_SLOW`).
@@ -145,4 +167,6 @@ lock PIN, screen privacy, auto-download rules.
 - Test accounts are named `e2e*`; never touch the real accounts. Never `docker prune`; never touch
   the `mysql-doctors` container.
 - Final: full check on `preproduction`, visual check of screenshots (phone + desktop widths),
-  then merge to `main`, deploy, smoke-test prod with `e2e*` accounts and clean up (files first).
+  then merge to `main`, deploy, smoke-test prod. Sign-up on prod needs a real email, so the
+  smoke test there is read-only (see Production). If an `e2e*` account is ever created on prod,
+  delete its files first, then the account.
