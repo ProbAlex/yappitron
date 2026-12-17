@@ -11,9 +11,18 @@ import 'strings/groups.dart';
 import 'groups/group_messages.dart';
 import 'groups/group_text.dart';
 import 'home_screen.dart' show isTouchPlatform;
+import 'media/layout.dart';
+import 'media/links.dart';
+import 'receipts/receipt_ticks.dart';
+import 'receipts/seen_by.dart';
 
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key, required this.app, required this.conversationId, this.embedded = false});
+  const ChatScreen({
+    super.key,
+    required this.app,
+    required this.conversationId,
+    this.embedded = false,
+  });
   final YapApp app;
   final String conversationId;
 
@@ -42,7 +51,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
-    if (app.openConversationId == widget.conversationId) app.openConversationId = null;
+    if (app.openConversationId == widget.conversationId) {
+      app.openConversationId = null;
+    }
     _text.dispose();
     _scroll.dispose();
     _focus.dispose();
@@ -86,7 +97,11 @@ class _ChatScreenState extends State<ChatScreen> {
       builder: (context, _) {
         final c = app.conversation(widget.conversationId);
         if (c == null) {
-          return const Scaffold(body: Center(child: Text('This conversation is no longer available')));
+          return const Scaffold(
+            body: Center(
+              child: Text('This conversation is no longer available'),
+            ),
+          );
         }
         if (app.openConversationId == c.id && c.unread > 0) {
           WidgetsBinding.instance.addPostFrameCallback((_) => app.markRead(c));
@@ -107,12 +122,31 @@ class _ChatScreenState extends State<ChatScreen> {
                   content: Text('This person declined your message request.'),
                   actions: [SizedBox.shrink()],
                 ),
-              Expanded(child: _Messages(app: app, conversation: c, scroll: _scroll)),
+              Expanded(
+                child: _Messages(app: app, conversation: c, scroll: _scroll),
+              ),
               if (app.busy.contains(c.id)) const LinearProgressIndicator(),
+              ValueListenableBuilder<PendingPreview?>(
+                valueListenable: app.pendingPreview,
+                builder: (context, pending, _) => pending == null
+                    ? const SizedBox.shrink()
+                    : PreviewBuildingChip(pending: pending),
+              ),
               if (_error != null)
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                  child: Semantics(liveRegion: true, child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 4,
+                  ),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _error!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ),
                 ),
               _Composer(
                 controller: _text,
@@ -145,21 +179,26 @@ class _StaleBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialBanner(
-        content: Text('Your encryption keys were reset, so this chat is read-only here. '
-            'Start a new chat with ${conversation.peer} to talk again.'),
-        actions: [
-          FilledButton(
-            onPressed: () async {
-              try {
-                await app.startConversation(conversation.peer);
-              } on ApiException catch (e) {
-                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-              }
-            },
-            child: const Text('Start a new chat'),
-          ),
-        ],
-      );
+    content: Text(
+      'Your encryption keys were reset, so this chat is read-only here. '
+      'Start a new chat with ${conversation.peer} to talk again.',
+    ),
+    actions: [
+      FilledButton(
+        onPressed: () async {
+          try {
+            await app.startConversation(conversation.peer);
+          } on ApiException catch (e) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(SnackBar(content: Text(e.message)));
+            }
+          }
+        },
+        child: const Text('Start a new chat'),
+      ),
+    ],
+  );
 }
 
 class _RequestBanner extends StatelessWidget {
@@ -169,16 +208,28 @@ class _RequestBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialBanner(
-        content: Text('${conversation.peer} wants to chat. They cannot see when you read this, and live typing is off until you accept.'),
-        actions: [
-          TextButton(onPressed: () => app.decline(conversation), child: const Text('Decline')),
-          FilledButton(onPressed: () => app.accept(conversation), child: const Text('Accept')),
-        ],
-      );
+    content: Text(
+      '${conversation.peer} wants to chat. They cannot see when you read this, and live typing is off until you accept.',
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => app.decline(conversation),
+        child: const Text('Decline'),
+      ),
+      FilledButton(
+        onPressed: () => app.accept(conversation),
+        child: const Text('Accept'),
+      ),
+    ],
+  );
 }
 
 class _Messages extends StatelessWidget {
-  const _Messages({required this.app, required this.conversation, required this.scroll});
+  const _Messages({
+    required this.app,
+    required this.conversation,
+    required this.scroll,
+  });
   final YapApp app;
   final Conversation conversation;
   final ScrollController scroll;
@@ -191,83 +242,145 @@ class _Messages extends StatelessWidget {
     // Newest at the bottom: the list is reversed so the viewport stays anchored there. Who is
     // typing sits below the newest message, one row per person.
     final extra = typers.length;
-    return ListView.builder(
-      controller: scroll,
-      reverse: true,
-      padding: const EdgeInsets.all(12),
-      itemCount: msgs.length + extra,
-      itemBuilder: (context, i) {
-        if (i < extra) {
-          final t = typers[i];
-          return TypingRow(name: t.sender, draft: t, showName: c.isGroup);
-        }
-        final idx = msgs.length - 1 - (i - extra);
-        final m = msgs[idx];
-        if (m.isSystem) return SystemLine(text: m.text);
-        final prev = idx > 0 ? msgs[idx - 1] : null;
-        final bubble = _Bubble(app: app, message: m, showTime: prev == null || m.time.difference(prev.time).inMinutes >= 5);
-        if (!c.isGroup) return bubble;
-        final edges = runEdges(msgs, idx);
-        return GroupMessageFrame(
-          sender: m.sender,
-          mine: m.mine,
-          showName: edges.showName,
-          showAvatar: edges.showAvatar,
-          child: bubble,
-        );
-      },
+    return LayoutBuilder(
+      builder: (context, constraints) => ListView.builder(
+        controller: scroll,
+        reverse: true,
+        padding: const EdgeInsets.all(12),
+        itemCount: msgs.length + extra,
+        itemBuilder: (context, i) {
+          if (i < extra) {
+            final t = typers[i];
+            return TypingRow(name: t.sender, draft: t, showName: c.isGroup);
+          }
+          final idx = msgs.length - 1 - (i - extra);
+          final m = msgs[idx];
+          if (m.isSystem) return SystemLine(text: m.text);
+          final prev = idx > 0 ? msgs[idx - 1] : null;
+          // Keyed by the message: a list item must never reuse the state (loaded bytes, video
+          // players) of another message that happened to sit in the same slot. In a group the
+          // avatar column takes some of the width, so media is sized against what is left.
+          final bubble = _Bubble(
+            key: ValueKey('msg-${m.seq}'),
+            app: app,
+            conversation: c,
+            message: m,
+            showTime: prev == null || m.time.difference(prev.time).inMinutes >= 5,
+            columnWidth: constraints.maxWidth - (c.isGroup && !m.mine ? groupAvatarSlot : 0),
+          );
+          if (!c.isGroup) return bubble;
+          final edges = runEdges(msgs, idx);
+          return GroupMessageFrame(
+            sender: m.sender,
+            mine: m.mine,
+            showName: edges.showName,
+            showAvatar: edges.showAvatar,
+            child: bubble,
+          );
+        },
+      ),
     );
   }
 }
 
+/// One message. Photos and files, the text (in a bubble), then link cards: each is its own
+/// block, aligned to the side the message is on. [columnWidth] is the width of the chat column,
+/// which media and bubbles are sized against.
 class _Bubble extends StatelessWidget {
-  const _Bubble({required this.app, required this.message, required this.showTime});
+  const _Bubble({
+    super.key,
+    required this.app,
+    required this.conversation,
+    required this.message,
+    required this.showTime,
+    required this.columnWidth,
+  });
   final YapApp app;
+  final Conversation conversation;
   final ChatMessage message;
   final bool showTime;
+  final double columnWidth;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final mine = message.mine;
+    final align = mine ? Alignment.centerRight : Alignment.centerLeft;
+    final media = mediaMaxWidth(columnWidth);
+    final host = mediaHostFor(app);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (showTime)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(shortTime(message.time), textAlign: TextAlign.center, style: Theme.of(context).textTheme.labelSmall),
+            child: Text(
+              shortTime(message.time),
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
           ),
-        Align(
-          alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-          child: Semantics(
-            label: '${mine ? 'You' : 'They'} said: ${message.summary}',
-            child: Container(
-              margin: const EdgeInsets.symmetric(vertical: 2),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-              constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.75),
-              decoration: BoxDecoration(
-                color: mine ? scheme.primaryContainer : scheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.only(
-                  topLeft: const Radius.circular(18),
-                  topRight: const Radius.circular(18),
-                  bottomLeft: Radius.circular(mine ? 18 : 4),
-                  bottomRight: Radius.circular(mine ? 4 : 18),
+        if (message.attachments.isNotEmpty)
+          Align(
+            alignment: align,
+            child: AttachmentGroup(
+              host: host,
+              attachments: message.attachments,
+              width: media,
+              mine: mine,
+            ),
+          ),
+        if (message.text.isNotEmpty)
+          Align(
+            alignment: align,
+            child: Semantics(
+              label: '${mine ? 'You' : 'They'} said: ${message.text}',
+              child: Container(
+                margin: const EdgeInsets.symmetric(vertical: 2),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 9,
                 ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (message.attachments.isNotEmpty) AttachmentList(app: app, attachments: message.attachments),
-                  if (message.text.isNotEmpty) LinkText(message.text),
-                  for (final p in message.previews)
-                    Padding(padding: const EdgeInsets.only(top: 6), child: LinkPreviewCard(app: app, preview: p)),
-                ],
+                constraints: BoxConstraints(
+                  maxWidth: columnWidth * kMediaColumnFraction,
+                ),
+                decoration: BoxDecoration(
+                  color: mine
+                      ? scheme.primaryContainer
+                      : scheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.only(
+                    topLeft: const Radius.circular(18),
+                    topRight: const Radius.circular(18),
+                    bottomLeft: Radius.circular(mine ? 18 : 4),
+                    bottomRight: Radius.circular(mine ? 4 : 18),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Flexible(child: LinkText(message.text)),
+                    ReceiptTicks(conversation: conversation, message: message),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
+        for (final p in message.previews)
+          Align(
+            alignment: align,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 2),
+              child: LinkCard(host: host, preview: p, width: media),
+            ),
+          ),
+        // Photos or files without a caption have no bubble to carry the tick.
+        if (message.text.isEmpty && mine)
+          Align(
+            alignment: align,
+            child: ReceiptTicks(conversation: conversation, message: message),
+          ),
+        SeenBySummary(conversation: conversation, message: message),
       ],
     );
   }
@@ -328,8 +441,13 @@ class _Composer extends StatelessWidget {
                   onChanged: onChanged,
                   decoration: InputDecoration(
                     labelText: hint,
-                    border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(24))),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                    border: const OutlineInputBorder(
+                      borderRadius: BorderRadius.all(Radius.circular(24)),
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 12,
+                    ),
                   ),
                 ),
               ),

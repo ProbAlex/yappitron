@@ -12,13 +12,16 @@ import '../api/realtime.dart';
 import '../core/codec.dart';
 import '../core/yap_core.dart';
 import '../data/local_store.dart';
+import '../ui/strings/settings.dart';
 import 'ids.dart';
 import 'image_size.dart';
 import 'links.dart';
 import 'models.dart';
+import 'receipt_policy.dart';
 import 'recovery_key.dart';
 import 'settings.dart';
 import '../ui/strings/groups.dart';
+import 'settings_device.dart';
 
 part 'app_state_session.dart';
 part 'app_state_linking.dart';
@@ -29,6 +32,8 @@ part 'app_state_control.dart';
 part 'app_state_conversations.dart';
 part 'app_state_messaging.dart';
 part 'app_state_groups.dart';
+part 'app_state_settings.dart';
+part 'app_state_receipts.dart';
 
 /// Largest file that can be sent (the server enforces its own limit too).
 const maxAttachmentBytes = 100 * 1024 * 1024;
@@ -118,6 +123,13 @@ class YapApp extends ChangeNotifier {
   /// Set by the UI while a chat is open, so new messages in it are not counted as unread.
   String? openConversationId;
 
+  /// False while the app is in the background (hidden, paused or detached). Read receipts are only
+  /// sent for an open chat while this is true.
+  bool foreground = true;
+
+  /// Receipt checks wait this long so that a burst of messages makes one receipt.
+  final _receiptTimer = Debouncer(const Duration(milliseconds: 1500));
+
   final Map<String, Conversation> _convs = {};
   int? _device;
   DeviceState _deviceState = DeviceState.approved;
@@ -137,7 +149,20 @@ class YapApp extends ChangeNotifier {
 
   /// Off until the person turns it on: building a card means the gateway fetches the page, so
   /// the gateway learns that address (never who it is sent to). See docs/MEDIA.md.
-  bool linkPreviews = false;
+  /// Lives in [settings] (synced); kept as a getter so existing callers keep working.
+  bool get linkPreviews => settings.linkPreviews;
+
+  /// Settings that stay on this device (app lock, screen privacy). Never synced.
+  late final DeviceSettings device = DeviceSettings(store: store, derive: core.deriveKey);
+
+  /// Sync bookkeeping for the synced settings copy (see app_state_settings.dart).
+  final _SettingsSync _sync = _SettingsSync();
+
+  /// Accounts this person has blocked (fetched from the server; see app_state_settings.dart).
+  List<String> blockedUsers = const [];
+
+  /// The link preview being fetched for the message being sent, if any (shown by the composer).
+  final pendingPreview = ValueNotifier<PendingPreview?>(null);
 
   /// Conversations with an upload in progress.
   final Set<String> busy = {};
@@ -184,6 +209,7 @@ class YapApp extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _approvalTimer?.cancel();
+    _receiptTimer.cancel();
     for (final s in _subs) {
       s.cancel();
     }
@@ -195,6 +221,7 @@ class YapApp extends ChangeNotifier {
     }
     _rt?.close();
     api.close();
+    pendingPreview.dispose();
     super.dispose();
   }
 }

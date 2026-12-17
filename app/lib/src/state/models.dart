@@ -112,6 +112,14 @@ class LinkPreview {
       j is List ? [for (final p in j) ?tryFromJson(p)] : const [];
 }
 
+/// A link preview that is being fetched for the message being sent. [skip] sends the message
+/// without the card.
+class PendingPreview {
+  PendingPreview({required this.url, required this.skip});
+  final String url;
+  final void Function() skip;
+}
+
 class ChatMessage {
   ChatMessage({
     required this.seq,
@@ -235,6 +243,9 @@ class Conversation {
     this.stale = false,
     this.archiveUntil = 0,
     this.archiveSeq = 0,
+    this.recvSeq = 0,
+    this.sentDelivered = 0,
+    this.sentRead = 0,
     Set<int>? sentSeqs,
     List<ChatMessage>? messages,
   })  : sentSeqs = sentSeqs ?? {},
@@ -297,6 +308,15 @@ class Conversation {
   /// Highest archive entry already imported.
   int archiveSeq;
 
+  /// Highest ordinary message (not a control message) written by someone else that this device
+  /// has processed in this chat. It is the watermark this device reports as delivered, and as
+  /// read while the chat is open (see app_state_receipts.dart).
+  int recvSeq;
+
+  /// The watermarks this device has already sent (they only move forward).
+  int sentDelivered;
+  int sentRead;
+
   /// Sequence numbers this device wrote itself and has not yet moved `lastSeq` past. The server
   /// replays them to us; MLS cannot decrypt them, so they are skipped.
   final Set<int> sentSeqs;
@@ -343,6 +363,13 @@ class Conversation {
     messages.insert(at < 0 ? messages.length : at, m);
   }
 
+  /// Forget the messages held on this device. Their sequence numbers stay known, so the history
+  /// archive cannot bring them back in this session. Local only: other devices keep theirs.
+  void clearMessages() {
+    messages.clear();
+    unread = 0;
+  }
+
   Map<String, dynamic> metaJson() => {
         'id': id,
         'peer': peer,
@@ -358,6 +385,9 @@ class Conversation {
         if (timerSeq != 0) 'timerSeq': timerSeq,
         if (receipts.isNotEmpty) 'receipts': {for (final e in receipts.entries) e.key: [e.value.delivered, e.value.read]},
         if (!chat.isDefault) 'chat': chat.toJson(),
+        if (recvSeq != 0) 'recv': recvSeq,
+        if (sentDelivered != 0) 'sentD': sentDelivered,
+        if (sentRead != 0) 'sentR': sentRead,
         'unread': unread,
         'stale': stale,
         'archiveUntil': archiveUntil,
@@ -382,6 +412,9 @@ class Conversation {
         stale: (j['stale'] as bool?) ?? false,
         archiveUntil: (j['archiveUntil'] as int?) ?? 0,
         archiveSeq: (j['archiveSeq'] as int?) ?? 0,
+        recvSeq: (j['recv'] as int?) ?? 0,
+        sentDelivered: (j['sentD'] as int?) ?? 0,
+        sentRead: (j['sentR'] as int?) ?? 0,
         sentSeqs: {...((j['sent'] as List?) ?? const []).cast<int>()},
       )
         ..unread = (j['unread'] as int?) ?? 0

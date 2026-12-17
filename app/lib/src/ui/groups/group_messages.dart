@@ -29,6 +29,9 @@ class SystemLine extends StatelessWidget {
 
 /// Wraps a bubble in a group chat: the sender's name above the first of a run (in their colour),
 /// and their small avatar beside the last one.
+/// Width the avatar column takes in front of a message from someone else.
+const double groupAvatarSlot = YapAvatar.small + YapSpace.sm;
+
 class GroupMessageFrame extends StatelessWidget {
   const GroupMessageFrame({
     super.key,
@@ -47,7 +50,7 @@ class GroupMessageFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.yap;
-    const avatarSlot = YapAvatar.small + YapSpace.sm;
+    const avatarSlot = groupAvatarSlot;
     return Padding(
       padding: EdgeInsets.only(top: showName ? YapSpace.sm : 0),
       child: Row(

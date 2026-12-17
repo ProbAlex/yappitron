@@ -7,6 +7,7 @@ import '../../api/api_client.dart';
 import '../../state/app_state.dart';
 import '../../state/models.dart';
 import '../../state/settings.dart';
+import '../settings/chat_settings_sheet.dart';
 import '../strings/groups.dart';
 import 'group_info_screen.dart';
 
@@ -58,9 +59,15 @@ class ChatMenuButton extends StatelessWidget {
       onSelected: (v) {
         if (v == 'typing') {
           app.setTypingMode(c, sharing ? TypingMode.indicator : TypingMode.preview);
+        } else if (v == 'settings') {
+          showChatSettingsSheet(context, app, c);
         } else if (v == 'info') {
           Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => GroupInfoScreen(app: app, conversationId: c.id),
+            builder: (_) => GroupInfoScreen(
+              app: app,
+              conversationId: c.id,
+              onChatSettings: () => showChatSettingsSheet(context, app, c),
+            ),
           ));
         }
       },
@@ -77,6 +84,7 @@ class ChatMenuButton extends StatelessWidget {
             ],
           ),
         ),
+        const PopupMenuItem<String>(value: 'settings', child: Text(GroupStrings.chatSettings)),
         if (c.isGroup) const PopupMenuItem<String>(value: 'info', child: Text(GroupStrings.groupInfo)),
       ],
     );

@@ -1,10 +1,27 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../state/app_state.dart';
+import '../state/settings.dart';
+import 'auth_layout.dart';
 import 'auth_screen.dart';
 import 'home_screen.dart';
 import 'link_screen.dart';
+import 'receipts/receipt_lifecycle.dart';
+import 'settings/app_lock.dart';
+import 'strings/auth.dart';
 import 'theme/theme.dart';
+
+/// The Flutter theme mode for the person's theme preference. The settings screen only changes
+/// `app.settings.theme`; the app follows it.
+ThemeMode themeModeFor(ThemePreference preference) => switch (preference) {
+  ThemePreference.system => ThemeMode.system,
+  ThemePreference.light => ThemeMode.light,
+  ThemePreference.dark => ThemeMode.dark,
+};
+
+// Built once. yapTheme() makes a new ThemeData each call, and the app rebuilds on every change.
+final ThemeData _lightTheme = yapTheme(Brightness.light);
+final ThemeData _darkTheme = yapTheme(Brightness.dark);
 
 class YapRoot extends StatelessWidget {
   const YapRoot({super.key, required this.app, this.startupError});
@@ -14,52 +31,132 @@ class YapRoot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final app = this.app;
+    if (app == null) return _root(null);
+    return ListenableBuilder(
+      listenable: app,
+      builder: (context, _) => _root(app),
+    );
+  }
+
+  Widget _root(YapApp? app) {
     return MaterialApp(
       title: 'Yappitron',
       debugShowCheckedModeBanner: false,
-      themeMode: ThemeMode.system,
-      theme: yapTheme(Brightness.light),
-      darkTheme: yapTheme(Brightness.dark),
+      themeMode: themeModeFor(app?.settings.theme ?? ThemePreference.system),
+      theme: _lightTheme,
+      darkTheme: _darkTheme,
+      // Text size and reduced motion apply to the whole app, pushed pages included. The app's own
+      // scale multiplies the system one. The lock sits above the navigator, so it covers every page.
+      builder: app == null
+          ? null
+          : (context, child) {
+              final mq = MediaQuery.of(context);
+              return MediaQuery(
+                data: mq.copyWith(
+                  textScaler: TextScaler.linear(
+                    mq.textScaler.scale(1) * app.settings.textScale,
+                  ),
+                  disableAnimations:
+                      mq.disableAnimations || app.settings.reduceMotion,
+                ),
+                child: AppLockGate(
+                  app: app,
+                  child: ReceiptLifecycle(
+                    app: app,
+                    child: child ?? const SizedBox.shrink(),
+                  ),
+                ),
+              );
+            },
       home: app == null
           ? _StartupFailure(error: startupError)
-          : ListenableBuilder(
-              listenable: app!,
-              builder: (context, _) => switch (app!.phase) {
-                Phase.booting => const Scaffold(
-                  body: Center(child: CircularProgressIndicator()),
-                ),
-                Phase.signedOut => AuthScreen(app: app!),
-                Phase.awaitingApproval => LinkScreen(app: app!),
-                Phase.signedIn => HomeScreen(app: app!),
-              },
-            ),
+          : switch (app.phase) {
+              Phase.booting => const _Splash(),
+              Phase.signedOut => AuthScreen(app: app),
+              Phase.awaitingApproval => LinkScreen(app: app),
+              Phase.signedIn => HomeScreen(app: app),
+            },
     );
   }
 }
 
+/// Shown while the app opens its local state.
+class _Splash extends StatelessWidget {
+  const _Splash();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const YapWordmark(),
+              const SizedBox(height: YapSpace.xl),
+              SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: context.yap.accent,
+                  semanticsLabel: AuthStrings.starting,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Shown when the app could not start. Says what to do, and keeps the technical detail below.
 class _StartupFailure extends StatelessWidget {
   const _StartupFailure({this.error});
   final Object? error;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.error_outline, size: 48),
-            const SizedBox(height: 16),
-            Text(
-              'Yappitron could not start',
-              style: Theme.of(context).textTheme.titleLarge,
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = context.yap;
+    return AuthFrame(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const YapWordmark(),
+          const SizedBox(height: YapSpace.xl),
+          Icon(Icons.error_outline, size: 40, color: c.danger),
+          const SizedBox(height: YapSpace.lg),
+          Semantics(
+            header: true,
+            child: Text(
+              AuthStrings.startupFailed,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.headlineSmall,
             ),
-            const SizedBox(height: 8),
-            Text('$error', textAlign: TextAlign.center),
+          ),
+          const SizedBox(height: YapSpace.sm),
+          Text(
+            AuthStrings.startupHelp,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodyMedium,
+          ),
+          if (error != null) ...[
+            const SizedBox(height: YapSpace.lg),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(YapSpace.md),
+              decoration: BoxDecoration(
+                color: c.surfaceRaised,
+                borderRadius: BorderRadius.circular(YapRadius.sm),
+              ),
+              child: SelectableText('$error', style: theme.textTheme.bodySmall),
+            ),
           ],
-        ),
+        ],
       ),
-    ),
-  );
+    );
+  }
 }

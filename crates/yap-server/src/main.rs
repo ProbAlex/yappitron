@@ -60,6 +60,9 @@ async fn run() -> Result<(), String> {
         clean_tmp(&store).await;
         state = state.with_blobs(store);
     }
+    if let Some(calls) = &cfg.calls {
+        state = state.with_calls(yap_server::calls::Calls::new(calls));
+    }
     tokio::spawn(sweep_forever(db));
 
     let listener = tokio::net::TcpListener::bind(cfg.bind)

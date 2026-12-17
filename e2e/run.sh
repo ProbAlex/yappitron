@@ -3,6 +3,7 @@
 #
 # Needs: Docker, a built web app (`just web-app`), and Playwright's Chromium
 # (`cd e2e && npm install && npx playwright install chromium`).
+# YAP_E2E_CALLS=1 also starts a loopback LiveKit SFU (yap-livekit-e2e-<slot>) and turns calls on.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -24,10 +25,12 @@ stop_gateway() {
   [ -n "$GATEWAY_PID" ] && wait "$GATEWAY_PID" 2>/dev/null || true
   GATEWAY_PID=""
 }
+LK=yap-livekit-e2e-$SLOT   # only with YAP_E2E_CALLS=1
 
 cleanup() {
   stop_gateway
   docker rm -f "$PG" >/dev/null 2>&1 || true
+  docker rm -f "$LK" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -66,6 +69,28 @@ docker run -d --rm --name "$PG" -e POSTGRES_PASSWORD=e2e -e POSTGRES_DB=yape2e \
 until docker exec "$PG" pg_isready -U postgres -d yape2e >/dev/null 2>&1; do sleep 1; done
 
 cargo build -p yap-server
+
+# Calls (YAP_E2E_CALLS=1): a loopback-only LiveKit SFU with this checkout's slot ports and a fresh
+# key pair. Config is the deploy template with this slot's media ports; NODE_IP is 127.0.0.1.
+if [ "${YAP_E2E_CALLS:-0}" = 1 ]; then
+  LK=$LK
+  LK_PORT=$((17880 + SLOT * 10)); LK_TCP=$((LK_PORT + 1)); LK_UDP=$((LK_PORT + 2))
+  LK_KEY=APIlocal$(openssl rand -hex 4)
+  LK_SECRET=$(openssl rand -hex 32)
+  sed -e "s/^  tcp_port: .*/  tcp_port: $LK_TCP/" -e "s/^  udp_port: .*/  udp_port: $LK_UDP/" \
+    "$ROOT/deploy/home/livekit/livekit.yaml" > "$WORK/livekit.yaml"
+  docker rm -f "$LK" >/dev/null 2>&1 || true
+  docker run -d --rm --name "$LK" \
+    -p 127.0.0.1:$LK_PORT:7880/tcp -p 127.0.0.1:$LK_TCP:$LK_TCP/tcp -p 127.0.0.1:$LK_UDP:$LK_UDP/udp \
+    -e LIVEKIT_KEYS="$LK_KEY: $LK_SECRET" -e NODE_IP=127.0.0.1 \
+    -v "$WORK/livekit.yaml:/etc/livekit.yaml:ro,Z" \
+    livekit/livekit-server:v1.14.0 --config /etc/livekit.yaml >/dev/null
+  until curl -fs "http://127.0.0.1:$LK_PORT/" >/dev/null 2>&1; do sleep 0.5; done
+fi
+if [ "${YAP_E2E_CALLS:-0}" = 1 ]; then
+  export YAP_CALLS=on YAP_LIVEKIT_KEY="$LK_KEY" YAP_LIVEKIT_SECRET="$LK_SECRET"
+  export YAP_LIVEKIT_INTERNAL="http://127.0.0.1:$LK_PORT"
+fi
 # The server's domain must equal the host the browser uses: OPAQUE binds it into the login.
 # YAP_CODE_LIMIT_PER_IP is raised because the whole suite signs up more accounts per hour from one
 # address than the default of 10 allows.

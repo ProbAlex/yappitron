@@ -9,6 +9,8 @@ import 'chat_screen.dart';
 import 'strings/groups.dart';
 import 'devices_screen.dart';
 import 'link_screen.dart';
+import 'settings/settings_screen.dart';
+import 'strings/settings.dart';
 import 'format.dart';
 import 'groups/group_tiles.dart';
 import 'groups/new_group_screen.dart';
@@ -150,8 +152,12 @@ class _ConversationList extends StatelessWidget {
               if (v == 'devices') {
                 Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DevicesScreen(app: app)));
               }
+              if (v == 'settings') {
+                Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SettingsScreen(app: app)));
+              }
             },
             itemBuilder: (_) => [
+              const PopupMenuItem(value: 'settings', child: Text(SettingsStrings.menuEntry)),
               PopupMenuItem(
                 value: 'devices',
                 child: Text(app.pendingLinks.isEmpty ? 'Devices' : 'Devices (${app.pendingLinks.length} waiting)'),
