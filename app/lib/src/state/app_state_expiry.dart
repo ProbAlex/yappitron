@@ -88,28 +88,39 @@ extension YapAppExpiry on YapApp {
 
   /// Delete what has expired, prune the log where it is safe, and wake up again for the next
   /// expiry. Called on start, on every reconnect, when a timed message arrives or is sent, and
-  /// every 30 seconds while the app runs.
+  /// every 30 seconds while the app runs. The messages are removed from memory before anything
+  /// waits on the network, so a slow server cannot keep an expired message on screen.
   Future<void> _sweepExpired() async {
     if (_disposed || phase != Phase.signedIn) return;
     final now = DateTime.now();
+    final purged = <({Conversation chat, List<ChatMessage> gone})>[];
+    for (final c in _convs.values.toList()) {
+      final gone = [
+        for (final m in c.messages)
+          if (m.expiredAt(now)) m,
+      ];
+      if (gone.isEmpty) continue;
+      _removeExpired(c, gone);
+      purged.add((chat: c, gone: gone));
+    }
+    _armExpiry();
     try {
-      for (final c in _convs.values.toList()) {
-        final gone = [
-          for (final m in c.messages)
-            if (m.expiredAt(now)) m,
-        ];
-        if (gone.isNotEmpty) await _forgetExpired(c, gone);
-        await _pruneLog(c, now, purged: gone.isNotEmpty);
+      for (final p in purged) {
+        await _deleteExpiredRemote(p.chat, p.gone);
       }
-    } catch (_) {
-      // Storage or network trouble: the next sweep tries again.
+      for (final c in _convs.values.toList()) {
+        await _pruneLog(c, now, purged: purged.any((p) => identical(p.chat, c)));
+      }
+    } catch (e, st) {
+      // Storage or network trouble: reported, and the next sweep tries again.
+      onBackgroundError?.call(e, st);
     }
     _armExpiry();
   }
 
-  /// Remove [gone] from the chat: memory, the local store, the archive rows and the cached
-  /// attachments. The seq numbers stay known, so the archive cannot bring them back this session.
-  Future<void> _forgetExpired(Conversation c, List<ChatMessage> gone) async {
+  /// Take [gone] out of the chat in memory. The seq numbers stay known, so the archive cannot bring
+  /// them back this session.
+  void _removeExpired(Conversation c, List<ChatMessage> gone) {
     final seqs = {for (final m in gone) m.seq};
     var unreadGone = 0;
     for (final m in gone) {
@@ -122,18 +133,22 @@ extension YapAppExpiry on YapApp {
     c.messages.removeWhere((m) => seqs.contains(m.seq));
     if (unreadGone > 0) c.unread = (c.unread - unreadGone).clamp(0, 1 << 30);
     _archiveQueue.removeWhere((e) => e.conv == c.id && seqs.contains(e.message.seq));
-    final list = seqs.toList();
+    notifyListeners();
+  }
+
+  /// The archive rows of [gone] on the server, then the local store.
+  Future<void> _deleteExpiredRemote(Conversation c, List<ChatMessage> gone) async {
+    final list = [for (final m in gone) m.seq];
     for (var i = 0; i < list.length; i += 500) {
       final chunk = list.sublist(i, (i + 500).clamp(0, list.length));
       try {
         await api.deleteArchive(c.id, chunk);
       } on ApiException {
-        // Left on the server: a new device drops expired entries when it reads them (see below).
+        // Left on the server: a new device drops expired entries when it reads them.
       }
     }
     await _saveMessages(c);
     await _saveConvs();
-    notifyListeners();
   }
 
   void _forgetCachedBlob(String id) {
@@ -174,8 +189,11 @@ extension YapAppExpiry on YapApp {
         final at = m.expiresAt;
         if (at == null) continue;
         final left = at.difference(now);
-        // Already past its time but still here (a sweep failed): the periodic retry handles it.
-        if (left <= Duration.zero) continue;
+        // Already past its time but still here: look again in a second.
+        if (left <= Duration.zero) {
+          if (wait > const Duration(seconds: 1)) wait = const Duration(seconds: 1);
+          continue;
+        }
         if (left < wait) wait = left;
       }
     }
