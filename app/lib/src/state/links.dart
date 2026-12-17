@@ -47,7 +47,8 @@ String _trimTrailing(String s) {
   return s.substring(0, end);
 }
 
-Uri? _validUrl(String s) {
+/// The link as a web address, or null: only http(s), no credentials, not too long.
+Uri? validWebLink(String s) {
   if (s.length > _maxUrlLength) return null;
   final u = Uri.tryParse(s);
   if (u == null || !u.hasAuthority || u.host.isEmpty) return null;
@@ -63,7 +64,7 @@ List<TextPart> splitLinks(String text) {
   var last = 0;
   for (final m in _candidate.allMatches(text)) {
     final raw = _trimTrailing(m.group(0)!);
-    final url = _validUrl(raw);
+    final url = validWebLink(raw);
     if (url == null) continue;
     if (m.start > last) parts.add(TextPart(text.substring(last, m.start)));
     parts.add(TextPart(raw, url));

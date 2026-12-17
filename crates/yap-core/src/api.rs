@@ -57,6 +57,7 @@ pub mod method {
     pub const VAULT_OPEN: u16 = 41;
     pub const BLOB_SEAL: u16 = 50;
     pub const BLOB_OPEN: u16 = 51;
+    pub const KDF_SLOW: u16 = 52;
 }
 
 enum Obj {
@@ -370,6 +371,8 @@ fn dispatch(m: u16, a: &Args) -> Res {
             .map_err(|e| e.message().to_string()),
         // args: secret, label
         DERIVE_KEY => Ok(vec![vault::derive_key(a.bytes(0)?, a.bytes(1)?).to_vec()]),
+        // args: secret, salt (at least 8 bytes): Argon2id, 32 bytes (see vault::kdf_slow)
+        KDF_SLOW => Ok(vec![vault::kdf_slow(a.bytes(0)?, a.bytes(1)?)?.to_vec()]),
         // args: key32, context, plaintext / sealed
         VAULT_SEAL => Ok(vec![vault::seal(&a.key32(0)?, a.bytes(1)?, a.bytes(2)?)]),
         VAULT_OPEN => Ok(vec![

@@ -6,6 +6,8 @@ extension YapAppConversations on YapApp {
   // --------------------------------------------------------- conversations
 
   void markRead(Conversation c) {
+    // Opening a chat is what reads it, even when nothing is unread (see app_state_receipts.dart).
+    scheduleReceipts(c);
     if (c.unread == 0) return;
     c.unread = 0;
     _saveConvs();
@@ -16,7 +18,7 @@ extension YapAppConversations on YapApp {
   Future<String> startConversation(String peerInput) async {
     final peer = _canonical(peerInput);
     if (peer == username) throw ApiException(0, 'You cannot start a chat with yourself');
-    if (_convs.values.any((c) => c.peer == peer && c.state != ConversationState.declined && !c.stale)) {
+    if (_convs.values.any((c) => !c.isGroup && c.peer == peer && c.state != ConversationState.declined && !c.stale)) {
       throw ApiException(0, 'You already have a conversation with $peer');
     }
     final theirs = await api.takeKeyPackages(peer);
@@ -46,6 +48,7 @@ extension YapAppConversations on YapApp {
     c.state = ConversationState.joined;
     await _saveConvs();
     notifyListeners();
+    scheduleReceipts(c);
   }
 
   Future<void> decline(Conversation c) async {

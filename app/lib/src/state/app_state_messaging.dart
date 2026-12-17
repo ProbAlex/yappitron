@@ -6,11 +6,7 @@ extension YapAppMessaging on YapApp {
   // ---------------------------------------------------------- link previews
 
 
-  Future<void> setLinkPreviews(bool on) async {
-    linkPreviews = on;
-    await store.putString('prefs.linkPreviews.$username', on ? '1' : '0');
-    notifyListeners();
-  }
+  Future<void> setLinkPreviews(bool on) => updateSettings((s) => s.linkPreviews = on);
 
   /// A card for the first link in [text], or none. Never blocks sending for long and never
   /// fails the send: a message goes out without a card if the page cannot be fetched.
@@ -18,8 +14,19 @@ extension YapAppMessaging on YapApp {
     if (!linkPreviews) return const [];
     final urls = extractUrls(text);
     if (urls.isEmpty) return const [];
+    // The composer shows the card as "being built" and can cancel it (the message then goes
+    // out without a card).
+    final skipped = Completer<void>();
+    pendingPreview.value = PendingPreview(
+      url: urls.first.toString(),
+      skip: () {
+        if (!skipped.isCompleted) skipped.complete();
+      },
+    );
     try {
-      final p = await api.linkPreview(urls.first.toString()).timeout(const Duration(seconds: 5));
+      final fetched = api.linkPreview(urls.first.toString()).timeout(const Duration(seconds: 5));
+      final LinkPreviewDto? p = await Future.any<LinkPreviewDto?>([fetched, skipped.future.then((_) => null)]);
+      if (p == null) return const [];
       Attachment? image;
       final bytes = p.imageBytes;
       if (bytes != null && p.imageMime != null) {
@@ -33,6 +40,8 @@ extension YapAppMessaging on YapApp {
       return [LinkPreview(url: urls.first.toString(), title: p.title, description: p.description, site: p.site, image: image)];
     } catch (_) {
       return const [];
+    } finally {
+      pendingPreview.value = null;
     }
   }
 
@@ -49,12 +58,13 @@ extension YapAppMessaging on YapApp {
       }
     }
     _checkCanSend(c);
+    final prepared = settings.stripPhotoMetadata ? await _stripFiles(files) : files;
     final uploaded = <String>[];
     final atts = <Attachment>[];
     busy.add(c.id);
     notifyListeners();
     try {
-      for (final f in files) {
+      for (final f in prepared) {
         final key = randomBytes(32);
         final id = await api.uploadBlob(c.id, core.blobSeal(key, f.bytes));
         uploaded.add(id);
@@ -74,9 +84,33 @@ extension YapAppMessaging on YapApp {
   }
 
 
+  /// The files with their metadata removed (photos only; see strip_metadata.dart). A photo that
+  /// changed is measured again, so the width and height in the message stay right.
+  Future<List<OutgoingFile>> _stripFiles(List<OutgoingFile> files) async {
+    final out = <OutgoingFile>[];
+    for (final f in files) {
+      final clean = stripImageMetadata(f.bytes);
+      if (identical(clean, f.bytes)) {
+        out.add(f);
+        continue;
+      }
+      final size = await imageSize(clean);
+      out.add(OutgoingFile(
+        name: f.name,
+        mime: f.mime,
+        bytes: clean,
+        width: size?.$1 ?? f.width,
+        height: size?.$2 ?? f.height,
+      ));
+    }
+    return out;
+  }
+
   void _checkCanSend(Conversation c) {
     if (c.stale) {
-      throw ApiException(0, 'This chat can no longer receive messages on this device. Start a new chat with ${c.peer}.');
+      throw ApiException(0, c.isGroup
+          ? GroupStrings.readOnlyGroup
+          : 'This chat can no longer receive messages on this device. Start a new chat with ${c.peer}.');
     }
     if (c.state == ConversationState.declined) {
       throw ApiException(403, 'The other person declined this conversation');
@@ -101,6 +135,8 @@ extension YapAppMessaging on YapApp {
   }) async {
     _checkCanSend(c);
     final now = DateTime.now();
+    // Ordinary messages carry the chat's timer (see app_state_expiry.dart); control messages never expire.
+    final ex = ctl == null ? _exFor(c) : 0;
     final payload = jsonEncode({
       'v': 2,
       'ts': now.millisecondsSinceEpoch,
@@ -110,6 +146,7 @@ extension YapAppMessaging on YapApp {
       if (previews.isNotEmpty) 'pv': [for (final p in previews) p.toJson()],
       'ctl': ?ctl,
       'cd': ?data,
+      if (ex > 0) 'ex': ex,
     });
     final ct = core.convEncrypt(_device!, uuidBytes(c.id), Uint8List.fromList(utf8.encode(payload)));
     await _saveDevice();
@@ -124,10 +161,12 @@ extension YapAppMessaging on YapApp {
       sender: username ?? '',
       ctl: ctl,
       data: data,
+      ex: ex,
     );
     if (ctl == null || m.isSystem) c.addMessage(m);
     c.sentSeqs.add(seq);
-    if (ctl == null) c.typers.clear();
+    // In a direct chat, sending clears the other person's draft; in a group others may still be typing.
+    if (ctl == null && !c.isGroup) c.typers.clear();
     _advanceOwn(c);
     if (ctl != 'rcpt' && ctl != 'call') _archiveQueue.add((conv: c.id, message: m));
     if (ctl != null) _applyControl(c, m);
@@ -135,6 +174,7 @@ extension YapAppMessaging on YapApp {
     await _saveConvs();
     _rt?.sendAck(c.id, c.lastSeq);
     notifyListeners();
+    _armExpiry();
     unawaited(_flushArchive());
     return m;
   }

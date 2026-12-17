@@ -21,13 +21,19 @@ main  <-  preproduction  <-  feature/<name>   (one branch per feature, forked fr
 | Branch | What | Status |
 |---|---|---|
 | `preproduction` | integration branch; parallel-safe scripts, `app_state.dart` split into part files | done |
-| `feature/ci` | GitHub Actions running `scripts/check.sh` stages on pull requests | todo |
-| `feature/groups` | core remove/leave/roster, signed typing frames v2, server group API, group UI | todo |
-| `feature/settings` | privacy policy, blocks, synced settings blob, account deletion, settings UI | todo |
-| `feature/typing-receipts` | typing mode (preview / indicator / off), delivered + read receipts | todo |
-| `feature/media` | link cards, responsive images, inline video, markdown/text preview | todo |
-| `feature/redesign` | design system + every screen | todo |
-| `feature/calls` | LiveKit SFU, E2EE calls (DM + group), camera, screen share | todo |
+| `feature/ci` | GitHub Actions running `scripts/check.sh` stages on pull requests | merged |
+| `feature/design` | design system doc, theme tokens, shared widgets | merged |
+| `feature/groups` | core remove/leave/roster, signed typing frames v2, server group API | merged (server, core and app: create, invite, remove, leave, rename, typing rows, group info) |
+| `feature/settings` | privacy policy, blocks, synced settings blob, account deletion, settings UI | merged (server + client); some toggles are stored but not yet wired (see below) |
+| `feature/receipts` | delivered + read receipts, ticks, "seen by" in groups | merged |
+| `feature/media` | link cards, responsive images, inline video, markdown/text preview | merged |
+| `feature/redesign` | every screen on the design system | auth, link, devices merged; chat, home, attachments after groups and media land |
+| `feature/wiring` | stored settings made real: disappearing messages, auto-download, metadata stripping, switches, PIN hash | merged |
+| `feature/calls` | LiveKit SFU, E2EE calls (DM + group), camera, screen share | server merged; client in progress |
+
+Wired on `feature/wiring`: disappearing messages (timer control message, `ex`, local expiry, `/prune`),
+auto-download rules (device-local), photo metadata stripping, markdown and link-confirm switches, PIN hash
+(Argon2id, `KDF_SLOW`).
 
 ## Decisions made with the owner
 
@@ -117,7 +123,7 @@ Normal message: `{v:2, ts, body, att?, pv?}`. A **control message** is the same 
   Sent as ordinary kind-1 messages, debounced (~1.5 s), never while a chat is still a request, never
   counted as unread, never archived, never shown, never shown in the chat list preview.
 - `{"ctl":"meta","name":"...","avatar":<attachment?>}`: group name/avatar; highest seq wins.
-- `{"ctl":"timer","s":seconds}`: disappearing-message timer for the chat.
+- `{"ctl":"timer","cd":{"s":seconds}}`: disappearing-message timer for the chat (highest sequence number wins). Ordinary messages sent while a timer is on carry `ex` (seconds) in the payload; receivers delete them once `ts + ex` has passed.
 
 ### Typing frames v2 (core)
 

@@ -94,7 +94,9 @@ extension YapAppSync on YapApp {
         await _handleLog(e['c'] as String, LogEntryDto(seq: e['seq'] as int, kind: e['k'] as int, data: b64d(e['d'] as String)));
       case 'member':
         final c = _convs[e['c'] as String];
-        if (c != null && e['s'] == 'declined') {
+        if (c != null && c.isGroup) {
+          await _onGroupMember(c, (e['u'] as String?) ?? '', e['s'] as String);
+        } else if (c != null && e['s'] == 'declined') {
           c.state = ConversationState.declined;
           await _saveConvs();
           notifyListeners();
@@ -115,6 +117,7 @@ extension YapAppSync on YapApp {
   /// Reconcile with the server: new conversations, pending welcomes, missed messages, history.
   Future<void> _refresh() async {
     if (_device == null || _deviceState != DeviceState.approved || _histKey == null) return;
+    unawaited(_pullSettings()); // synced settings are checked on every (re)connect
     try {
       for (final w in await api.welcomes()) {
         await _handleWelcome(w.id, w.conversationId, w.data, w.joinSeq);
@@ -123,20 +126,31 @@ extension YapAppSync on YapApp {
       for (final c in _convs.values.toList()) {
         final d = server[c.id];
         if (d == null) {
+          if (c.isGroup && c.state == ConversationState.joined) {
+            // The server no longer lists a group this account was in: it removed this account.
+            // The history stays readable; nothing new arrives.
+            c.stale = true;
+            continue;
+          }
           if (c.state != ConversationState.declined) {
             _convs.remove(c.id);
             continue;
           }
-        } else if (d.state == 'joined' && c.state == ConversationState.invited) {
-          c.state = ConversationState.joined;
+        } else {
+          _applyDto(c, d);
+          if (d.state == 'joined' && c.state == ConversationState.invited) {
+            c.state = ConversationState.joined;
+            scheduleReceipts(c);
+          }
         }
       }
       // A conversation the account is in but this device has no encryption state for (its keys
       // were reset with the recovery key): keep it as a read-only record from the archive.
       for (final d in server.values) {
         if (_convs.containsKey(d.id) || d.state != 'joined') continue;
-        final peer = d.members.where((m) => m.username != username).firstOrNull?.username ?? 'unknown';
-        _convs[d.id] = Conversation(id: d.id, peer: peer, state: ConversationState.joined, stale: true, archiveUntil: d.lastSeq);
+        final c = Conversation(id: d.id, peer: 'unknown', state: ConversationState.joined, stale: true, archiveUntil: d.lastSeq);
+        _applyDto(c, d);
+        _convs[d.id] = c;
       }
       for (final c in _convs.values.toList()) {
         if (c.state == ConversationState.declined) continue;
@@ -144,9 +158,14 @@ extension YapAppSync on YapApp {
         if (!c.stale && d != null && d.lastSeq > c.lastSeq) await _fetchMissing(c);
         if (c.archiveSeq < c.archiveUntil) await _importArchive(c);
       }
+      // Members who left or declined: finish their removal (MLS), now that the log is caught up.
+      for (final c in _convs.values.toList()) {
+        await _finalizeDepartures(c);
+      }
       await _saveConvs();
       notifyListeners();
       unawaited(_flushArchive());
+      unawaited(_sweepExpired());
     } on ApiException {
       // Offline or session expired; the realtime layer reconnects and we refresh again.
     }
@@ -167,7 +186,6 @@ extension YapAppSync on YapApp {
         return;
       }
       await _saveDevice();
-      final peer = dto?.members.where((m) => m.username != username).firstOrNull?.username ?? existing?.peer ?? 'unknown';
       final state = dto?.state == 'joined' ? ConversationState.joined : ConversationState.invited;
       if (existing != null) {
         existing
@@ -175,8 +193,11 @@ extension YapAppSync on YapApp {
           ..state = state
           ..lastSeq = joinSeq
           ..archiveUntil = joinSeq;
+        if (dto != null) _applyDto(existing, dto);
       } else {
-        _convs[convId] = Conversation(id: convId, peer: peer, state: state, lastSeq: joinSeq, archiveUntil: joinSeq);
+        final c = Conversation(id: convId, peer: 'unknown', state: state, lastSeq: joinSeq, archiveUntil: joinSeq);
+        if (dto != null) _applyDto(c, dto);
+        _convs[convId] = c;
       }
       await _saveConvs();
     }
@@ -206,6 +227,7 @@ extension YapAppSync on YapApp {
       for (final e in batch) {
         await _applyEntry(c, e);
       }
+      if (c.stale) break;
       if (batch.length < 200) break;
     }
   }
@@ -213,6 +235,11 @@ extension YapAppSync on YapApp {
   Future<void> _applyEntry(Conversation c, LogEntryDto e, {bool live = false}) async {
     if (e.seq <= c.lastSeq || c.sentSeqs.contains(e.seq)) {
       _advanceOwn(c);
+      return;
+    }
+    if (c.stale) {
+      // This device left the encryption group (removed): later entries cannot be read here.
+      c.lastSeq = e.seq;
       return;
     }
     final gid = uuidBytes(c.id);
@@ -235,15 +262,19 @@ extension YapAppSync on YapApp {
           sender: who,
           ctl: ctl,
           data: j['cd'] is Map ? Map<String, dynamic>.from(j['cd'] as Map) : null,
+          ex: j['ex'] is int ? (j['ex'] as int).clamp(0, maxTimerSeconds) : 0,
         );
         // Control messages (receipts, group name, timers) change state; only `sys` lines are shown.
-        if ((ctl == null || m.isSystem) && !c.hasSeq(e.seq)) {
+        // A timed message already past its time is never shown (see app_state_expiry.dart).
+        final expired = _alreadyExpired(m);
+        if ((ctl == null || m.isSystem) && !c.hasSeq(e.seq) && !expired) {
           c.addMessage(m);
-          if (!mine && ctl == null && openConversationId != c.id) c.unread++;
+          if (!mine && ctl == null && openConversationId != c.id && !c.chat.muted) c.unread++;
         }
         if (ctl != null) _applyControl(c, m, live: live);
+        if (!mine && ctl == null) _noteIncoming(c, e.seq);
         // Receipts and call signals are never archived: they only matter while the people involved are around.
-        if (ctl != 'rcpt' && ctl != 'call') _archiveQueue.add((conv: c.id, message: m));
+        if (ctl != 'rcpt' && ctl != 'call' && !expired) _archiveQueue.add((conv: c.id, message: m));
         if (!mine && ctl == null) c.typers.remove(who);
       } on CoreException catch (ex) {
         if (!ex.isOwnMessage) {
@@ -259,6 +290,8 @@ extension YapAppSync on YapApp {
       } on CoreException {
         // Already reflected, or not for us.
       }
+      // A Remove commit naming this device: the group is read-only from here on.
+      if (c.isGroup && !_stillInGroup(c)) c.stale = true;
     }
     c.lastSeq = e.seq;
     _advanceOwn(c);
@@ -268,6 +301,7 @@ extension YapAppSync on YapApp {
     await _saveConvs();
     _rt?.sendAck(c.id, c.lastSeq);
     notifyListeners();
+    _armExpiry();
     unawaited(_flushArchive());
   }
 

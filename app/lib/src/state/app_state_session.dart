@@ -6,6 +6,7 @@ extension YapAppSession on YapApp {
   // ---------------------------------------------------------------- boot
 
   Future<void> boot() async {
+    await device.load();
     final saved = await store.getString('server_url');
     if (saved != null && saved != _serverUrl) _useServer(saved);
     final user = await store.getString('last_user');
@@ -106,9 +107,9 @@ extension YapAppSession on YapApp {
     username = name;
     notice = null;
     _localKey = await store.secretKey('local.$name');
-    linkPreviews = await store.getString('prefs.linkPreviews.$name') == '1';
     await _attachDevice(name);
     await _loadLocal(name);
+    await _loadSettingsLocal(name);
     if (_deviceState == DeviceState.pending || _histKey == null) {
       await _beginAwaitingApproval();
     } else {
@@ -152,6 +153,7 @@ extension YapAppSession on YapApp {
   Future<void> _teardownSession() async {
     _approvalTimer?.cancel();
     _approvalTimer = null;
+    _receiptTimer.cancel();
     for (final s in _subs) {
       await s.cancel();
     }
@@ -164,6 +166,9 @@ extension YapAppSession on YapApp {
       d.timer?.cancel();
     }
     _drafts.clear();
+    settings = AppSettings();
+    _sync.reset();
+    blockedUsers = const [];
     await _rt?.close();
     _rt = null;
     if (_device != null) core.deviceFree(_device!);
@@ -251,7 +256,7 @@ extension YapAppSession on YapApp {
         // Unreadable already; nothing more to find.
       }
     }
-    for (final k in ['device.$name', 'deviceid.$name', 'convs.$name', 'archived.$name']) {
+    for (final k in ['device.$name', 'deviceid.$name', 'convs.$name', 'archived.$name', 'settings.$name', 'prefs.linkPreviews.$name']) {
       await store.delete(k);
     }
     for (final s in ['hist.$name', 'link.$name']) {

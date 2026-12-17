@@ -36,5 +36,6 @@ app/pubspec.lock.bak
 e2e/node_modules/
 e2e/test-results/
 e2e/playwright-report/
+
 # Screenshots written by the E2E_SCREENSHOTS specs
 e2e/screenshots/

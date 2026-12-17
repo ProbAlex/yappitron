@@ -24,6 +24,7 @@ import 'package:yappitron/src/core/yap_core.dart';
 import 'package:yappitron/src/data/local_store.dart';
 import 'package:yappitron/src/state/app_state.dart';
 import 'package:yappitron/src/state/models.dart';
+import 'package:yappitron/src/state/settings.dart';
 import 'package:yappitron/src/state/recovery_key.dart';
 
 final server = Platform.environment['YAP_E2E_SERVER'];
@@ -642,6 +643,207 @@ void main() {
     expect(app.phase, Phase.signedIn);
     app.dispose();
   }), skip: skip, timeout: const Timeout(Duration(seconds: 60)));
+
+  /// A second device of [name] signs in, and [first] approves it (the same steps as the test above).
+  Future<(YapApp, MemoryStore)> approveNewDevice(YapApp first, String name) async {
+    final store = MemoryStore();
+    final second = YapApp(core: core, store: store, serverUrl: server!, deviceLabel: 'Laptop')
+      // ignore: avoid_print
+      ..onBackgroundError = (e, st) => print('[$name laptop] background error: $e\n$st');
+    await second.login(name, password);
+    expect(second.phase, Phase.awaitingApproval);
+    await eventually(() => first.pendingLinks.isNotEmpty, what: 'the approval request to reach the first device');
+    final preview = await first.prepareApproval(first.pendingLinks.first);
+    expect(preview.fingerprint, second.linkFingerprint);
+    await first.approve(preview);
+    await eventually(() => second.phase == Phase.signedIn, what: 'the new device to be approved');
+    return (second, store);
+  }
+
+  test('settings written on one device reach the other device, and the server only holds ciphertext', () => diagnosing(() async {
+        final (alice1, _, aliceName) = await signUp('alice');
+        // Written before the second device exists: it arrives with the approval.
+        await alice1.updateSettings((s) {
+          s.theme = ThemePreference.dark;
+          s.typingMode = TypingMode.indicator;
+          s.textScale = 1.25;
+        });
+        final (alice2, store2) = await approveNewDevice(alice1, aliceName);
+        await eventually(() => alice2.settings.theme == ThemePreference.dark, what: 'the settings on the new device');
+        expect(alice2.settings.typingMode, TypingMode.indicator);
+        expect(alice2.settings.textScale, 1.25);
+
+        // A later change arrives when the other device next syncs (a restart here; a reconnect in the app).
+        await alice1.updateSettings((s) => s.reduceMotion = true);
+        alice2.dispose();
+        final restarted = YapApp(core: core, store: store2, serverUrl: server!, deviceLabel: 'Laptop');
+        await restarted.boot();
+        expect(restarted.phase, Phase.signedIn);
+        await eventually(() => restarted.settings.reduceMotion, what: 'the later change after a restart');
+
+        if (pgContainer != null) {
+          final blob = await sql("SELECT encode(data, 'escape') FROM account_settings "
+              "WHERE account_id = (SELECT id FROM accounts WHERE username = '$aliceName')");
+          expect(blob.contains('indicator'), isFalse, reason: 'the server must not see the settings');
+          expect(blob.contains('dark'), isFalse);
+        }
+        restarted.dispose();
+        alice1.dispose();
+      }), skip: skip, timeout: const Timeout(Duration(seconds: 120)));
+
+  test('privacy: with requests set to nobody, a new request from someone else is refused with the server\'s message',
+      () => diagnosing(() async {
+        final (alice, _, aliceName) = await signUp('alice');
+        final (bob, _, _) = await signUp('bob');
+        await alice.setPrivacy(Audience.nobody, Audience.everyone);
+        expect((await alice.loadPrivacy()).requests, Audience.nobody);
+        await expectLater(
+          bob.startConversation(aliceName),
+          throwsA(isA<ApiException>().having((e) => e.message, 'message', contains("can't be added"))),
+        );
+        await alice.setPrivacy(Audience.everyone, Audience.everyone);
+        alice.dispose();
+        bob.dispose();
+      }),
+      skip: skip,
+      timeout: const Timeout(Duration(seconds: 90)));
+
+  test('blocking declines a waiting request, and unblocking clears the list', () => diagnosing(() async {
+        final (alice, _, aliceName) = await signUp('alice');
+        final (bob, _, bobName) = await signUp('bob');
+        final convId = await alice.startConversation(bobName);
+        await eventually(() => bob.conversation(convId) != null, what: 'Bob to receive the request');
+
+        await bob.block(aliceName);
+        expect(bob.blockedUsers, [aliceName]);
+        expect(bob.conversation(convId), isNull, reason: 'the waiting request is gone on Bob\'s side');
+        await eventually(() => alice.conversation(convId)!.state == ConversationState.declined,
+            what: 'Alice to see her request declined');
+
+        await bob.unblock(aliceName);
+        expect(bob.blockedUsers, isEmpty);
+        alice.dispose();
+        bob.dispose();
+      }), skip: skip, timeout: const Timeout(Duration(seconds: 90)));
+
+  test('deleting an account removes it: login fails, and its files are gone from the server', () => diagnosing(() async {
+        final (alice, _, aliceName) = await signUp('alice');
+        final (bob, _, bobName) = await signUp('bob');
+        final convId = await alice.startConversation(bobName);
+        await eventually(() => bob.conversation(convId) != null);
+        await bob.accept(bob.conversation(convId)!);
+        await eventually(() => alice.conversation(convId)!.state == ConversationState.joined);
+        await alice.sendFiles(alice.conversation(convId)!, [
+          OutgoingFile(name: 'note.txt', mime: 'text/plain', bytes: pattern(3000, 5)),
+        ]);
+        await eventually(() => bob.conversation(convId)!.messages.isNotEmpty);
+
+        final files = <File>[];
+        if (blobDir != null && pgContainer != null) {
+          final ids = (await sql("SELECT replace(id::text, '-', '') FROM blobs WHERE conversation_id = '$convId'"))
+              .split('\n')
+              .where((l) => l.isNotEmpty);
+          files.addAll([for (final id in ids) File('$blobDir/${id.substring(0, 2)}/$id')]);
+          expect(files, isNotEmpty);
+          expect(files.every((f) => f.existsSync()), isTrue, reason: 'the file is on disk before the delete');
+        }
+
+        await expectLater(alice.deleteAccount('not-my-name'), throwsA(isA<ApiException>()), reason: 'the typed name must match');
+        await alice.deleteAccount(aliceName);
+        expect(alice.phase, Phase.signedOut);
+        expect(alice.username, isNull);
+        expect(alice.notice, isNotNull);
+
+        for (final f in files) {
+          expect(f.existsSync(), isFalse, reason: '${f.path} is removed with the account');
+        }
+        if (pgContainer != null) {
+          expect(await sql("SELECT count(*) FROM accounts WHERE username = '$aliceName'"), '0');
+        }
+        final fresh = YapApp(core: core, store: MemoryStore(), serverUrl: server!, deviceLabel: 'Test device');
+        await expectLater(fresh.login(aliceName, password), throwsA(isA<ApiException>()));
+        fresh.dispose();
+        bob.dispose();
+      }), skip: skip, timeout: const Timeout(Duration(seconds: 120)));
+
+  test('a stale settings write conflicts with the server copy and both changes are kept', () => diagnosing(() async {
+        final (alice1, _, aliceName) = await signUp('alice');
+        await alice1.updateSettings((s) => s.theme = ThemePreference.dark);
+        final (alice2, _) = await approveNewDevice(alice1, aliceName);
+        await eventually(() => alice2.settings.theme == ThemePreference.dark, what: 'the first change on device 2');
+
+        // Device 1 writes again. Device 2 does not know yet, so its next write is stale.
+        await alice1.updateSettings((s) => s.reduceMotion = true);
+        await alice2.updateSettings((s) => s.typingMode = TypingMode.off);
+        expect(alice2.settings.typingMode, TypingMode.off, reason: 'the change shows at once');
+        expect(alice2.settings.theme, ThemePreference.dark, reason: 'kept from the server copy');
+        expect(alice2.settings.reduceMotion, isTrue, reason: 'device 1\'s change, merged in');
+
+        // Device 1 is stale in the same way and merges device 2's change on its next write.
+        await alice1.updateSettings((s) => s.enterToSend = false);
+        expect(alice1.settings.typingMode, TypingMode.off);
+        expect(alice1.settings.reduceMotion, isTrue);
+        expect(alice1.settings.enterToSend, isFalse);
+        if (pgContainer != null) {
+          expect(
+            await sql("SELECT version FROM account_settings WHERE account_id = (SELECT id FROM accounts WHERE username = '$aliceName')"),
+            '4',
+          );
+        }
+        alice1.dispose();
+        alice2.dispose();
+      }), skip: skip, timeout: const Timeout(Duration(seconds: 120)));
+
+  test('disappearing messages: the timer reaches the other side, a timed message is gone on both, and the server forgets it', () => diagnosing(() async {
+    // An hour of timer runs as one second here, so the message expires during the test.
+    ExpiryDebug.timerScale = 1 / 3600;
+    addTearDown(() => ExpiryDebug.timerScale = 1);
+    final (alice, _, _) = await signUp('alice');
+    final (bob, _, bobName) = await signUp('bob');
+
+    final convId = await alice.startConversation(bobName);
+    await eventually(() => bob.conversation(convId) != null, what: 'the request');
+    await bob.accept(bob.conversation(convId)!);
+    await eventually(() => alice.conversation(convId)!.state == ConversationState.joined, what: 'joined');
+    final aliceChat = alice.conversation(convId)!;
+    final bobChat = bob.conversation(convId)!;
+
+    // Alice turns the timer on: Bob's chat agrees, and a line says who did it.
+    await alice.setChatTimer(aliceChat, 3600);
+    await eventually(() => bobChat.timerSeconds == 3600, what: 'the timer reaches Bob');
+    expect(alice.timerSecondsFor(aliceChat), 3600);
+    await eventually(() => bobChat.messages.any((m) => m.isSystem), what: 'the line in the chat');
+    expect(bobChat.messages.where((m) => m.isSystem).single.text, contains('turned on disappearing messages: 1 hour'));
+    expect(bobChat.messages.any((m) => m.ctl == 'timer'), isFalse, reason: 'control messages are never shown');
+
+    await alice.send(aliceChat, 'this one is temporary');
+    await eventually(() => bobChat.messages.any((m) => m.text == 'this one is temporary'), what: 'the timed message');
+    final timed = aliceChat.messages.firstWhere((m) => m.text == 'this one is temporary');
+    expect(timed.ex, 1, reason: 'stamped with the timer, scaled');
+    final seq = timed.seq;
+
+    // Gone on both sides once its time has passed.
+    await eventually(() => !aliceChat.messages.any((m) => m.seq == seq), what: 'gone for Alice', seconds: 20);
+    await eventually(() => !bobChat.messages.any((m) => m.seq == seq), what: 'gone for Bob', seconds: 20);
+
+    // The server keeps neither the log entry nor the archive rows once everyone has acknowledged it.
+    await eventuallyAsync(
+      () async => await sql("SELECT count(*) FROM messages WHERE conversation_id = '$convId' AND seq = $seq") == '0',
+      what: 'the log entry pruned',
+      seconds: 20,
+    );
+    await eventuallyAsync(
+      () async => await sql("SELECT count(*) FROM archive WHERE conversation_id = '$convId' AND seq = $seq") == '0',
+      what: 'the archive rows deleted',
+      seconds: 20,
+    );
+
+    // The line and the timer are kept: they never expire.
+    expect(bobChat.messages.any((m) => m.isSystem), isTrue);
+    alice.dispose();
+    bob.dispose();
+  }), skip: skip ?? (pgContainer == null ? 'needs the local runner (YAP_E2E_PG)' : null), timeout: const Timeout(Duration(seconds: 120)));
+
 }
 
 bool _contains(Uint8List haystack, Uint8List needle) {

@@ -16,15 +16,50 @@ PORT=${E2E_PORT:-$((18090 + SLOT * 10))}
 WORK=$(mktemp -d)
 MAIL="$WORK/mail.jsonl"
 GATEWAY_PID=""
+# One secret for every gateway start of this run: the server keeps its OPAQUE setup in the database,
+# sealed under this secret, so a restart needs the same value.
+SERVER_SECRET=$(openssl rand -base64 48)
+
+stop_gateway() {
+  [ -n "$GATEWAY_PID" ] && kill "$GATEWAY_PID" 2>/dev/null || true
+  [ -n "$GATEWAY_PID" ] && wait "$GATEWAY_PID" 2>/dev/null || true
+  GATEWAY_PID=""
+}
 LK=yap-livekit-e2e-$SLOT   # only with YAP_E2E_CALLS=1
 
 cleanup() {
-  [ -n "$GATEWAY_PID" ] && kill "$GATEWAY_PID" 2>/dev/null || true
+  stop_gateway
   docker rm -f "$PG" >/dev/null 2>&1 || true
   docker rm -f "$LK" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
+
+# The gateway's rate limits are in memory, so each native test file gets a fresh gateway (the
+# suite would otherwise use up the per-hour sign-up limits of one address).
+start_gateway() {
+  stop_gateway
+  DATABASE_URL=postgres://postgres:e2e@127.0.0.1:$PGPORT/yape2e \
+  YAP_BIND=127.0.0.1:$PORT \
+  YAP_DOMAIN=127.0.0.1 \
+  YAP_SERVER_SECRET="$SERVER_SECRET" \
+  YAP_DEV_MAIL_FILE="$MAIL" \
+  YAP_CODE_LIMIT_PER_IP=1000 \
+  YAP_BLOB_DIR="$WORK/blobs" \
+  YAP_DEV_LINK_PREVIEW_PRIVATE=1 \
+  YAP_WEB_DIR="$ROOT/app/build/web" \
+  RUST_LOG=warn \
+    ./target/debug/yap-server >"$WORK/gateway.log" 2>&1 &
+  GATEWAY_PID=$!
+  until curl -fs "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; do
+    if ! kill -0 "$GATEWAY_PID" 2>/dev/null; then
+      echo "the gateway exited during start-up:" >&2
+      cat "$WORK/gateway.log" >&2
+      exit 1
+    fi
+    sleep 0.5
+  done
+}
 
 [ -f app/build/web/index.html ] || { echo "build the web app first: just web-app" >&2; exit 1; }
 
@@ -59,32 +94,27 @@ fi
 # The server's domain must equal the host the browser uses: OPAQUE binds it into the login.
 # YAP_CODE_LIMIT_PER_IP is raised because the whole suite signs up more accounts per hour from one
 # address than the default of 10 allows.
-DATABASE_URL=postgres://postgres:e2e@127.0.0.1:$PGPORT/yape2e \
-YAP_BIND=127.0.0.1:$PORT \
-YAP_DOMAIN=127.0.0.1 \
-YAP_SERVER_SECRET=$(openssl rand -base64 48) \
-YAP_DEV_MAIL_FILE="$MAIL" \
-YAP_CODE_LIMIT_PER_IP=1000 \
-YAP_BLOB_DIR="$WORK/blobs" \
-YAP_DEV_LINK_PREVIEW_PRIVATE=1 \
-YAP_WEB_DIR="$ROOT/app/build/web" \
-RUST_LOG=warn \
-  ./target/debug/yap-server >"$WORK/gateway.log" 2>&1 &
-GATEWAY_PID=$!
-until curl -fs "http://127.0.0.1:$PORT/healthz" >/dev/null; do sleep 0.5; done
 
 # E2E_ONLY=web or E2E_ONLY=native runs just one half (extra arguments go to Playwright).
 STATUS=0
 set +e
 if [ "${E2E_ONLY:-all}" != native ]; then
+  start_gateway
   (cd e2e && E2E_URL="http://127.0.0.1:$PORT" E2E_MAIL_FILE="$MAIL" npx playwright test "$@") || STATUS=1
+  stop_gateway
 fi
 if [ "${E2E_ONLY:-all}" != web ]; then
   # The same flows, driven through the Dart app logic on the VM with the real Rust core over FFI.
   command -v flutter >/dev/null || export PATH="$HOME/dev/flutter/bin:$PATH"
   cargo build -p yap-ffi
-  (cd app && YAP_E2E_SERVER="http://127.0.0.1:$PORT" YAP_E2E_MAIL_FILE="$MAIL" YAP_E2E_PG="$PG" YAP_E2E_BLOB_DIR="$WORK/blobs" \
-    YAP_NATIVE_LIB="$ROOT/target/debug/libyap_ffi.so" flutter test test/e2e_native_test.dart) || STATUS=1
+  # Every native end-to-end file (test/e2e_*_test.dart) runs against its own fresh gateway.
+  for f in app/test/e2e_*_test.dart; do
+    start_gateway
+    (cd app && YAP_E2E_SERVER="http://127.0.0.1:$PORT" YAP_E2E_MAIL_FILE="$MAIL" YAP_E2E_PG="$PG" YAP_E2E_BLOB_DIR="$WORK/blobs" \
+      YAP_NATIVE_LIB="$ROOT/target/debug/libyap_ffi.so" flutter test "test/${f#app/test/}") || STATUS=1
+    if [ $STATUS -ne 0 ]; then echo "--- gateway log ---"; cat "$WORK/gateway.log"; fi
+    stop_gateway
+  done
 fi
 if [ $STATUS -ne 0 ]; then echo "--- gateway log ---"; cat "$WORK/gateway.log"; fi
 exit $STATUS

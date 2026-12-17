@@ -35,6 +35,24 @@
   CSP blocks everything else, and the end-to-end tests assert no third-party request is made.
   Native apps use the system fonts.
 
+- **App lock PIN**: a casual lock, not encryption. Its hash is Argon2id (19 MiB, 2 passes, `KDF_SLOW`
+  in [CORE_API.md](CORE_API.md)) over the PIN and a random salt, so each offline guess by someone
+  who copies this device's storage costs time. A 4 to 6 digit PIN still has little entropy: the
+  Argon2 cost slows guessing, it does not make a short PIN strong. Hashes from the earlier build
+  (HKDF) still open the lock and are replaced on the next correct unlock.
+
+## Disappearing messages
+
+- The timer is agreed in the encrypted chat (a control message). The server sees only the log
+  entries it prunes: `POST .../prune` deletes entries every device has acknowledged, and the
+  server cannot tell an expiring message from any other.
+- Expired messages are deleted from every device that holds them, and their archive rows are
+  deleted. The server cannot see when a message expired.
+- A device that is not online keeps the message until it next runs, and a message that is already
+  past its time is dropped when the device reads it.
+- Expiry is not forensic deletion: a message already read, copied or screenshotted stays where it
+  is. Attachment files stay on the server until the sender expires them (see MEDIA.md).
+
 ## Multiple devices
 
 - **Who can add a device.** Only an already-approved device of the same account can add a new
