@@ -53,6 +53,9 @@ and read its own status.
 | `GET /api/v1/devices/me/key-packages/count` | `{count}` |
 | `POST /api/v1/users/{username}/key-packages` | `{username, devices:[{device_id, key_package}]}` |
 
+Taking key packages is limited to 120 calls per caller per hour (each call hands out one package
+per device of the person asked for).
+
 The last call hands out one key package from each of that user's devices, **exactly once**
 (never the caller's own device). Use your own username to get your other devices.
 
@@ -107,28 +110,86 @@ conversation.
 
 ## Conversations and message requests
 
-A conversation id is also the MLS group id (a UUID). To start one the creator takes key
-packages (the other person's devices and their own other devices), builds the MLS group and a
-single Welcome, and posts it. The other person sees a **message request** (`state: invited`).
+A conversation id is also the MLS group id (a UUID). It is either a **direct chat** (`kind: dm`,
+two people) or a **group** (`kind: group`, up to 10 accounts, counting the creator). To start one
+the creator takes key packages (every approved device of the people being added, and their own
+other devices), builds the MLS group and a single Welcome, and posts it. Everyone added sees a
+**message request** (`state: invited`) until they accept.
 
 | Request | Response |
 |---|---|
-| `POST /api/v1/conversations` `{id, member, welcome, recipients:[device_id]}` | `201` |
-| `GET /api/v1/conversations` | `{conversations:[{id, state, last_seq, members:[{username,state}]}]}` |
+| `POST /api/v1/conversations` `{id, member, welcome, recipients}` | `201`: a direct chat (`kind: dm`) |
+| `POST /api/v1/conversations` `{id, members:[username...], welcome, recipients}` | `201`: a group (`kind: group`) |
+| `GET /api/v1/conversations` | `{conversations:[{id, state, kind, creator, last_seq, members:[{username,state}]}]}` |
 | `POST /api/v1/conversations/{id}/accept` | `204` |
 | `POST /api/v1/conversations/{id}/decline` | `204`; removes the request and its Welcomes |
+| `POST /api/v1/conversations/{id}/leave` | `204`; see "Groups" |
+| `POST /api/v1/conversations/{id}/members` `{username, commit, welcome, recipients, base_seq}` | `{seq}`; see "Groups" |
+| `POST /api/v1/conversations/{id}/members/{username}/remove` `{commit, base_seq}` | `{seq}`; see "Groups" |
 | `POST /api/v1/conversations/{id}/messages` `{kind, data}` | `{seq}` (`kind`: 0 commit, 1 message) |
 | `GET /api/v1/conversations/{id}/messages?after=&limit=` | `{messages:[{seq,kind,data}]}` |
 | `POST /api/v1/conversations/{id}/ack` `{seq}` | `204` |
 | `GET /api/v1/welcomes` | `{welcomes:[{id,conversation_id,join_seq,data}]}` |
 | `DELETE /api/v1/welcomes/{id}` | `204` (after joining locally) |
 
-- Until the other person accepts, the creator may send at most 5 messages, and live typing is
-  not relayed. After a decline, posting is refused.
+Create (both shapes):
+
+- `member` (direct chat) or `members` (group, 2 to 9 other usernames, each once; yourself or an
+  unknown username is refused). Send exactly one of the two: `400` otherwise.
+- `recipients`: 1 to 100 approved devices. Each is one of the caller's other devices or a device of
+  one of the people named, and every person named needs at least one. All recipients get the same
+  Welcome.
+- `kind` is `dm` or `group`; `creator` is the creator's username (`null` for direct chats and
+  for groups whose creator has since deleted their account). The creator is `joined`; everyone else
+  is `invited`.
+- `403 "this person can't be added"` if someone named has set `allow_requests` (direct chat) or
+  `allow_groups` (group) to `nobody`, or has blocked the caller. The same text for both reasons.
+- Rate limit: 20 creations per account per hour.
+
+Member states (`members[].state`, also in the `member` push): `joined`, `invited`, `declined`,
+`left`, `removed`. The conversation list only shows yours if it is `joined` or `invited`.
+
+- Until someone else has joined, the creator may send at most 5 messages, and live typing is not
+  relayed. Once any other person has joined, the limit no longer applies.
+- After a decline, the sender may not post. A direct chat is over when the other person declined,
+  left or was removed. A group is over only when *every* other member declined, left or was removed.
+  One decline in a group does not block the rest of it.
+- Messages from a sender that is not `joined` are refused (`403`).
 - The server assigns a gapless per-conversation sequence number and stores only
   `(conversation, seq, kind, ciphertext)`: **no sender and no timestamp**. Clients put the real
   time inside the encrypted payload. A sender does not receive its own message back; MLS also
   cannot decrypt a sender's own ciphertext, so the sender keeps the plaintext locally.
+
+### Groups: membership changes
+
+Membership changes are MLS commits in the log (kind 0), so they follow the same ordering rule as
+adding devices: `base_seq` is the last sequence number the caller has applied. If a commit landed
+after it, the request gets `409 "conversation changed; sync and retry"`: catch up (fetch messages,
+apply the commits) and build the commit again. Anything else in the log does not matter (it does
+not change the group). `409` conflicts are checked in this order: already in the state asked for,
+then the base sequence. The caller must be `joined`.
+
+- **Add** (`POST .../members`): any joined member adds one account. The account becomes `invited`
+  (a `left`, `declined` or `removed` account is invited again). Its approved devices (`recipients`)
+  each get a Welcome with `join_seq` = the commit's seq. Responses: `409 "already a member"`,
+  `409 "this group is full"` (10 accounts joined or invited), `404` for a direct chat or unknown
+  username, `403 "this person can't be added"`, `400` if a recipient is not an approved device of
+  that person. Rate limit: 120 per account per hour. The commit goes to the members who were there
+  (as `msg` kind 0), each new device gets `welcome`, and everyone there gets
+  `member {s: "invited"}`.
+- **Remove** (`POST .../members/{username}/remove`): the target becomes `removed`, its devices lose
+  their cursors and Welcomes, and the commit is logged. Allowed when the caller is the creator
+  (anyone, in any state), or any joined member when the target is `left` or `declined` (finishing
+  its exit). `409 "already removed"` if it is already done (checked before anything else, so the
+  second finisher learns it is over), `403` otherwise, `400` for yourself (use `leave`), `404`
+  for someone who is not in the group. The remaining members get the commit; everyone, including the
+  removed account's devices, gets `member {s: "removed"}`.
+- **Leave** (`POST .../leave`): the caller's state becomes `left` (from `joined` or `invited`); its
+  devices lose their cursors and Welcomes; everyone else gets `member {s: "left"}`. A creator can
+  leave too. `404` if the caller is not in it. Their MLS leaves stay in the group until a remaining
+  member removes them: clients do this when they see the event, and on start for any member shown
+  as `left` or `declined`. Races resolve through `base_seq` and the `409`s above.
+- **Decline** works the same as for direct chats and sends `member {s: "declined"}`.
 
 ## WebSocket (`/ws`)
 
@@ -139,15 +200,18 @@ approved; it receives no conversation data).
 | Direction | Frame |
 |---|---|
 | client -> server | `{"t":"typing","c":conv,"f":b64}`, `{"t":"ack","c":conv,"seq":n}`, `{"t":"ping"}` |
-| server -> client | `{"t":"ready"}`, `{"t":"synced"}`, `{"t":"link_request","device_id","name"}`, `{"t":"approved"}`, `{"t":"revoked"}`, `{"t":"devices_changed"}`, `{"t":"msg","c","seq","k","d"}`, `{"t":"welcome","id","c","join_seq","d"}`, `{"t":"member","c","u","s"}`, `{"t":"typing","c","f"}`, `{"t":"pong"}` |
+| server -> client | `{"t":"ready"}`, `{"t":"synced"}`, `{"t":"link_request","device_id","name"}`, `{"t":"approved"}`, `{"t":"revoked"}`, `{"t":"devices_changed"}`, `{"t":"msg","c","seq","k","d"}`, `{"t":"welcome","id","c","join_seq","d"}`, `{"t":"member","c","u","s"}` (`s` is `joined`, `invited`, `declined`, `left` or `removed`), `{"t":"typing","c","f"}`, `{"t":"pong"}` |
 
 After `ready` the server replays everything the device has not acknowledged (welcomes and log
 entries), then sends `synced`; everything after that is live. The replay can include the
 device's own messages (a sender's cursor is not advanced past messages it has not acknowledged);
 the core reports those as `own message` and clients skip them. Clients de-duplicate by sequence number and, if they see a gap, refetch over REST.
-**Typing frames** are opaque ciphertext relayed from RAM to the other joined members' live
-connections: never stored, at most 20 per second per connection, at most 4 KB, and dropped for
-non-members or while a request is pending.
+**Typing frames** are opaque ciphertext (version 2: signed by the sender's device, see
+`docs/CORE_API.md`) relayed from RAM to the *joined* members' live connections, never to invited
+ones: never stored, at most 20 per second per connection, at most 4 KB. They are dropped unless
+the sender is a joined member of the conversation (so nothing goes out while a request is pending).
+A `member` push is sent when a membership state changes; the devices of a member that left or was
+removed stop receiving everything at once.
 
 ## Attachments and link previews
 

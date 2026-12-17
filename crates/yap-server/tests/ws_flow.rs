@@ -28,14 +28,17 @@ async fn accepted_pair(h: &Harness) -> (Client, Client, uuid::Uuid) {
 }
 
 fn seal(c: &Client, conv: uuid::Uuid, seq: u64, text: &str) -> String {
-    let key = c.mls.typing_key(conv.as_bytes()).unwrap();
-    let epoch = c.mls.epoch(conv.as_bytes()).unwrap();
-    B64.encode(typing::seal(&key, epoch, conv.as_bytes(), seq, text))
+    let frame = c
+        .mls
+        .typing_seal(conv.as_bytes(), seq, typing::MODE_PREVIEW, text)
+        .unwrap();
+    B64.encode(frame)
 }
 
-fn open(c: &Client, conv: uuid::Uuid, frame: &str) -> typing::Opened {
-    let key = c.mls.typing_key(conv.as_bytes()).unwrap();
-    typing::open(&key, conv.as_bytes(), &B64.decode(frame).unwrap()).unwrap()
+fn open(c: &Client, conv: uuid::Uuid, frame: &str) -> yap_core::mls::TypingFrame {
+    c.mls
+        .typing_open(conv.as_bytes(), &B64.decode(frame).unwrap())
+        .unwrap()
 }
 
 #[tokio::test]
@@ -99,6 +102,10 @@ async fn live_typing_reaches_the_other_person_and_is_never_stored() {
     );
     assert_eq!((a.seq, a.text.as_str()), (1, "hel"));
     assert_eq!((b.seq, b.text.as_str()), (2, "hello wor"));
+    assert_eq!(
+        a.sender,
+        format!("{}/{}", alice.username, alice.device_id).as_bytes()
+    );
     assert!(
         ws_alice.next_of("typing", 300).await.is_none(),
         "no echo to the typist"
