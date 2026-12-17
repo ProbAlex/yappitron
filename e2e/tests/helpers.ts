@@ -68,12 +68,11 @@ export async function fill(page: Page, name: string | RegExp, text: string) {
 export const button = (page: Page, name: string | RegExp) =>
   page.getByRole('button', { name, exact: typeof name === 'string' });
 
-export async function signup(page: Page, username_: string) {
-  const email = emailFor(username_);
-  await page.goto('/');
-  await button(page, 'Create an account').click();
-  await fill(page, 'Email address', email);
-  await button(page, 'Send me a code').click();
+/**
+ * Type the emailed code and press Verify, until the sign-up form appears. `beforeVerify` runs
+ * with the code typed in (screenshots use it).
+ */
+export async function enterCode(page: Page, email: string, beforeVerify: () => Promise<void>) {
   const code = await codeFor(email);
   // Flutter web re-attaches a freshly shown field to its own (empty) state a moment after the
   // field gets focus. A code typed in that window reads back correctly from the DOM and is then
@@ -82,14 +81,24 @@ export async function signup(page: Page, username_: string) {
   const username = page.getByRole('textbox', { name: 'Username', exact: true });
   for (let attempt = 0; attempt < 3; attempt++) {
     await fill(page, 'Verification code', code);
+    if (attempt === 0) await beforeVerify();
     await button(page, 'Verify').click();
     try {
       await username.waitFor({ timeout: 6000 });
-      break;
+      return;
     } catch {
       // refused: try again
     }
   }
+}
+
+export async function signup(page: Page, username_: string) {
+  const email = emailFor(username_);
+  await page.goto('/');
+  await button(page, 'Create an account').click();
+  await fill(page, 'Email address', email);
+  await button(page, 'Send me a code').click();
+  await enterCode(page, email, async () => {});
   await fill(page, 'Username', username_);
   await fill(page, 'Password', PASSWORD);
   await fill(page, 'Repeat password', PASSWORD);

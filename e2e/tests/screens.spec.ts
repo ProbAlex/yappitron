@@ -1,13 +1,12 @@
 // Screenshots of the auth, link and device screens at phone and desktop sizes, for visual review.
 // Skipped unless E2E_SCREENSHOTS=1. Writes e2e/screenshots/ (git-ignored).
 import { test, expect, Browser, Page } from '@playwright/test';
-import { readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { PASSWORD, emailFor, enterCode, fill, button } from './helpers';
 
 test.skip(!process.env.E2E_SCREENSHOTS, 'set E2E_SCREENSHOTS=1 to take the screen screenshots');
 
-const MAIL_FILE = process.env.E2E_MAIL_FILE;
-const PASSWORD = 'correct horse battery staple';
 const OUT = join(__dirname, '..', 'screenshots');
 mkdirSync(OUT, { recursive: true });
 
@@ -15,44 +14,6 @@ const sizes = [
   { label: 'phone', viewport: { width: 390, height: 844 } },
   { label: 'desktop', viewport: { width: 1280, height: 800 } },
 ];
-
-/** The verification code emailed to `to`, read from the dev mail file. */
-async function codeFor(to: string): Promise<string> {
-  for (let i = 0; i < 80; i++) {
-    if (MAIL_FILE && existsSync(MAIL_FILE)) {
-      const mails = readFileSync(MAIL_FILE, 'utf8').trim().split('\n').filter(Boolean)
-        .map((l) => JSON.parse(l)).filter((m) => m.to === to);
-      if (mails.length) return /(\d{6})/.exec(mails[0].subject)![1];
-    }
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error(`no email for ${to}`);
-}
-
-/** Type into a Flutter text field found by its accessible name (see chat.spec.ts for why). */
-async function fill(page: Page, name: string, text: string) {
-  const field = page.getByRole('textbox', { name, exact: true });
-  await field.waitFor();
-  try {
-    await expect(field).toBeFocused({ timeout: 1500 });
-  } catch {
-    await field.click();
-    await expect(field).toBeFocused();
-  }
-  await page.waitForTimeout(400);
-  for (let attempt = 0; attempt < 5; attempt++) {
-    await page.keyboard.press('Control+A');
-    await page.keyboard.type(text, { delay: 8 });
-    await page.waitForTimeout(300);
-    if ((await field.inputValue()) === text) return;
-    await field.click();
-    await page.waitForTimeout(400);
-  }
-  throw new Error(`could not type into "${name}"`);
-}
-
-const button = (page: Page, name: string | RegExp) =>
-  page.getByRole('button', { name, exact: typeof name === 'string' });
 
 async function shot(page: Page, label: string, name: string) {
   await page.waitForTimeout(500);
@@ -68,7 +29,7 @@ for (const size of sizes) {
     test('auth, recovery key, link waiting and devices', async ({ browser }: { browser: Browser }) => {
       const origin = process.env.E2E_URL ?? 'http://127.0.0.1:18165';
       const name = `e2e${size.label}${Math.random().toString(36).slice(2, 8)}`;
-      const email = `${name}@example.test`;
+      const email = emailFor(name);
 
       const ctx = await browser.newContext({ viewport: size.viewport });
       const page = await ctx.newPage();
@@ -80,9 +41,7 @@ for (const size of sizes) {
       await fill(page, 'Email address', email);
       await shot(page, size.label, 'sign-up-email');
       await button(page, 'Send me a code').click();
-      await fill(page, 'Verification code', await codeFor(email));
-      await shot(page, size.label, 'code');
-      await button(page, 'Verify').click();
+      await enterCode(page, email, () => shot(page, size.label, 'code'));
       await fill(page, 'Username', name);
       await fill(page, 'Password', 'short');
       await shot(page, size.label, 'password');
