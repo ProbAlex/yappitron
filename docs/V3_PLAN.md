@@ -451,9 +451,34 @@ a no-op when unconfigured.
 | `feature/shell-calls` | call screens | merged |
 | `feature/shell-home` | chats header, compose button, filters, rows, swipe actions | merged |
 | `feature/voice-core` | recorder and player layers, voice attachment, wave peaks (no screens) | merged |
-| `feature/push-client` | service worker, Web Push and FCM client, settings section | in progress |
-| `feature/shell-chat` | chat screen, composer, bubbles, ghost bubble | in progress |
-| `feature/shell-media` | media cards, link cards, viewer, receipts | in progress |
-| `feature/new-message` | iMessage-style New message sheet | in progress |
-| `feature/action-menu` | long-press menu component, chat and people actions, delete for me | in progress |
+| `feature/push-client` | service worker, Web Push and FCM client, settings section | committed, not merged (6 commits, 15 behind preproduction). The desktop-browser spec `push.spec.ts` was still failing on its last run; the last two fixes are committed and were not re-run |
+| `feature/shell-chat` | chat screen, composer, bubbles, ghost bubble | committed, not merged (4 commits, 15 behind). Lint and app tests passed on the branch; its final `web e2e` run never started |
+| `feature/shell-media` | media cards, link cards, viewer, receipts | committed, not merged (5 commits, 15 behind). `media.spec.ts` failed on the last run; the later spec fixes are committed and were not re-run. The viewer gallery is not wired in the chat screen yet |
+| `feature/new-message` | iMessage-style New message sheet | committed, not merged (2 commits, 9 behind). 28 widget tests pass. Four e2e specs failed because the To: field had no accessible name in the browser; fixed in `daaa81d` and not re-run. `new-message.spec.ts` never ran |
+| `feature/action-menu` | long-press menu component, chat and people actions, delete for me | committed, not merged (3 commits, 9 behind). 546 app tests pass. `menus.spec.ts` fails, see "Where the work stopped" |
 | later | message menu (needs shell-chat), voice UI, extras (search, gallery, invite links), polish, deploy | not started |
+
+### Where the work stopped (2026-12-17, on the owner's request)
+
+Everything is committed on its own branch and every worktree is clean. Nothing from this list is deployed:
+production runs the M0 web files only.
+
+- **Merge order I would use:** `new-message`, then `action-menu`, `shell-chat`, `push-client`, `shell-media`.
+  Each of those branches is behind `preproduction` and will need a merge from it (conflicts are likely in
+  `app_state.dart` part lines, `ui_home_test.dart` and the e2e helpers).
+- **Known e2e findings, not yet fixed in the branches:**
+  - Flutter web with semantics on holds back `pointerdown` for 200 ms, so a mouse long-press in Playwright
+    must be held for 1000 ms or more. `menus.spec.ts` holds 500 ms and gets a tap instead of the menu.
+  - `menus.spec.ts` still starts chats with the old "Start chat" button, so it has to follow `new-message`
+    (use `addPerson` and send the first message). Its 900 s test timeout hid a sign-up hang for 15 minutes;
+    keep timeouts at 240 s or less.
+  - A decoration label is dropped from the accessibility tree while the field text is not empty (the To:
+    field holds a hidden character), so such a field needs an explicit `Semantics` label.
+  - `push-client` and `shell-media` last locked runs failed in several older specs (chat, groups, receipts,
+    media, iphone-media). Those branches were cut before `shell-home` merged, so their specs and the UI may not
+    match; the cause was not diagnosed.
+- **Decisions waiting for the owner:** plain Block keeps the chat in the list (only "Block and delete" hides
+  it), because the chat menu has to offer Unblock; the New message sheet shows a separate message for a
+  network failure and for the person's own name; the push client needs the Firebase and Apple setup in
+  [PUSH.md](PUSH.md) before native push can be tested.
+- **Never run in this environment:** real microphones, real iPhones, the native recorder and player, native push.
