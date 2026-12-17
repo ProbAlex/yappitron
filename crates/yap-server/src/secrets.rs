@@ -3,6 +3,8 @@
 //! Losing `YAP_SERVER_SECRET` means nobody can log in (the OPAQUE setup cannot be opened and
 //! email lookups no longer match), so it must be backed up separately from the database.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use hkdf::Hkdf;
@@ -17,6 +19,7 @@ pub struct Secrets {
     email_key: [u8; 32],
     code_key: [u8; 32],
     seal_key: [u8; 32],
+    call_room_key: [u8; 32],
 }
 
 fn derive(hk: &Hkdf<Sha256>, label: &[u8]) -> [u8; 32] {
@@ -33,6 +36,7 @@ impl Secrets {
             email_key: derive(&hk, b"email-hmac"),
             code_key: derive(&hk, b"email-code-mac"),
             seal_key: derive(&hk, b"config-seal"),
+            call_room_key: derive(&hk, b"yappitron call room v1"),
         }
     }
 
@@ -68,6 +72,17 @@ impl Secrets {
         mac.update(email_hmac);
         mac.update(code.as_bytes());
         mac.finalize().into_bytes().to_vec()
+    }
+
+    /// The LiveKit room name for one call: base64url(HMAC(key, conversation || call_id)). The SFU
+    /// sees only this; it cannot be linked to the conversation, and cannot be guessed without the
+    /// server secret. `conversation` is the 16-byte UUID; `call_id` is 16 to 32 random bytes.
+    pub fn call_room(&self, conversation: &[u8], call_id: &[u8]) -> String {
+        let mut mac =
+            <HmacSha256 as Mac>::new_from_slice(&self.call_room_key).expect("any key length works");
+        mac.update(conversation);
+        mac.update(call_id);
+        URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
     }
 
     /// Encrypt a config value (random nonce prepended).

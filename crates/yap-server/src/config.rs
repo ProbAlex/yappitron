@@ -11,6 +11,18 @@ pub struct SmtpConfig {
     pub from: String,
 }
 
+/// Calls through a self-hosted LiveKit SFU (`YAP_CALLS=on`).
+#[derive(Clone)]
+pub struct CallsConfig {
+    /// LiveKit API key id (`YAP_LIVEKIT_KEY`), the `iss` of every access token.
+    pub key: String,
+    /// LiveKit API secret (`YAP_LIVEKIT_SECRET`), signs the access tokens.
+    pub secret: String,
+    /// Where the gateway reaches the SFU's signalling port (`YAP_LIVEKIT_INTERNAL`), plain http
+    /// on a private network. Clients never use this address: the gateway proxies it at `/rtc`.
+    pub internal: url::Url,
+}
+
 #[derive(Clone)]
 pub struct Config {
     pub bind: SocketAddr,
@@ -42,6 +54,8 @@ pub struct Config {
     /// local addresses, so tests can use a local web server. In production this would let any
     /// user make the server fetch pages from your internal network. Never set it there.
     pub dev_link_private: bool,
+    /// Group calls via LiveKit (`YAP_CALLS=on`); `None` (the default) turns them off.
+    pub calls: Option<CallsConfig>,
 }
 
 fn var(name: &str) -> Result<String, String> {
@@ -56,6 +70,34 @@ fn mb(name: &str, default: u64) -> u64 {
         .unwrap_or(default)
         * 1024
         * 1024
+}
+
+fn calls_from_env() -> Result<CallsConfig, String> {
+    let key = var("YAP_LIVEKIT_KEY")?;
+    if key.is_empty()
+        || key.len() > 64
+        || !key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err("YAP_LIVEKIT_KEY must be 1-64 letters, digits, '-' or '_'".into());
+    }
+    let secret = var("YAP_LIVEKIT_SECRET")?;
+    if secret.len() < 32 {
+        return Err("YAP_LIVEKIT_SECRET must be at least 32 characters".into());
+    }
+    let internal = url::Url::parse(&var("YAP_LIVEKIT_INTERNAL")?).map_err(|_| {
+        "YAP_LIVEKIT_INTERNAL must be a URL such as http://livekit:7880".to_string()
+    })?;
+    // Plain http only: the gateway's upstream WebSocket has no TLS. The SFU sits on a private network.
+    if internal.scheme() != "http" || internal.host().is_none() || internal.query().is_some() {
+        return Err("YAP_LIVEKIT_INTERNAL must be http://host:port with no query".into());
+    }
+    Ok(CallsConfig {
+        key,
+        secret,
+        internal,
+    })
 }
 
 impl Config {
@@ -84,7 +126,13 @@ impl Config {
         if smtp.is_none() && dev_mail_file.is_none() {
             return Err("set SMTP_HOST (and the other SMTP_* variables) to send email".into());
         }
+        let calls = match std::env::var("YAP_CALLS").as_deref() {
+            Err(_) | Ok("off") => None,
+            Ok("on") => Some(calls_from_env()?),
+            Ok(_) => return Err("YAP_CALLS must be on or off".into()),
+        };
         Ok(Self {
+            calls,
             bind: var("YAP_BIND")?
                 .parse()
                 .map_err(|_| "YAP_BIND must look like 0.0.0.0:8080".to_string())?,
