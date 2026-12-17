@@ -50,6 +50,11 @@ Deployed on 2026-12-17 from `main` (c7dbf86). Calls were switched on later the s
   `e2e*` suites against a local gateway.
 - Rolling back: retag the `pre-v2` image as `local`, restore the compose and env copies, restore the
   web copy. The migration only adds columns and tables, so the old gateway runs on the new schema.
+- Stale browsers: after the v2 update one browser kept showing the old app. The files were sent with a
+  modified date but no `Cache-Control`, and the old build was 33 days old, so a browser could reuse it
+  for about three days without asking. The gateway now sends `Cache-Control: no-cache` with the app
+  files (`crates/yap-server/tests/web_cache.rs`), deployed the same day. A browser that already holds
+  an old copy needs one hard refresh (or its site data cleared) to pick it up.
 - Calls: the SFU and a dedicated frp client run on the home server and calls are on. The media port is
   27020 (tcp and udp) because the VPS already allows it. Details and what was checked are in
   "Production state" in [CALLS.md](CALLS.md).
