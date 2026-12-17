@@ -115,6 +115,7 @@ extension YapAppSync on YapApp {
   /// Reconcile with the server: new conversations, pending welcomes, missed messages, history.
   Future<void> _refresh() async {
     if (_device == null || _deviceState != DeviceState.approved || _histKey == null) return;
+    unawaited(_pullSettings()); // synced settings are checked on every (re)connect
     try {
       for (final w in await api.welcomes()) {
         await _handleWelcome(w.id, w.conversationId, w.data, w.joinSeq);
@@ -233,7 +234,7 @@ extension YapAppSync on YapApp {
         );
         if (!c.hasSeq(e.seq)) {
           c.addMessage(m);
-          if (!mine && openConversationId != c.id) c.unread++;
+          if (!mine && openConversationId != c.id && !c.chat.muted) c.unread++;
         }
         _archiveQueue.add((conv: c.id, message: m));
         if (!mine) c.liveDraft = null;

@@ -12,12 +12,14 @@ import '../api/realtime.dart';
 import '../core/codec.dart';
 import '../core/yap_core.dart';
 import '../data/local_store.dart';
+import '../ui/strings/settings.dart';
 import 'ids.dart';
 import 'image_size.dart';
 import 'links.dart';
 import 'models.dart';
 import 'recovery_key.dart';
 import 'settings.dart';
+import 'settings_device.dart';
 
 part 'app_state_session.dart';
 part 'app_state_linking.dart';
@@ -26,6 +28,7 @@ part 'app_state_archive.dart';
 part 'app_state_typing.dart';
 part 'app_state_conversations.dart';
 part 'app_state_messaging.dart';
+part 'app_state_settings.dart';
 
 /// Largest file that can be sent (the server enforces its own limit too).
 const maxAttachmentBytes = 100 * 1024 * 1024;
@@ -133,7 +136,17 @@ class YapApp extends ChangeNotifier {
 
   /// Off until the person turns it on: building a card means the gateway fetches the page, so
   /// the gateway learns that address (never who it is sent to). See docs/MEDIA.md.
-  bool linkPreviews = false;
+  /// Lives in [settings] (synced); kept as a getter so existing callers keep working.
+  bool get linkPreviews => settings.linkPreviews;
+
+  /// Settings that stay on this device (app lock, screen privacy). Never synced.
+  late final DeviceSettings device = DeviceSettings(store: store, derive: core.deriveKey);
+
+  /// Sync bookkeeping for the synced settings copy (see app_state_settings.dart).
+  final _SettingsSync _sync = _SettingsSync();
+
+  /// Accounts this person has blocked (fetched from the server; see app_state_settings.dart).
+  List<String> blockedUsers = const [];
 
   /// Conversations with an upload in progress.
   final Set<String> busy = {};

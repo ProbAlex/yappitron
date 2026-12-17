@@ -1,10 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../state/app_state.dart';
+import '../state/settings.dart';
 import 'auth_screen.dart';
 import 'home_screen.dart';
 import 'link_screen.dart';
+import 'settings/app_lock.dart';
 import 'theme/theme.dart';
+
+// Built once: the root rebuilds on every settings change and every typing frame.
+final _lightTheme = yapTheme(Brightness.light);
+final _darkTheme = yapTheme(Brightness.dark);
 
 class YapRoot extends StatelessWidget {
   const YapRoot({super.key, required this.app, this.startupError});
@@ -14,25 +20,53 @@ class YapRoot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Yappitron',
-      debugShowCheckedModeBanner: false,
-      themeMode: ThemeMode.system,
-      theme: yapTheme(Brightness.light),
-      darkTheme: yapTheme(Brightness.dark),
-      home: app == null
-          ? _StartupFailure(error: startupError)
-          : ListenableBuilder(
-              listenable: app!,
-              builder: (context, _) => switch (app!.phase) {
-                Phase.booting => const Scaffold(
-                  body: Center(child: CircularProgressIndicator()),
-                ),
-                Phase.signedOut => AuthScreen(app: app!),
-                Phase.awaitingApproval => LinkScreen(app: app!),
-                Phase.signedIn => HomeScreen(app: app!),
-              },
+    final a = app;
+    if (a == null) {
+      return MaterialApp(
+        title: 'Yappitron',
+        debugShowCheckedModeBanner: false,
+        theme: _lightTheme,
+        darkTheme: _darkTheme,
+        home: _StartupFailure(error: startupError),
+      );
+    }
+    return ListenableBuilder(
+      listenable: a,
+      builder: (context, _) => MaterialApp(
+        title: 'Yappitron',
+        debugShowCheckedModeBanner: false,
+        themeMode: switch (a.settings.theme) {
+          ThemePreference.system => ThemeMode.system,
+          ThemePreference.light => ThemeMode.light,
+          ThemePreference.dark => ThemeMode.dark,
+        },
+        theme: _lightTheme,
+        darkTheme: _darkTheme,
+        // Text size and reduced motion apply to the whole app, pushed pages included. The app's
+        // own scale multiplies the system one. The lock sits above the navigator, so it covers
+        // every page.
+        builder: (context, child) {
+          final mq = MediaQuery.of(context);
+          return MediaQuery(
+            data: mq.copyWith(
+              textScaler: TextScaler.linear(mq.textScaler.scale(1) * a.settings.textScale),
+              disableAnimations: mq.disableAnimations || a.settings.reduceMotion,
             ),
+            child: AppLockGate(app: a, child: child ?? const SizedBox.shrink()),
+          );
+        },
+        home: ListenableBuilder(
+          listenable: a,
+          builder: (context, _) => switch (a.phase) {
+            Phase.booting => const Scaffold(
+              body: Center(child: CircularProgressIndicator()),
+            ),
+            Phase.signedOut => AuthScreen(app: a),
+            Phase.awaitingApproval => LinkScreen(app: a),
+            Phase.signedIn => HomeScreen(app: a),
+          },
+        ),
+      ),
     );
   }
 }

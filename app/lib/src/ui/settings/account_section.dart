@@ -1,0 +1,153 @@
+// Account: the username, and deleting the account (with a typed confirmation).
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../api/api_client.dart';
+import '../../state/app_state.dart';
+import '../strings/settings.dart';
+import '../theme/theme.dart';
+import '../theme/widgets.dart';
+import 'settings_widgets.dart';
+
+class AccountSection extends StatelessWidget {
+  const AccountSection({super.key, required this.app});
+  final YapApp app;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: app,
+      builder: (context, _) {
+        return SettingsList(children: [
+          const YapSectionHeader(title: SettingsStrings.account),
+          YapSettingsTile(
+            title: SettingsStrings.usernameLabel,
+            subtitle: '${app.username ?? ''}\n${SettingsStrings.usernameHelp}',
+            icon: Icons.alternate_email,
+          ),
+          YapSettingsTile(
+            title: SettingsStrings.serverLabel,
+            subtitle: app.serverUrl,
+            icon: Icons.dns_outlined,
+          ),
+          const YapSectionHeader(title: SettingsStrings.deleteAccountTitle),
+          YapSettingsTile(
+            title: SettingsStrings.deleteAccountTitle,
+            subtitle: SettingsStrings.deleteAccountHelp,
+            icon: Icons.person_remove_outlined,
+            onTap: () => showModalBottomSheet<void>(
+              context: context,
+              isScrollControlled: true,
+              builder: (sheet) => _DeleteAccountSheet(app: app, rootContext: context),
+            ),
+          ),
+        ]);
+      },
+    );
+  }
+}
+
+/// What is removed, and a typed username before the delete button works.
+class _DeleteAccountSheet extends StatefulWidget {
+  const _DeleteAccountSheet({required this.app, required this.rootContext});
+  final YapApp app;
+
+  /// The context of the settings page: after a successful delete it goes back to the start.
+  final BuildContext rootContext;
+
+  @override
+  State<_DeleteAccountSheet> createState() => _DeleteAccountSheetState();
+}
+
+class _DeleteAccountSheetState extends State<_DeleteAccountSheet> {
+  final _typed = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _typed.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _typed.dispose();
+    super.dispose();
+  }
+
+  bool get _matches => _typed.text.trim().toLowerCase() == (widget.app.username ?? '\u0000');
+
+  Future<void> _delete() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.app.deleteAccount(_typed.text);
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      if (widget.rootContext.mounted) Navigator.of(widget.rootContext).popUntil((r) => r.isFirst);
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = e.message;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final bottom = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(YapSpace.lg, YapSpace.lg, YapSpace.lg, bottom + YapSpace.lg),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(SettingsStrings.deleteSheetTitle, style: theme.textTheme.titleLarge),
+            const SizedBox(height: YapSpace.md),
+            const Text(SettingsStrings.deleteWhat),
+            const SizedBox(height: YapSpace.sm),
+            const Text(SettingsStrings.deleteWhatChats),
+            const SizedBox(height: YapSpace.sm),
+            const Text(SettingsStrings.deleteWhatOthers),
+            const SizedBox(height: YapSpace.sm),
+            const Text(SettingsStrings.deleteWhatHere),
+            const SizedBox(height: YapSpace.sm),
+            Text(SettingsStrings.deleteWhatNever, style: TextStyle(color: context.yap.danger, fontWeight: FontWeight.w600)),
+            const SizedBox(height: YapSpace.lg),
+            TextField(
+              controller: _typed,
+              autocorrect: false,
+              enabled: !_busy,
+              decoration: InputDecoration(
+                labelText: SettingsStrings.deleteTypeLabel,
+                hintText: widget.app.username,
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: YapSpace.sm),
+              Text(_error!, style: TextStyle(color: context.yap.danger)),
+            ],
+            const SizedBox(height: YapSpace.lg),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: context.yap.danger, foregroundColor: context.yap.onDanger),
+              onPressed: _matches && !_busy ? _delete : null,
+              child: const Text(SettingsStrings.deleteConfirm),
+            ),
+            const SizedBox(height: YapSpace.sm),
+            TextButton(
+              onPressed: _busy ? null : () => Navigator.pop(context),
+              child: const Text(SettingsStrings.cancel),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
