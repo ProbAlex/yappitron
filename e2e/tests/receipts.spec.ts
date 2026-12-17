@@ -1,88 +1,14 @@
 import { test, expect, Browser, BrowserContext, Page } from '@playwright/test';
-import { readFileSync, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { fill, button, signup } from './helpers';
 
 // Read and delivered receipts in the browser: two people, each in their own browser context.
 // Ticks are checked through their accessible labels ("Sent", "Delivered", "Read"). Screenshots of
 // both sides go to e2e/screenshots/ (git-ignored) so the layout can be looked at after a run.
 
-const MAIL_FILE = process.env.E2E_MAIL_FILE;
-const RESEND_KEY = process.env.E2E_RESEND_KEY;
-const PASSWORD = 'correct horse battery staple';
 const SHOTS = path.resolve(__dirname, '..', 'screenshots');
 
 const foreignRequests: string[] = [];
-
-const emailFor = (username: string) =>
-  RESEND_KEY ? `delivered+${username}@resend.dev` : `${username}@example.test`;
-
-async function codeFromFile(to: string): Promise<string | undefined> {
-  if (!MAIL_FILE || !existsSync(MAIL_FILE)) return undefined;
-  const mails = readFileSync(MAIL_FILE, 'utf8').trim().split('\n').filter(Boolean)
-    .map((l) => JSON.parse(l)).filter((m) => m.to === to);
-  return mails.length ? /(\d{6})/.exec(mails[mails.length - 1].subject)![1] : undefined;
-}
-
-async function codeFromResend(to: string): Promise<string | undefined> {
-  const res = await fetch('https://api.resend.com/emails?limit=40', { headers: { authorization: `Bearer ${RESEND_KEY}` } });
-  if (!res.ok) return undefined; // Resend allows 2 requests/second; the caller retries
-  const { data } = (await res.json()) as { data: { to: string[]; subject: string }[] };
-  const mail = data.find((m) => m.to.includes(to));
-  return mail ? /code: (\d{6})/.exec(mail.subject)?.[1] : undefined;
-}
-
-async function codeFor(to: string): Promise<string> {
-  for (let i = 0; i < 80; i++) {
-    const code = RESEND_KEY ? await codeFromResend(to) : await codeFromFile(to);
-    if (code) return code;
-    await new Promise((r) => setTimeout(r, RESEND_KEY ? 1500 : 100));
-  }
-  throw new Error(`no email for ${to}`);
-}
-
-/** Type into a Flutter text field found by its accessible name (see chat.spec.ts). */
-async function fill(page: Page, name: string, text: string) {
-  const field = page.getByRole('textbox', { name, exact: true });
-  // A bounded wait: a screen that never shows the field (a rejected code) must fail and retry.
-  await field.waitFor({ timeout: 15_000 });
-  try {
-    await expect(field).toBeFocused({ timeout: 1500 });
-  } catch {
-    await field.click();
-    await expect(field).toBeFocused();
-  }
-  await page.waitForTimeout(400);
-  for (let attempt = 0; attempt < 5; attempt++) {
-    await page.keyboard.press('Control+A');
-    await page.keyboard.type(text, { delay: 8 });
-    await page.waitForTimeout(300);
-    if ((await field.inputValue().catch(() => text)) === text) return;
-    await field.click();
-    await page.waitForTimeout(400);
-  }
-  throw new Error(`could not type into "${name}"`);
-}
-
-const button = (page: Page, name: string | RegExp) =>
-  page.getByRole('button', { name, exact: typeof name === 'string' });
-
-async function signup(page: Page, username: string) {
-  const email = emailFor(username);
-  await page.goto('/');
-  await button(page, 'Create an account').click();
-  await fill(page, 'Email address', email);
-  await button(page, 'Send me a code').click();
-  await fill(page, 'Verification code', await codeFor(email));
-  await button(page, 'Verify').click();
-  await fill(page, 'Username', username);
-  await fill(page, 'Password', PASSWORD);
-  await fill(page, 'Repeat password', PASSWORD);
-  await button(page, 'Create account').click();
-  await expect(page.getByText('Save your recovery key').first()).toBeVisible();
-  await page.getByRole('checkbox', { name: 'I have saved my recovery key' }).click();
-  await button(page, 'Continue').click();
-  await expect(page.getByText('No conversations yet').first()).toBeVisible();
-}
 
 type Person = { ctx: BrowserContext; page: Page; name: string };
 
