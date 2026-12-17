@@ -34,6 +34,10 @@ provide TLS. That proxy must:
   delivery run over it).
 - **Not log requests.** The server keeps no metadata logs; a proxy that does defeats that.
 - Send HSTS (the gateway sets the other security headers itself).
+- **Leave `Cache-Control` alone.** The gateway sends `Cache-Control: no-cache` with the web app's
+  files, so browsers ask for a new version on every load (a cheap 304 when nothing changed). The app
+  files have no version in their names, so a proxy that adds `max-age` or `immutable` would keep old
+  builds on people's phones for days after an update.
 
 ## Group calls (optional)
 
