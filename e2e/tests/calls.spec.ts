@@ -136,6 +136,10 @@ test.describe('calls', () => {
   test('a call is also readable on a phone-sized screen', async () => {
     await alice.page.setViewportSize({ width: 390, height: 844 });
     await bob.page.setViewportSize({ width: 390, height: 844 });
+    // Bob's browser is a phone browser: it cannot capture a screen (no getDisplayMedia).
+    await bob.ctx.addInitScript(() => { delete (MediaDevices.prototype as any).getDisplayMedia; });
+    await bob.page.reload();
+    await expect(bob.page.getByText(alice.name).first()).toBeVisible();
     await openChat(alice, bob.name);
     await button(alice.page, 'Start voice call').click();
     await expectSeen(bob.page, `${alice.name} is calling`);
@@ -143,6 +147,11 @@ test.describe('calls', () => {
     await button(bob.page, 'Join').click();
     await expectTile(alice.page, bob.name, 'microphone', 45_000);
     await shot(alice, 'call-1to1-phone-alice');
+    // Alice can share her screen; Bob is not offered a button that cannot work.
+    await expect(control(alice.page, 'Share screen')).toBeVisible();
+    await expect(control(bob.page, 'Leave call')).toBeVisible();
+    await expect(control(bob.page, 'Turn camera on')).toBeVisible();
+    await expect(control(bob.page, 'Share screen')).toHaveCount(0);
     await control(alice.page, 'Leave call').click();
     await control(bob.page, 'Leave call').click();
   });

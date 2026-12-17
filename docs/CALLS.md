@@ -74,6 +74,7 @@ Device ids are stable, so the same device is recognisable across calls. See
 | Platform | Status | What was checked |
 |---|---|---|
 | Web (Chromium) | **VERIFIED** | Ring, join, 1:1 video and audio both ways, encrypted frames decoded, mute, screen share, hang up (`calls.spec.ts`) |
+| Web on a phone (Android Chrome, iOS Safari) | Voice and video use the same code as the desktop browser, and the call screen was checked at phone size in Chromium. **UNVERIFIED on a real phone.** Phone browsers cannot capture a screen, so the app leaves the Share screen button out there (checked in `calls.spec.ts` by removing `getDisplayMedia`). Calls only ring while the page is open: there is no push yet |
 | Linux desktop | **VERIFIED** build (`flutter build linux --debug`) and the spike's X11 run (camera, microphone, screen share with a native sender, E2EE). The app's own screen-share picker on Linux is **UNVERIFIED** |
 | Linux, Wayland (portal) | **UNVERIFIED**: the dev desktop is Wayland; the spike only ran on X11 |
 | Windows | **UNVERIFIED**: nothing added beyond the plugin (flutter_webrtc uses its own picker). Not built |
