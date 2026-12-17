@@ -151,7 +151,8 @@ test('a HEIC photo whose bytes cannot be read is refused on the device and never
 
   await attach(alice.page, 'photo.heic', 'image/heic', heic, 'from my phone');
 
-  await expect(alice.page.getByText(HEIC_REFUSED)).toBeVisible();
+  // The message is also read out by the live region, so the first match is the visible one.
+  await expect(alice.page.getByText(HEIC_REFUSED).first()).toBeVisible();
   await alice.page.waitForTimeout(1500);
   expect(uploads).toBe(0);
   await expect(bob.page.getByLabel(/^Photo /)).toHaveCount(0);
