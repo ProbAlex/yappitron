@@ -55,11 +55,25 @@ class LogEntryDto {
 }
 
 class ConversationDto {
-  ConversationDto({required this.id, required this.state, required this.lastSeq, required this.members});
+  ConversationDto({
+    required this.id,
+    required this.state,
+    required this.lastSeq,
+    required this.members,
+    this.kind = 'dm',
+    this.creator,
+  });
   final String id;
   final String state;
   final int lastSeq;
   final List<({String username, String state})> members;
+
+  /// `dm` or `group`.
+  final String kind;
+
+  /// The creator's username (null for direct chats, and for groups whose creator deleted their
+  /// account).
+  final String? creator;
 }
 
 class LinkPreviewDto {
@@ -379,6 +393,44 @@ class ApiClient {
       _send('POST', '/api/v1/conversations',
           {'id': id, 'member': member, 'welcome': b64e(welcome), 'recipients': recipients});
 
+  /// A group of 2 to 9 other people (see docs/API.md). The welcome goes to every recipient device.
+  Future<void> createGroup({
+    required String id,
+    required List<String> members,
+    required Uint8List welcome,
+    required List<String> recipients,
+  }) =>
+      _send('POST', '/api/v1/conversations',
+          {'id': id, 'members': members, 'welcome': b64e(welcome), 'recipients': recipients});
+
+  /// Add one account to a group with an MLS commit. Returns the commit's sequence number. A 409
+  /// "conversation changed" means catch up and retry.
+  Future<int> addMember(String conversation,
+          {required String username,
+          required Uint8List commit,
+          required Uint8List welcome,
+          required List<String> recipients,
+          required int baseSeq}) async =>
+      (await _send('POST', '/api/v1/conversations/$conversation/members', {
+        'username': username,
+        'commit': b64e(commit),
+        'welcome': b64e(welcome),
+        'recipients': recipients,
+        'base_seq': baseSeq,
+      }))['seq'] as int;
+
+  /// Remove a departed (or, for the creator, any) member with an MLS Remove commit. 409 "already
+  /// removed" means someone else finished it already.
+  Future<int> removeMember(String conversation,
+          {required String username, required Uint8List commit, required int baseSeq}) async =>
+      (await _send('POST', '/api/v1/conversations/$conversation/members/${Uri.encodeComponent(username)}/remove', {
+        'commit': b64e(commit),
+        'base_seq': baseSeq,
+      }))['seq'] as int;
+
+  /// Leave a group (its state becomes `left` for everyone).
+  Future<void> leave(String conversation) => _send('POST', '/api/v1/conversations/$conversation/leave');
+
   Future<List<ConversationDto>> conversations() async {
     final r = await _send('GET', '/api/v1/conversations');
     return [
@@ -387,6 +439,8 @@ class ApiClient {
           id: c['id'] as String,
           state: c['state'] as String,
           lastSeq: c['last_seq'] as int,
+          kind: (c['kind'] as String?) ?? 'dm',
+          creator: c['creator'] as String?,
           members: [
             for (final m in (c['members'] as List).cast<Map<String, dynamic>>())
               (username: m['username'] as String, state: m['state'] as String),

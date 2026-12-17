@@ -18,6 +18,7 @@ import 'links.dart';
 import 'models.dart';
 import 'recovery_key.dart';
 import 'settings.dart';
+import '../ui/strings/groups.dart';
 
 part 'app_state_session.dart';
 part 'app_state_linking.dart';
@@ -27,6 +28,7 @@ part 'app_state_typing.dart';
 part 'app_state_control.dart';
 part 'app_state_conversations.dart';
 part 'app_state_messaging.dart';
+part 'app_state_groups.dart';
 
 /// Largest file that can be sent (the server enforces its own limit too).
 const maxAttachmentBytes = 100 * 1024 * 1024;

@@ -16,7 +16,7 @@ extension YapAppConversations on YapApp {
   Future<String> startConversation(String peerInput) async {
     final peer = _canonical(peerInput);
     if (peer == username) throw ApiException(0, 'You cannot start a chat with yourself');
-    if (_convs.values.any((c) => c.peer == peer && c.state != ConversationState.declined && !c.stale)) {
+    if (_convs.values.any((c) => !c.isGroup && c.peer == peer && c.state != ConversationState.declined && !c.stale)) {
       throw ApiException(0, 'You already have a conversation with $peer');
     }
     final theirs = await api.takeKeyPackages(peer);
