@@ -41,7 +41,7 @@ web-core:
 # Build the web app. CanvasKit and all fonts (incl. emoji and non-Latin scripts) are bundled (nothing is fetched from a CDN) and the
 # output satisfies the strict Content-Security-Policy.
 web-app: web-core
-    cd app && flutter build web --release --no-web-resources-cdn --csp
+    cd app && flutter pub get && tool/build_worker.sh && flutter build web --release --no-web-resources-cdn --csp
     scripts/fetch-web-fonts.sh
 
 # Run Dart unit tests against the real core over FFI.

@@ -186,6 +186,7 @@ jobs:
           wasm-bindgen --target web --no-typescript --out-dir app/web/yap_wasm target/wasm32-unknown-unknown/release/yap_wasm.wasm
           cd app
           flutter pub get
+          tool/build_worker.sh
           flutter build web --release --no-web-resources-cdn --csp
           cd ..
           scripts/fetch-web-fonts.sh

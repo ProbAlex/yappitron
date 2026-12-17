@@ -38,7 +38,7 @@ if want web; then
   step "web app"
   cargo build -p yap-wasm --target wasm32-unknown-unknown --release
   wasm-bindgen --target web --no-typescript --out-dir app/web/yap_wasm target/wasm32-unknown-unknown/release/yap_wasm.wasm
-  (cd app && flutter build web --release --no-web-resources-cdn --csp)
+  (cd app && flutter pub get >/dev/null && tool/build_worker.sh && flutter build web --release --no-web-resources-cdn --csp)
   scripts/fetch-web-fonts.sh
 fi
 if want e2e; then
