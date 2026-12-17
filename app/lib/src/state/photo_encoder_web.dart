@@ -61,7 +61,7 @@ Future<_Source?> _decode(Uint8List bytes) async {
     final bitmap = await web.window
         .createImageBitmap(blob, web.ImageBitmapOptions(imageOrientation: 'from-image'))
         .toDart;
-    return _Source(bitmap, (bitmap.width, bitmap.height), bitmap.close);
+    return _Source(bitmap, (bitmap.width, bitmap.height), () => bitmap.close());
   } catch (_) {
     // Not every browser decodes every format here. The img element is the second chance.
   }
