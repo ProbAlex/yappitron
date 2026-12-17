@@ -460,6 +460,9 @@ a no-op when unconfigured.
 
 ### Where the work stopped (2026-12-17, on the owner's request)
 
+A full hand-off for a new agent, with the original request, the design decisions and the remaining work in order,
+is [HANDOFF_V3.md](HANDOFF_V3.md).
+
 Everything is committed on its own branch and every worktree is clean. Nothing from this list is deployed:
 production runs the M0 web files only.
 
