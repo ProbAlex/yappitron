@@ -4,6 +4,7 @@ import '../state/app_state.dart';
 import 'auth_screen.dart';
 import 'home_screen.dart';
 import 'link_screen.dart';
+import 'receipts/receipt_lifecycle.dart';
 import 'theme/theme.dart';
 
 class YapRoot extends StatelessWidget {
@@ -20,6 +21,7 @@ class YapRoot extends StatelessWidget {
       themeMode: ThemeMode.system,
       theme: yapTheme(Brightness.light),
       darkTheme: yapTheme(Brightness.dark),
+      builder: (context, child) => app == null ? child! : ReceiptLifecycle(app: app!, child: child!),
       home: app == null
           ? _StartupFailure(error: startupError)
           : ListenableBuilder(

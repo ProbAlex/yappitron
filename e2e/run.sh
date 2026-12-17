@@ -59,7 +59,7 @@ if [ "${E2E_ONLY:-all}" != web ]; then
   command -v flutter >/dev/null || export PATH="$HOME/dev/flutter/bin:$PATH"
   cargo build -p yap-ffi
   (cd app && YAP_E2E_SERVER="http://127.0.0.1:$PORT" YAP_E2E_MAIL_FILE="$MAIL" YAP_E2E_PG="$PG" YAP_E2E_BLOB_DIR="$WORK/blobs" \
-    YAP_NATIVE_LIB="$ROOT/target/debug/libyap_ffi.so" flutter test test/e2e_native_test.dart) || STATUS=1
+    YAP_NATIVE_LIB="$ROOT/target/debug/libyap_ffi.so" flutter test --concurrency=1 $(ls test/e2e_*_test.dart)) || STATUS=1
 fi
 if [ $STATUS -ne 0 ]; then echo "--- gateway log ---"; cat "$WORK/gateway.log"; fi
 exit $STATUS
