@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../../calls/call_media.dart';
+import '../../calls/screen_share_support.dart';
 import '../../state/app_state.dart';
 import '../../state/call_session.dart';
 import '../strings/calls.dart';
@@ -114,6 +115,7 @@ class CallScreen extends StatelessWidget {
                   pickScreen: kIsWeb ? null : pickScreenDialog,
                 ),
                 onLeave: () => app.leaveCall(),
+                canShareScreen: screenShareAvailable,
               ),
             ),
           ],
