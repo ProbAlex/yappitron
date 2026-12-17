@@ -10,6 +10,9 @@ extension YapAppArchive on YapApp {
         'arch:$conv:${m.seq}',
         Uint8List.fromList(utf8.encode(jsonEncode({
           'f': m.mine ? 'me' : 'them',
+          if (m.sender.isNotEmpty) 'u': m.sender,
+          if (m.ctl != null) 'c': m.ctl,
+          if (m.data != null) 'd': m.data,
           't': m.time.millisecondsSinceEpoch,
           'x': m.text,
           if (m.attachments.isNotEmpty) 'a': [for (final a in m.attachments) a.toJson()],
@@ -65,14 +68,19 @@ extension YapAppArchive on YapApp {
         if (c.hasSeq(e.seq)) continue;
         try {
           final j = jsonDecode(utf8.decode(core.vaultOpen(_histKey!, 'arch:${c.id}:${e.seq}', e.data))) as Map<String, dynamic>;
-          c.addMessage(ChatMessage(
+          final m = ChatMessage(
             seq: e.seq,
             mine: j['f'] == 'me',
             time: DateTime.fromMillisecondsSinceEpoch(j['t'] as int),
             text: j['x'] as String,
             attachments: Attachment.listFromJson(j['a']).take(maxAttachmentsPerMessage).toList(),
             previews: LinkPreview.listFromJson(j['p']).take(3).toList(),
-          ));
+            sender: j['u'] is String ? j['u'] as String : (j['f'] == 'me' ? username ?? '' : ''),
+            ctl: j['c'] is String ? j['c'] as String : null,
+            data: j['d'] is Map ? Map<String, dynamic>.from(j['d'] as Map) : null,
+          );
+          if (m.ctl == null || m.isSystem) c.addMessage(m);
+          if (m.ctl != null) _applyControl(c, m);
           changed = true;
         } on CoreException {
           // Not sealed under our key (or tampered with): skip it.

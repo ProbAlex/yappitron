@@ -111,12 +111,21 @@ pub async fn upload(
     .bind(me.account)
     .fetch_all(&st.db)
     .await?;
-    if others.iter().any(|(s,)| s == "declined") {
+    if !others.is_empty()
+        && others
+            .iter()
+            .all(|(s,)| matches!(s.as_str(), "declined" | "left" | "removed"))
+    {
         return Err(ApiError::Forbidden(
-            "the other person declined this conversation",
+            if others.iter().any(|(s,)| s == "declined") {
+                "the other person declined this conversation"
+            } else {
+                "nobody else is in this conversation"
+            },
         ));
     }
-    if others.iter().any(|(s,)| s == "invited") {
+    let someone_joined = others.iter().any(|(s,)| s == "joined");
+    if !someone_joined && others.iter().any(|(s,)| s == "invited") {
         let sent: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM blobs WHERE conversation_id = $1 AND account_id = $2",
         )

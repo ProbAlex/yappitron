@@ -14,7 +14,7 @@ async function codeFromFile(to: string): Promise<string | undefined> {
   if (!MAIL_FILE || !existsSync(MAIL_FILE)) return undefined;
   const mails = readFileSync(MAIL_FILE, 'utf8').trim().split('\n').filter(Boolean)
     .map((l) => JSON.parse(l)).filter((m) => m.to === to);
-  return mails.length ? /(\d{6})/.exec(mails[0].subject)![1] : undefined;
+  return mails.length ? /(\d{6})/.exec(mails[mails.length - 1].subject)![1] : undefined;
 }
 
 async function codeFromResend(to: string): Promise<string | undefined> {

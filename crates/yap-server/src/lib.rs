@@ -99,6 +99,12 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/conversations",
             get(chat::list_conversations).post(chat::create_conversation),
         )
+        .route("/api/v1/conversations/{id}/members", post(chat::add_member))
+        .route(
+            "/api/v1/conversations/{id}/members/{username}/remove",
+            post(chat::remove_member),
+        )
+        .route("/api/v1/conversations/{id}/leave", post(chat::leave))
         .route("/api/v1/conversations/{id}/accept", post(chat::accept))
         .route("/api/v1/conversations/{id}/decline", post(chat::decline))
         .route(
