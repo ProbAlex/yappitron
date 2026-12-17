@@ -6,6 +6,7 @@ import '../../state/app_state.dart';
 import '../strings/settings.dart';
 import '../theme/theme.dart';
 import '../theme/widgets.dart';
+import 'diagnostics_screen.dart';
 import 'settings_widgets.dart';
 
 /// Keep in step with `version:` in app/pubspec.yaml.
@@ -21,6 +22,12 @@ class AboutSection extends StatelessWidget {
     final muted = context.yap.textMuted;
     return SettingsList(children: [
       YapSettingsTile(title: SettingsStrings.versionLabel, subtitle: yappVersion, icon: Icons.info_outline),
+      YapSettingsTile(
+        title: SettingsStrings.diagnosticsTitle,
+        subtitle: SettingsStrings.diagnosticsHelp,
+        icon: Icons.bug_report_outlined,
+        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const DiagnosticsScreen())),
+      ),
       const YapSectionHeader(title: SettingsStrings.seesTitle),
       for (final line in SettingsStrings.seesList) _Bullet(line),
       const YapSectionHeader(title: SettingsStrings.cannotSeeTitle),
