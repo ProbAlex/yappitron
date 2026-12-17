@@ -25,7 +25,7 @@ main  <-  preproduction  <-  feature/<name>   (one branch per feature, forked fr
 | `feature/groups` | core remove/leave/roster, signed typing frames v2, server group API, group UI | todo |
 | `feature/settings` | privacy policy, blocks, synced settings blob, account deletion, settings UI | todo |
 | `feature/typing-receipts` | typing mode (preview / indicator / off), delivered + read receipts | todo |
-| `feature/media` | link cards, responsive images, inline video, markdown/text preview | done on branch (checks green; not merged) |
+| `feature/media` | link cards, responsive images, inline video, markdown/text preview | done on branch: Dart analysis and tests, web, native and Linux builds, media and chat e2e green; not merged |
 | `feature/redesign` | design system + every screen | todo |
 | `feature/calls` | LiveKit SFU, E2EE calls (DM + group), camera, screen share | todo |
 

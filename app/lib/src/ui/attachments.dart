@@ -106,10 +106,13 @@ MediaHost mediaHostFor(YapApp app) => MediaHost(load: app.loadAttachment, save: 
 /// All attachments of one message: photos as one image or a grid, then each other file with
 /// the widget for its kind. [width] is the width media may take in the chat column.
 class AttachmentGroup extends StatelessWidget {
-  const AttachmentGroup({super.key, required this.host, required this.attachments, required this.width});
+  const AttachmentGroup({super.key, required this.host, required this.attachments, required this.width, required this.mine});
   final MediaHost host;
   final List<Attachment> attachments;
   final double width;
+
+  /// Written by this account: the items line up with the right-hand edge of the chat.
+  final bool mine;
 
   @override
   Widget build(BuildContext context) {
@@ -121,9 +124,10 @@ class AttachmentGroup extends StatelessWidget {
       for (final a in attachments)
         if (classifyAttachment(a.name, a.mime) != MediaKind.image) a,
     ];
-    // Not stretched: each item keeps its own width (media is capped, the bubble aligns it).
+    // Not stretched: each item keeps its own width (media is capped). Items of a message line up
+    // on the message's side, so a narrow photo sits flush with a wide card above or below it.
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         if (photos.isNotEmpty) ImageGroup(host: host, images: photos, maxWidth: width),

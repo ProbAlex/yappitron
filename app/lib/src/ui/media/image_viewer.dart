@@ -15,7 +15,7 @@ Future<void> showImageViewer(BuildContext context, MediaHost host, List<Attachme
   return showDialog<void>(
     context: context,
     builder: (context) => Dialog.fullscreen(
-      backgroundColor: Theme.of(context).colorScheme.scrim,
+      backgroundColor: Theme.of(context).colorScheme.inverseSurface,
       child: _ImageViewer(host: host, images: images, index: index),
     ),
   );
@@ -140,18 +140,18 @@ class _ImageViewerState extends State<_ImageViewer> {
                 if (count > 1)
                   Padding(
                     padding: const EdgeInsets.only(left: 8),
-                    child: Text(MediaStrings.photoCount(_page + 1, count), style: TextStyle(color: scheme.surface)),
+                    child: Text(MediaStrings.photoCount(_page + 1, count), style: TextStyle(color: scheme.onInverseSurface)),
                   ),
                 const Spacer(),
                 IconButton(
                   tooltip: MediaStrings.savePhoto,
-                  color: scheme.surface,
+                  color: scheme.onInverseSurface,
                   icon: const Icon(Icons.download),
                   onPressed: () => widget.host.save(context, a),
                 ),
                 IconButton(
                   tooltip: MediaStrings.closeViewer,
-                  color: scheme.surface,
+                  color: scheme.onInverseSurface,
                   icon: const Icon(Icons.close),
                   onPressed: () => Navigator.pop(context),
                 ),
@@ -215,7 +215,7 @@ class _Page extends StatelessWidget {
         if (data == null) {
           if (snap.hasError) {
             return Center(
-              child: Text(MediaStrings.couldNotLoadPhoto, style: TextStyle(color: Theme.of(context).colorScheme.surface)),
+              child: Text(MediaStrings.couldNotLoadPhoto, style: TextStyle(color: Theme.of(context).colorScheme.onInverseSurface)),
             );
           }
           return const Center(child: CircularProgressIndicator());

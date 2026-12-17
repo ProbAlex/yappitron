@@ -70,6 +70,14 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
+  # Monospace text (documents, code). Bundled so the web build never fetches a font from elsewhere.
+  fonts:
+    - family: YapMono
+      fonts:
+        - asset: assets/fonts/LiberationMono-Regular.ttf
+        - asset: assets/fonts/LiberationMono-Bold.ttf
+          weight: 700
+
   # To add assets to your application, add an assets section, like this:
   # assets:
   #   - images/a_dot_burr.jpeg

@@ -112,11 +112,10 @@ class _ChatScreenState extends State<ChatScreen> {
               if (c.state == ConversationState.invited) _RequestBanner(app: app, conversation: c),
               if (c.stale) _StaleBanner(app: app, conversation: c),
               if (c.state == ConversationState.declined)
-                const MaterialBanner(
-                  content: Text('This person declined your message request.'),
-                  actions: [SizedBox.shrink()],
-                ),
-              Expanded(child: _Messages(app: app, conversation: c, scroll: _scroll)),
+                const MaterialBanner(content: Text('This person declined your message request.'), actions: [SizedBox.shrink()]),
+              Expanded(
+                child: _Messages(app: app, conversation: c, scroll: _scroll),
+              ),
               if (app.busy.contains(c.id)) const LinearProgressIndicator(),
               ValueListenableBuilder<PendingPreview?>(
                 valueListenable: app.pendingPreview,
@@ -125,7 +124,10 @@ class _ChatScreenState extends State<ChatScreen> {
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                  child: Semantics(liveRegion: true, child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                  ),
                 ),
               _Composer(
                 controller: _text,
@@ -134,8 +136,8 @@ class _ChatScreenState extends State<ChatScreen> {
                 hint: c.stale
                     ? 'Read-only'
                     : c.state == ConversationState.invited
-                        ? 'Accept the request to reply'
-                        : 'Message ${c.peer}',
+                    ? 'Accept the request to reply'
+                    : 'Message ${c.peer}',
                 onChanged: (v) => app.onDraftChanged(c, v),
                 onSend: () => _send(c),
                 onAttach: () => _attach(c),
@@ -156,21 +158,23 @@ class _StaleBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialBanner(
-        content: Text('Your encryption keys were reset, so this chat is read-only here. '
-            'Start a new chat with ${conversation.peer} to talk again.'),
-        actions: [
-          FilledButton(
-            onPressed: () async {
-              try {
-                await app.startConversation(conversation.peer);
-              } on ApiException catch (e) {
-                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-              }
-            },
-            child: const Text('Start a new chat'),
-          ),
-        ],
-      );
+    content: Text(
+      'Your encryption keys were reset, so this chat is read-only here. '
+      'Start a new chat with ${conversation.peer} to talk again.',
+    ),
+    actions: [
+      FilledButton(
+        onPressed: () async {
+          try {
+            await app.startConversation(conversation.peer);
+          } on ApiException catch (e) {
+            if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+          }
+        },
+        child: const Text('Start a new chat'),
+      ),
+    ],
+  );
 }
 
 class _RequestBanner extends StatelessWidget {
@@ -180,12 +184,12 @@ class _RequestBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialBanner(
-        content: Text('${conversation.peer} wants to chat. They cannot see when you read this, and live typing is off until you accept.'),
-        actions: [
-          TextButton(onPressed: () => app.decline(conversation), child: const Text('Decline')),
-          FilledButton(onPressed: () => app.accept(conversation), child: const Text('Accept')),
-        ],
-      );
+    content: Text('${conversation.peer} wants to chat. They cannot see when you read this, and live typing is off until you accept.'),
+    actions: [
+      TextButton(onPressed: () => app.decline(conversation), child: const Text('Decline')),
+      FilledButton(onPressed: () => app.accept(conversation), child: const Text('Accept')),
+    ],
+  );
 }
 
 class _Messages extends StatelessWidget {
@@ -254,7 +258,7 @@ class _Bubble extends StatelessWidget {
         if (message.attachments.isNotEmpty)
           Align(
             alignment: align,
-            child: AttachmentGroup(host: host, attachments: message.attachments, width: media),
+            child: AttachmentGroup(host: host, attachments: message.attachments, width: media, mine: mine),
           ),
         if (message.text.isNotEmpty)
           Align(
@@ -321,18 +325,20 @@ class _LiveDraft extends StatelessWidget {
           ),
           // The cursor is drawn, not a glyph: a special character would make the web build
           // fetch a fallback font (from a third party) just to render it.
-          child: Text.rich(TextSpan(children: [
-            TextSpan(text: text, style: TextStyle(color: scheme.onSurface.withValues(alpha: 0.75))),
-            WidgetSpan(
-              alignment: PlaceholderAlignment.middle,
-              child: Container(
-                margin: const EdgeInsets.only(left: 3),
-                width: 2,
-                height: 16,
-                color: scheme.primary,
-              ),
+          child: Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: text,
+                  style: TextStyle(color: scheme.onSurface.withValues(alpha: 0.75)),
+                ),
+                WidgetSpan(
+                  alignment: PlaceholderAlignment.middle,
+                  child: Container(margin: const EdgeInsets.only(left: 3), width: 2, height: 16, color: scheme.primary),
+                ),
+              ],
             ),
-          ])),
+          ),
         ),
       ),
     );
@@ -365,11 +371,7 @@ class _Composer extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            IconButton(
-              tooltip: 'Attach a photo, video or file',
-              onPressed: enabled ? onAttach : null,
-              icon: const Icon(Icons.attach_file),
-            ),
+            IconButton(tooltip: 'Attach a photo, video or file', onPressed: enabled ? onAttach : null, icon: const Icon(Icons.attach_file)),
             Expanded(
               child: Focus(
                 // On desktop and web, Enter sends and Shift+Enter adds a line. On phones Enter
@@ -401,11 +403,7 @@ class _Composer extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            IconButton.filled(
-              tooltip: 'Send',
-              onPressed: enabled ? onSend : null,
-              icon: const Icon(Icons.send),
-            ),
+            IconButton.filled(tooltip: 'Send', onPressed: enabled ? onSend : null, icon: const Icon(Icons.send)),
           ],
         ),
       ),

@@ -48,6 +48,6 @@ abstract final class MediaStrings {
 
   // Files
   static String fileLabel(String name, String size) => 'File $name, $size. Save';
-  static const saveFile = 'Save';
+  static const saveFile = 'Save file';
   static const couldNotSave = 'Could not save the file';
 }

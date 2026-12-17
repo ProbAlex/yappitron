@@ -10,6 +10,8 @@ import { join } from 'node:path';
 
 // A sign-up that fails once in a while (the verification mail is slow): retry rather than weaken.
 test.describe.configure({ retries: 2 });
+// Two people sign up and send six things, with screenshots: more than the default 90 s.
+test.setTimeout(120_000);
 
 const FIXTURES = join(__dirname, '..', 'fixtures');
 const SHOTS = join(__dirname, '..', 'screenshots');
@@ -74,7 +76,8 @@ async function codeFromFile(to: string): Promise<string | undefined> {
   if (!MAIL_FILE || !existsSync(MAIL_FILE)) return undefined;
   const mails = readFileSync(MAIL_FILE, 'utf8').trim().split('\n').filter(Boolean)
     .map((l) => JSON.parse(l)).filter((m) => m.to === to);
-  return mails.length ? /(\d{6})/.exec(mails[0].subject)![1] : undefined;
+  // The newest code is the valid one: a second send makes earlier codes invalid.
+  return mails.length ? /(\d{6})/.exec(mails[mails.length - 1].subject)![1] : undefined;
 }
 
 async function codeFromResend(to: string): Promise<string | undefined> {
@@ -209,7 +212,7 @@ async function attach(page: Page, name: string, mimeType: string, buffer: Buffer
   await button(page, 'Attach a photo, video or file').click();
   await (await chooser).setFiles({ name, mimeType, buffer });
   await expect(page.getByText('Send to').first()).toBeVisible();
-  await page.getByRole('textbox', { name: 'Caption (optional)' }).fill(caption);
+  await fill(page, 'Caption (optional)', caption);
   await button(page, 'Send').click();
   // The send dialog closes once the file is sent (a failed send keeps it open and fails here).
   await expect(page.getByText('Send to').first()).toHaveCount(0, { timeout: 30_000 });
@@ -246,6 +249,18 @@ test('photo, video, Markdown, text and a link card arrive and look right on a ph
     await expect(bob.page.getByLabel('They said: from the trail')).toBeVisible();
     await expect(bob.page.getByLabel('Photo photo.png')).toBeVisible();
 
+    // Several photos in one message: a grid.
+    const grid = ['grid-1.png', 'grid-2.png', 'grid-3.png'];
+    const chooser = alice.page.waitForEvent('filechooser');
+    await button(alice.page, 'Attach a photo, video or file').click();
+    await (await chooser).setFiles(grid.map((name) => ({ name, mimeType: 'image/png', buffer: photo })));
+    await expect(alice.page.getByText('Send to').first()).toBeVisible();
+    await fill(alice.page, 'Caption (optional)', 'three from the walk');
+    await button(alice.page, 'Send').click();
+    await expect(alice.page.getByText('Send to')).toHaveCount(0, { timeout: 30_000 });
+    for (const name of grid) await expect(bob.page.getByLabel(`Photo ${name}`)).toBeVisible();
+    await expect(bob.page.getByLabel('They said: three from the walk')).toBeVisible();
+
     // Video: shown with a play button, nothing plays by itself, and it plays when asked.
     await attach(alice.page, 'clip.webm', 'video/webm', clip, 'a short clip');
     await expect(bob.page.getByLabel('Video clip.webm')).toBeVisible();
@@ -277,17 +292,24 @@ test('photo, video, Markdown, text and a link card arrive and look right on a ph
 
     // Screenshots: the bottom of the chat, then older messages, at phone and desktop widths.
     mkdirSync(SHOTS, { recursive: true });
-    for (const [label, size] of [['390x844', PHONE], ['1280x800', DESKTOP]] as const) {
-      await bob.page.setViewportSize(size);
-      await bob.page.waitForTimeout(800);
-      await bob.page.screenshot({ path: join(SHOTS, `chat-${label}-1-bottom.png`) });
-      await bob.page.mouse.move(size.width / 2, size.height / 2);
-      await bob.page.mouse.wheel(0, -650);
-      await bob.page.waitForTimeout(600);
-      await bob.page.screenshot({ path: join(SHOTS, `chat-${label}-2-middle.png`) });
-      await bob.page.mouse.wheel(0, -650);
-      await bob.page.waitForTimeout(600);
-      await bob.page.screenshot({ path: join(SHOTS, `chat-${label}-3-top.png`) });
+    // Bob receives; Alice sent (her own messages line up on the right).
+    for (const [who, page] of [['bob', bob.page], ['alice', alice.page]] as const) {
+      for (const [label, size] of [['390x844', PHONE], ['1280x800', DESKTOP]] as const) {
+        await page.setViewportSize(size);
+        await page.waitForTimeout(800);
+        // A narrow window shows the list first: open the chat (a no-op when it is already open).
+        const row = page.getByRole('button', { name: new RegExp(who === 'bob' ? alice.name : bob.name) }).first();
+        if (await row.isVisible().catch(() => false)) await row.click();
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: join(SHOTS, `${who}-${label}-1-bottom.png`) });
+        await page.mouse.move(size.width / 2, size.height / 2);
+        await page.mouse.wheel(0, -650);
+        await page.waitForTimeout(600);
+        await page.screenshot({ path: join(SHOTS, `${who}-${label}-2-middle.png`) });
+        await page.mouse.wheel(0, -650);
+        await page.waitForTimeout(600);
+        await page.screenshot({ path: join(SHOTS, `${who}-${label}-3-top.png`) });
+      }
     }
 
     expect(cspErrors).toEqual([]);

@@ -56,7 +56,8 @@ list does not jump. A single photo is at most `min(75% of the chat column, 420 d
 drawn larger than its own pixel size, and is capped at 520 dp tall (the width gives way, the
 picture is not cropped). Without a stored size the frame is 4:3. Two photos sit side by side,
 three are one large and two small, four or more are a 2x2 grid, and a fifth or sixth photo shows
-as a "+N" count on the fourth tile. Photos are decoded at the size they are drawn (times the
+as a "+N" count on the fourth tile. A message can carry several photos at once (the picker allows several files); they go out as
+one message and show as the grid. Photos are decoded at the size they are drawn (times the
 screen density), so a huge original does not cost its full size in memory on screen. The viewer
 decodes at about twice the screen width.
 
@@ -77,7 +78,8 @@ path part before they touch the disk.
 longer. A file is shown as text only if its bytes are text: a NUL byte, or bytes that are not
 valid UTF-8, means it is shown as a plain file. The cut never splits a character. JSON is
 pretty-printed when the whole file is shown and parses. Plain text is selectable and scrolls
-sideways for long lines. Markdown uses GitHub-style rules: headings, lists, task lists, code
+sideways for long lines. Monospace text uses Liberation Mono (SIL Open Font License), bundled with
+the app, so the web build never fetches a font from elsewhere. Markdown uses GitHub-style rules: headings, lists, task lists, code
 blocks (monospace, scroll sideways), tables, block quotes, and links. A link opens only after the
 confirmation sheet shows its real address, and only if it is a web address (http or https, no
 credentials). Pictures inside Markdown are never fetched: they show as a placeholder with the

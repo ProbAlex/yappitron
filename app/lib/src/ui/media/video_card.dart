@@ -99,7 +99,7 @@ class _VideoCardState extends State<VideoCard> {
     showDialog<void>(
       context: context,
       builder: (context) => Dialog.fullscreen(
-        backgroundColor: Theme.of(context).colorScheme.scrim,
+        backgroundColor: Theme.of(context).colorScheme.inverseSurface,
         child: Stack(
           children: [
             Center(
@@ -110,7 +110,7 @@ class _VideoCardState extends State<VideoCard> {
               right: 8,
               child: IconButton(
                 tooltip: MediaStrings.exitFullScreen,
-                color: Theme.of(context).colorScheme.surface,
+                color: Theme.of(context).colorScheme.onInverseSurface,
                 icon: const Icon(Icons.fullscreen_exit),
                 onPressed: () => Navigator.pop(context),
               ),

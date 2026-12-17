@@ -30,7 +30,8 @@ async function codeFromFile(to: string): Promise<string | undefined> {
   if (!MAIL_FILE || !existsSync(MAIL_FILE)) return undefined;
   const mails = readFileSync(MAIL_FILE, 'utf8').trim().split('\n').filter(Boolean)
     .map((l) => JSON.parse(l)).filter((m) => m.to === to);
-  return mails.length ? /(\d{6})/.exec(mails[0].subject)![1] : undefined;
+  // The newest code is the valid one: a second send makes earlier codes invalid.
+  return mails.length ? /(\d{6})/.exec(mails[mails.length - 1].subject)![1] : undefined;
 }
 
 async function codeFromResend(to: string): Promise<string | undefined> {
@@ -268,7 +269,7 @@ test('a photo and a file are sent through the browser, shown inline / downloadab
     await (await chooser).setFiles({ name, mimeType, buffer });
     await expect(page.getByText(`Send to`).first()).toBeVisible();
     await expect(page.getByText(name).first()).toBeVisible();
-    await page.getByRole('textbox', { name: 'Caption (optional)' }).fill(caption);
+    await fill(page, 'Caption (optional)', caption);
     await button(page, 'Send').click();
   }
 

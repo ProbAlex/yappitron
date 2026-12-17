@@ -26,7 +26,7 @@ Future<void> openLink(BuildContext context, Uri url) async {
         children: [
           const Text(MediaStrings.openLinkBody),
           const SizedBox(height: 6),
-          SelectableText(url.toString(), style: const TextStyle(fontFamily: 'monospace')),
+          SelectableText(url.toString(), style: const TextStyle(fontFamily: 'YapMono')),
         ],
       ),
       actions: [

@@ -238,7 +238,7 @@ class _PlainText extends StatelessWidget {
       child: SelectionArea(
         child: Text(
           text,
-          style: TextStyle(fontFamily: 'monospace', fontSize: 13, height: 1.35, color: Theme.of(context).colorScheme.onSurface),
+          style: TextStyle(fontFamily: 'YapMono', fontSize: 13, height: 1.35, color: Theme.of(context).colorScheme.onSurface),
         ),
       ),
     );
@@ -274,7 +274,7 @@ MarkdownStyleSheet _sheet(BuildContext context) {
   final scheme = Theme.of(context).colorScheme;
   final base = DefaultTextStyle.of(context).style.copyWith(fontSize: 15, height: 1.45, color: scheme.onSurface);
   TextStyle heading(double size) => base.copyWith(fontSize: size, fontWeight: FontWeight.w700, height: 1.25);
-  final code = TextStyle(fontFamily: 'monospace', fontSize: 13, color: scheme.onSurface);
+  final code = TextStyle(fontFamily: 'YapMono', fontSize: 13, color: scheme.onSurface);
   return MarkdownStyleSheet(
     p: base,
     pPadding: const EdgeInsets.only(bottom: 6),
