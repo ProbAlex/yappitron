@@ -189,9 +189,11 @@ extension YapAppMessaging on YapApp {
 
 
   /// The decrypted bytes of an attachment: downloaded and decrypted on first use, then kept in
-  /// memory (up to [_blobCacheLimit]). Throws [ApiException] if it cannot be fetched, or if the
-  /// data does not match its key (it was tampered with).
-  Future<Uint8List> loadAttachment(Attachment a) {
+  /// memory (up to [_blobCacheLimit]). With [keep] false the bytes are not kept: a large video
+  /// is read once and handed on, so the decrypted copy does not stay in memory. Throws
+  /// [AttachmentException] (an [ApiException]) with the reason, if it cannot be fetched or does not
+  /// match its key (it was tampered with).
+  Future<Uint8List> loadAttachment(Attachment a, {bool keep = true}) {
     final hit = _blobCache.remove(a.id);
     if (hit != null) {
       _blobCache[a.id] = hit; // most recently used
@@ -199,13 +201,20 @@ extension YapAppMessaging on YapApp {
     }
     return _blobLoading.putIfAbsent(a.id, () async {
       try {
-        final sealed = await api.downloadBlob(a.id);
+        final Uint8List sealed;
+        try {
+          sealed = await api.downloadBlob(a.id);
+        } on ApiException catch (e) {
+          final failure = e.status == 404 ? AttachmentFailure.gone : AttachmentFailure.network;
+          throw AttachmentException(failure, e.status, e.message, cause: e.cause);
+        }
         final Uint8List plain;
         try {
           plain = core.blobOpen(a.key, sealed);
         } on CoreException {
-          throw ApiException(0, 'This file is damaged and cannot be opened');
+          throw AttachmentException(AttachmentFailure.decrypt, 0, 'This file is damaged and cannot be opened');
         }
+        if (!keep) return plain;
         _blobCache[a.id] = plain;
         _blobCacheBytes += plain.length;
         while (_blobCacheBytes > YapApp._blobCacheLimit && _blobCache.length > 1) {

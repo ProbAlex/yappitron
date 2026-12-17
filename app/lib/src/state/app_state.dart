@@ -19,6 +19,7 @@ import '../ui/strings/calls.dart';
 import '../ui/strings/media.dart';
 import '../ui/strings/settings.dart';
 import '../ui/strings/timer.dart';
+import 'attachment_failure.dart';
 import 'diagnostics.dart';
 import 'ids.dart';
 import 'image_size.dart';

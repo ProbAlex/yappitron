@@ -8,6 +8,10 @@ abstract final class MediaStrings {
   /// The card that stands in for a file that does not load by itself (see AutoLoadRules).
   static String tapToDownload(String size) => 'Tap to download ($size)';
   static const couldNotLoadPhoto = 'Could not load this photo';
+  static const photoNetworkError = 'Could not download this photo. Check your connection and try again.';
+  static const photoCouldNotDecrypt = 'This photo could not be decrypted. The file may be damaged.';
+  static const photoGone = 'This photo is no longer on the server.';
+  static const photoFormatNotShown = "This photo format can't be shown here. Save it to open it on your device.";
   static const photoCannotSend =
       "This photo format can't be sent from this browser. Try taking a screenshot of it or choosing a different photo.";
   static const photoCannotSendHere =

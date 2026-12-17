@@ -128,6 +128,7 @@ Future<void> saveAttachment(BuildContext context, YapApp app, Attachment a) asyn
 /// What the media widgets use to load and save attachments of [app].
 MediaHost mediaHostFor(YapApp app) => MediaHost(
   load: app.loadAttachment,
+  loadTransient: (a) => app.loadAttachment(a, keep: false),
   save: (context, a) => saveAttachment(context, app, a),
   renderMarkdown: app.settings.renderMarkdown,
   confirmLinks: app.settings.confirmLinks,
