@@ -22,8 +22,8 @@ class AccentPicker extends StatelessWidget {
     final brightness = Theme.of(context).brightness;
     final current = paletteFor(selected);
     return Wrap(
-      spacing: YapSpace.md,
-      runSpacing: YapSpace.md,
+      spacing: YapSpace.sm,
+      runSpacing: YapSpace.sm,
       children: [
         for (final p in yapPalettes)
           _Swatch(
@@ -65,13 +65,13 @@ class _Swatch extends StatelessWidget {
           customBorder: const CircleBorder(),
           onTap: onTap,
           child: SizedBox(
-            width: YapSpace.tapTarget,
-            height: YapSpace.tapTarget,
+            width: 44,
+            height: 44,
             child: Center(
               child: AnimatedContainer(
                 duration: YapMotion.duration(context, YapMotion.fast),
-                width: 40,
-                height: 40,
+                width: 38,
+                height: 38,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
