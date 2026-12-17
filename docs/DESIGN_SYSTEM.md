@@ -58,7 +58,7 @@ to send, and a new unread dot all get a soft glow in the accent colour. Everythi
 hairline dividers, soft surfaces in layers, plenty of air. Motion has a job. It confirms a tap,
 carries a new bubble in, or shows that something is live. It is never decoration.
 
-The ink is blue-black, never pure black, so dark mode reads as a lit room at night rather than a hole.
+The dark ink is blue-black, not pure black, which keeps dark mode from looking like a hole.
 Light mode is warm off-white with deep teal ink, like good paper. Density is balanced: about six to
 eight chat rows on a phone without feeling cramped.
 
@@ -79,7 +79,7 @@ Principles:
 6. **Respect the settings.** Reduced motion, reduced transparency (high contrast), larger text and
    the accent choice must not break a screen.
 
-Rejected from the generic premium-UI checklist (the taste skill's defaults): perpetual micro-motion
+Rejected from generic premium-UI advice: perpetual micro-motion
 on resting screens, centred-hero bans, asymmetric layouts for their own sake, and mono numerals for
 every number. Yappitron's screens are plain lists and conversations. Looping motion belongs to live
 things only, and the layouts stay conventional so people find things quickly.
@@ -236,12 +236,12 @@ Logical pixels. Body never goes below 14.
 | Secondary body | 14 / 1.40 | Regular 400, muted | 0 | `bodySmall` |
 | Label | 15 / 1.20 (button), 14 / 1.20 (chip), 12 / 1.20 | SemiBold, Medium | 0 to 0.2 | `labelLarge`, `labelMedium`, `labelSmall` |
 
-Titles are larger and tighter than in V2. The large titles in the chat list and settings use
-display sizes with tight tracking, so they look set rather than labelled.
+Titles are larger and tighter than in V2. Chat list and settings titles use display sizes with
+tight tracking.
 
 ### Rules
 
-- Hierarchy comes from size, weight and colour. Not from capitals or decoration.
+- Hierarchy comes from size, weight and colour, with no capitals or decoration.
 - Body text runs at 1.4 leading. Lines are no longer than about 65 characters on wide screens.
 - Numbers in lists (unread counts, times) use tabular figures.
 - Support text at 200% system text size: no clipping, rows grow.
