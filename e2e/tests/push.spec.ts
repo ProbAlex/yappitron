@@ -30,9 +30,17 @@ test.afterEach(async ({}, info) => {
   openPages.length = 0;
 });
 
-async function newUser(browser: Browser, label: string): Promise<{ ctx: BrowserContext; page: Page; name: string }> {
+/** Runs before the first page loads, so the fake PushManager is in place from the start. */
+type Prepare = (ctx: BrowserContext) => Promise<void>;
+
+async function newUser(
+  browser: Browser,
+  label: string,
+  prepare?: Prepare,
+): Promise<{ ctx: BrowserContext; page: Page; name: string }> {
   const name = `e2e${label}${Math.random().toString(36).slice(2, 8)}`;
   const ctx = await browser.newContext();
+  if (prepare) await prepare(ctx);
   const page = await ctx.newPage();
   openPages.push({ who: label, page });
   page.on('pageerror', (e) => console.log(`[${label}] PAGE ERROR: ${e.message}\n${e.stack ?? ''}`));
@@ -103,11 +111,12 @@ async function openNotifications(page: Page) {
 test('desktop browser: subscribe, show sender, and a push while the page is closed', async ({ browser }) => {
   const push = await fakePushService();
   const keys = browserKeys();
-  const alice = await newUser(browser, 'alice');
-  const bob = await newUser(browser, 'bob');
   const origin = new URL(process.env.E2E_URL ?? 'http://127.0.0.1:18090').origin;
-  await alice.ctx.grantPermissions(['notifications'], { origin });
-  await fakeSubscription(alice.ctx, push.url + '/push/alice-browser', keys);
+  const alice = await newUser(browser, 'alice', async (ctx) => {
+    await ctx.grantPermissions(['notifications'], { origin });
+    await fakeSubscription(ctx, push.url + '/push/alice-browser', keys);
+  });
+  const bob = await newUser(browser, 'bob');
 
   // A chat with Bob, so there is something to push about.
   await button(alice.page, /New chat/).click();
