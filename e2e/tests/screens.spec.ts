@@ -141,7 +141,7 @@ test.describe('chat list with chats', () => {
       await a.reload();
       await expect(a.getByText('Message requests')).toBeVisible({ timeout: 60_000 });
       for (const who of [bob, cy, dee]) {
-        await expect(a.getByText(who.name, { exact: true })).toBeVisible();
+        await expect(a.getByRole('button', { name: new RegExp(who.name) }).first()).toBeVisible();
       }
 
       await a.setViewportSize(sizes[0].viewport);
