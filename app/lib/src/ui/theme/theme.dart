@@ -5,19 +5,18 @@ import 'tokens.dart';
 import 'typography.dart';
 
 export 'breakpoints.dart';
+export 'palettes.dart';
 export 'spacing.dart';
 export 'tokens.dart';
 export 'typography.dart';
 
-/// The app theme for [brightness]. Components read colours from [YapColors] (`context.yap`),
-/// not from raw hex values.
-ThemeData yapTheme(Brightness brightness) {
-  final c = YapColors.of(brightness);
-  final isDark = brightness == Brightness.dark;
-  final inverseSurface = isDark
-      ? const Color(0xFFE6EBE9)
-      : const Color(0xFF1B1F1E);
-  final onInverse = isDark ? const Color(0xFF121514) : const Color(0xFFF7F6F2);
+/// The app theme for [brightness] and accent palette [accent] (an id from [yapPalettes]; unknown
+/// ids use tidepool). Components read colours from [YapColors] (`context.yap`), never from hex.
+ThemeData yapTheme(Brightness brightness, {String? accent}) {
+  final c = YapColors.build(brightness, accent);
+  // Snackbars and tooltips invert the page: ink in light mode, off-white in dark mode.
+  final inverseSurface = c.text;
+  final onInverse = c.canvas;
 
   final scheme = ColorScheme(
     brightness: brightness,
@@ -49,8 +48,22 @@ ThemeData yapTheme(Brightness brightness) {
   );
 
   final text = yapTextTheme(text: c.text, muted: c.textMuted);
-  final shapeSm = RoundedRectangleBorder(
-    borderRadius: BorderRadius.circular(YapRadius.sm),
+  final shapeMd = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(YapRadius.md),
+  );
+  final pill = const StadiumBorder();
+  final focusRing = c.accent.withAlpha(0x33);
+
+  ButtonStyle filled(Color bg, Color fg) => FilledButton.styleFrom(
+    minimumSize: const Size(YapSpace.tapTarget, YapSpace.tapTarget),
+    padding: const EdgeInsets.symmetric(horizontal: YapSpace.xl),
+    shape: pill,
+    backgroundColor: bg,
+    foregroundColor: fg,
+    disabledBackgroundColor: c.surfaceRaised,
+    disabledForegroundColor: c.textMuted,
+    textStyle: text.labelLarge,
+    elevation: YapElevation.flat,
   );
 
   return ThemeData(
@@ -58,24 +71,32 @@ ThemeData yapTheme(Brightness brightness) {
     brightness: brightness,
     colorScheme: scheme,
     extensions: [c],
+    fontFamily: yapFontFamily,
     scaffoldBackgroundColor: c.canvas,
     canvasColor: c.surface,
     dividerColor: c.divider,
-    focusColor: c.accent.withAlpha(0x29),
+    focusColor: focusRing,
+    hoverColor: c.accent.withAlpha(0x14),
+    highlightColor: c.accent.withAlpha(0x1F),
     textTheme: text,
     primaryTextTheme: text,
     appBarTheme: AppBarThemeData(
       backgroundColor: c.canvas,
       foregroundColor: c.text,
       surfaceTintColor: Colors.transparent,
+      shadowColor: Colors.transparent,
       elevation: YapElevation.flat,
       scrolledUnderElevation: YapElevation.flat,
       centerTitle: false,
+      titleSpacing: YapSpace.lg,
+      toolbarHeight: 60,
       titleTextStyle: text.titleLarge,
+      iconTheme: IconThemeData(color: c.text, size: 24),
     ),
     cardTheme: CardThemeData(
       color: c.surface,
       surfaceTintColor: Colors.transparent,
+      shadowColor: Colors.transparent,
       elevation: YapElevation.flat,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
@@ -98,48 +119,84 @@ ThemeData yapTheme(Brightness brightness) {
         vertical: YapSpace.md,
       ),
       labelStyle: text.bodyMedium?.copyWith(color: c.textMuted),
+      hintStyle: text.bodyMedium?.copyWith(color: c.textMuted),
       helperStyle: text.bodySmall,
       errorStyle: text.bodySmall?.copyWith(color: c.danger),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(YapRadius.sm),
-        borderSide: BorderSide(color: c.border),
+        borderRadius: BorderRadius.circular(YapRadius.md),
+        borderSide: BorderSide.none,
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(YapRadius.sm),
-        borderSide: BorderSide(color: c.border),
+        borderRadius: BorderRadius.circular(YapRadius.md),
+        borderSide: BorderSide(color: c.border.withAlpha(0x66)),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(YapRadius.sm),
+        borderRadius: BorderRadius.circular(YapRadius.md),
         borderSide: BorderSide(color: c.accent, width: 2),
       ),
       errorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(YapRadius.sm),
+        borderRadius: BorderRadius.circular(YapRadius.md),
         borderSide: BorderSide(color: c.danger),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(YapRadius.md),
+        borderSide: BorderSide(color: c.danger, width: 2),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(
+      style: filled(c.accent, c.onAccent),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: filled(c.accent, c.onAccent),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
         minimumSize: const Size(YapSpace.tapTarget, YapSpace.tapTarget),
         padding: const EdgeInsets.symmetric(horizontal: YapSpace.xl),
-        shape: shapeSm,
-        backgroundColor: c.accent,
-        foregroundColor: c.onAccent,
+        shape: pill,
+        foregroundColor: c.accent,
+        side: BorderSide(color: c.border),
         textStyle: text.labelLarge,
       ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        minimumSize: const Size(YapSpace.tapTarget, YapSpace.tapTarget),
+        padding: const EdgeInsets.symmetric(horizontal: YapSpace.lg),
+        shape: pill,
+        foregroundColor: c.accent,
+        textStyle: text.labelLarge,
+      ),
+    ),
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(
+        minimumSize: const Size(YapSpace.tapTarget, YapSpace.tapTarget),
+        foregroundColor: c.text,
+      ),
+    ),
+    floatingActionButtonTheme: FloatingActionButtonThemeData(
+      backgroundColor: c.accent,
+      foregroundColor: c.onAccent,
+      elevation: YapElevation.raised,
+      focusElevation: YapElevation.raised,
+      hoverElevation: YapElevation.raised,
+      highlightElevation: YapElevation.raised,
+      shape: shapeMd,
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       backgroundColor: inverseSurface,
       contentTextStyle: text.bodyMedium?.copyWith(color: onInverse),
-      shape: shapeSm,
+      shape: shapeMd,
       elevation: YapElevation.overlay,
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: c.surface,
       surfaceTintColor: Colors.transparent,
-      elevation: YapElevation.overlay,
+      shadowColor: Colors.transparent,
+      elevation: YapElevation.flat,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(YapRadius.lg),
+        borderRadius: BorderRadius.circular(YapRadius.sheet),
       ),
       titleTextStyle: text.headlineSmall,
       contentTextStyle: text.bodyMedium,
@@ -148,9 +205,32 @@ ThemeData yapTheme(Brightness brightness) {
       backgroundColor: c.surface,
       modalBackgroundColor: c.surface,
       surfaceTintColor: Colors.transparent,
-      elevation: YapElevation.overlay,
+      shadowColor: Colors.transparent,
+      elevation: YapElevation.flat,
       showDragHandle: true,
+      dragHandleColor: c.border,
+      dragHandleSize: const Size(36, 4),
       shape: const RoundedRectangleBorder(borderRadius: YapRadius.sheetRadius),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: c.surface,
+      surfaceTintColor: Colors.transparent,
+      shadowColor: Colors.transparent,
+      elevation: YapElevation.flat,
+      textStyle: text.bodyLarge,
+      shape: shapeMd,
+    ),
+    tooltipTheme: TooltipThemeData(
+      decoration: BoxDecoration(
+        color: inverseSurface,
+        borderRadius: BorderRadius.circular(YapRadius.xs),
+      ),
+      textStyle: text.labelMedium?.copyWith(color: onInverse),
+    ),
+    progressIndicatorTheme: ProgressIndicatorThemeData(
+      color: c.accent,
+      linearTrackColor: c.surfaceRaised,
+      circularTrackColor: c.surfaceRaised,
     ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith(
@@ -166,13 +246,16 @@ ThemeData yapTheme(Brightness brightness) {
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: c.surface,
       surfaceTintColor: Colors.transparent,
+      shadowColor: Colors.transparent,
       indicatorColor: c.accentSoft,
+      indicatorShape: pill,
       height: 72,
       labelTextStyle: WidgetStatePropertyAll(text.labelSmall),
     ),
     navigationRailTheme: NavigationRailThemeData(
       backgroundColor: c.surface,
       indicatorColor: c.accentSoft,
+      indicatorShape: pill,
       minWidth: 80,
       selectedIconTheme: IconThemeData(color: c.onAccentSoft),
       unselectedIconTheme: IconThemeData(color: c.textMuted),
@@ -187,10 +270,22 @@ ThemeData yapTheme(Brightness brightness) {
       disabledColor: c.surfaceRaised,
       labelStyle: text.labelMedium?.copyWith(color: c.text),
       secondaryLabelStyle: text.labelMedium?.copyWith(color: c.onAccentSoft),
-      side: BorderSide(color: c.border),
-      shape: const StadiumBorder(),
+      side: BorderSide.none,
+      shape: pill,
       padding: const EdgeInsets.symmetric(horizontal: YapSpace.sm),
     ),
+  );
+}
+
+final Map<String, ThemeData> _themeCache = {};
+
+/// [yapTheme], built once per (brightness, palette). The app rebuilds on every settings change, and
+/// a fresh ThemeData each time would rebuild every themed widget.
+ThemeData yapThemeFor(Brightness brightness, String? accent) {
+  final palette = paletteFor(accent).id;
+  return _themeCache.putIfAbsent(
+    '${brightness.name}/$palette',
+    () => yapTheme(brightness, accent: palette),
   );
 }
 
