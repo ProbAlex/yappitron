@@ -167,6 +167,7 @@ extension YapAppSession on YapApp {
     }
     _drafts.clear();
     settings = AppSettings();
+    _lookupCache.clear();
     _sync.reset();
     blockedUsers = const [];
     await _rt?.close();

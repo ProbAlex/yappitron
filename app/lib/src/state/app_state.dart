@@ -43,6 +43,7 @@ part 'app_state_calls.dart';
 part 'app_state_groups.dart';
 part 'app_state_settings.dart';
 part 'app_state_receipts.dart';
+part 'app_state_lookup.dart';
 
 /// Largest file that can be sent (the server enforces its own limit too).
 const maxAttachmentBytes = 100 * 1024 * 1024;
@@ -111,6 +112,13 @@ class YapApp extends ChangeNotifier {
   final String deviceLabel;
   ApiClient api;
   String _serverUrl;
+
+  /// Answers to exact-name lookups (see app_state_lookup.dart), keyed by kind and name.
+  final _lookupCache = <String, _LookupAnswer>{};
+
+  /// The clock the lookup cache reads. Tests replace it to check the one-minute expiry.
+  @visibleForTesting
+  DateTime Function() lookupClock = DateTime.now;
 
   Phase phase = Phase.booting;
   String? username;

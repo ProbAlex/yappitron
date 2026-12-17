@@ -96,6 +96,7 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/users/{username}/key-packages",
             post(chat::take_key_packages),
         )
+        .route("/api/v1/users/{username}", get(chat::lookup_user))
         .route(
             "/api/v1/conversations",
             get(chat::list_conversations).post(chat::create_conversation),
