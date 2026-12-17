@@ -187,7 +187,16 @@ pub fn serve_web(router: Router, dir: &Path) -> Router {
     use tower_http::services::{ServeDir, ServeFile};
     use tower_http::set_header::SetResponseHeaderLayer;
 
-    let files = ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html")));
+    // The app files carry a modified date but no version in their names, so without a cache header
+    // a browser guesses how long it may reuse them (about a tenth of the file's age) and can keep
+    // showing an old build for days after an update. `no-cache` makes it ask on every load; the
+    // answer is a cheap 304 when nothing changed. Only the app files get this: the API sets its own.
+    let files = Router::new()
+        .fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            HeaderName::from_static("cache-control"),
+            HeaderValue::from_static("no-cache"),
+        ));
     let header = |name: &'static str, value: &'static str| {
         SetResponseHeaderLayer::if_not_present(
             HeaderName::from_static(name),
