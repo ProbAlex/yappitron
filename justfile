@@ -14,12 +14,16 @@ test:
     cargo test --workspace
 
 # Server integration tests against a throwaway Postgres container (needs Docker).
+# YAP_SLOT=n runs it on its own container and port, so checkouts can test in parallel.
 test-server:
-    -docker rm -f yap-test-pg
-    docker run -d --rm --name yap-test-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=yaptest -p 127.0.0.1:54329:5432 --tmpfs /var/lib/postgresql/data postgres:17-alpine
-    until docker exec yap-test-pg pg_isready -U postgres -d yaptest; do sleep 1; done
-    TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:54329/yaptest cargo test -p yap-server
-    docker rm -f yap-test-pg
+    #!/usr/bin/env bash
+    set -euo pipefail
+    SLOT=${YAP_SLOT:-0}; PG=yap-test-pg-$SLOT; PORT=$((54329 + SLOT * 10))
+    docker rm -f $PG >/dev/null 2>&1 || true
+    docker run -d --rm --name $PG -e POSTGRES_PASSWORD=test -e POSTGRES_DB=yaptest -p 127.0.0.1:$PORT:5432 --tmpfs /var/lib/postgresql/data postgres:17-alpine
+    trap "docker rm -f $PG >/dev/null 2>&1 || true" EXIT
+    until docker exec $PG pg_isready -U postgres -d yaptest; do sleep 1; done
+    TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:$PORT/yaptest cargo test -p yap-server
 
 # Make sure the shared core still compiles for the browser.
 wasm-check:
@@ -37,7 +41,7 @@ web-core:
 # Build the web app. CanvasKit and all fonts (incl. emoji and non-Latin scripts) are bundled (nothing is fetched from a CDN) and the
 # output satisfies the strict Content-Security-Policy.
 web-app: web-core
-    cd app && flutter build web --release --no-web-resources-cdn --csp
+    cd app && flutter pub get && tool/build_worker.sh && flutter build web --release --no-web-resources-cdn --csp
     scripts/fetch-web-fonts.sh
 
 # Run Dart unit tests against the real core over FFI.

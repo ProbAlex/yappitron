@@ -24,6 +24,10 @@ abstract final class _M {
   static const convCommitConfirm = 16;
   static const convCommitDiscard = 17;
   static const keyPackageSigner = 18;
+  static const convRemoveMembersStaged = 24;
+  static const convRoster = 25;
+  static const convIsActive = 26;
+  static const convExportSecret = 27;
   static const deviceSigner = 19;
   static const typingSeal = 13;
   static const typingOpen = 14;
@@ -41,7 +45,11 @@ abstract final class _M {
   static const vaultOpen = 41;
   static const blobSeal = 50;
   static const blobOpen = 51;
+  static const kdfSlow = 52;
 }
+
+const typingModePreview = 0;
+const typingModeIndicator = 1;
 
 Uint8List _s(String s) => Uint8List.fromList(utf8.encode(s));
 
@@ -135,15 +143,49 @@ class YapCore {
   /// A key derived from [secret] for one purpose; different labels give unrelated keys.
   Uint8List deriveKey(Uint8List secret, String label) => _call(_M.deriveKey, [secret, _s(label)]).first;
 
+  /// A memory-hard key from a low-entropy [secret] (the app lock PIN): Argon2id, 19 MiB, 2
+  /// passes, 32 bytes. [salt] must be at least 8 bytes. Slow on purpose (about a fraction of a
+  /// second on a phone).
+  Uint8List kdfSlow(Uint8List secret, Uint8List salt) => _call(_M.kdfSlow, [secret, salt]).first;
+
   // ----- live typing -----
 
-  Uint8List typingSeal(int device, Uint8List groupId, int seq, String text) =>
-      _call(_M.typingSeal, [u32le(device), groupId, u64le(seq), _s(text)]).first;
+  /// [mode] is [typingModePreview] (the draft text is sent) or [typingModeIndicator] (the frame
+  /// only says "typing", the text is dropped before sealing). Frames are signed by this device.
+  Uint8List typingSeal(int device, Uint8List groupId, int seq, String text, {int mode = typingModePreview}) =>
+      _call(_M.typingSeal, [u32le(device), groupId, u64le(seq), Uint8List.fromList([mode]), _s(text)]).first;
 
-  ({int seq, String text}) typingOpen(int device, Uint8List groupId, Uint8List frame) {
+  /// Opens a frame and verifies its signature: [sender] is the authenticated `username/device-id`.
+  /// Throws [CoreException] for other epochs, forged senders and garbage.
+  ({int seq, int mode, String text, String sender}) typingOpen(int device, Uint8List groupId, Uint8List frame) {
     final r = _call(_M.typingOpen, [u32le(device), groupId, frame]);
-    return (seq: readU64(r[0]), text: utf8.decode(r[1]));
+    return (seq: readU64(r[0]), mode: r[1].first, text: utf8.decode(r[2]), sender: utf8.decode(r[3]));
   }
+
+  // ----- groups -----
+
+  /// Build a commit removing every device whose identity starts with [prefixes] (`bob/` = all of
+  /// bob's devices) WITHOUT applying it; finish with [convCommitConfirm] or [convCommitDiscard].
+  /// Throws [CoreException] when nobody matches.
+  Uint8List convRemoveMembersStaged(int device, Uint8List groupId, List<String> prefixes) =>
+      _call(_M.convRemoveMembersStaged, [u32le(device), groupId, for (final p in prefixes) _s(p)]).first;
+
+  /// Every device in the group.
+  List<({int leaf, String identity, Uint8List signatureKey})> convRoster(int device, Uint8List groupId) {
+    final r = _call(_M.convRoster, [u32le(device), groupId]);
+    return [
+      for (var i = 0; i + 2 < r.length; i += 3)
+        (leaf: readU32(r[i]), identity: utf8.decode(r[i + 1]), signatureKey: r[i + 2]),
+    ];
+  }
+
+  /// False once this device was removed from the group.
+  bool convIsActive(int device, Uint8List groupId) => _call(_M.convIsActive, [u32le(device), groupId]).first.first == 1;
+
+  /// Bytes from the current epoch's MLS exporter: identical for every member, unobtainable by
+  /// removed members. Call keys are derived from this.
+  Uint8List convExportSecret(int device, Uint8List groupId, String label, Uint8List context, int length) =>
+      _call(_M.convExportSecret, [u32le(device), groupId, _s(label), context, u32le(length)]).first;
 
   // ----- OPAQUE password exchange (the password never leaves the device) -----
 

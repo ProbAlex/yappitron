@@ -39,22 +39,47 @@ pub struct Harness {
 }
 
 pub async fn harness() -> Option<Harness> {
-    harness_with(None, None).await
+    harness_with(None, None, None).await
 }
 
 /// A harness with link previews on. `fetcher` decides what it may reach.
 pub async fn link_harness(fetcher: LinkFetcher) -> Option<Harness> {
-    harness_with(None, Some(fetcher)).await
+    harness_with(None, Some(fetcher), None).await
 }
 
 /// A harness with encrypted attachments on: files go to a fresh temp dir, with the given
 /// per-file cap and per-account quota (bytes).
 pub async fn blob_harness(max: u64, quota: u64) -> Option<Harness> {
-    let dir = std::env::temp_dir().join(unique("yap-blobs-"));
-    harness_with(Some(BlobStore::new(dir, max, quota)), None).await
+    blob_harness_dir(max, quota).await.map(|(h, _)| h)
 }
 
-async fn harness_with(blobs: Option<BlobStore>, links: Option<LinkFetcher>) -> Option<Harness> {
+/// Like `blob_harness`, and also returns the directory the files are stored in.
+pub async fn blob_harness_dir(max: u64, quota: u64) -> Option<(Harness, std::path::PathBuf)> {
+    let dir = std::env::temp_dir().join(unique("yap-blobs-"));
+    let h = harness_with(Some(BlobStore::new(dir.clone(), max, quota)), None, None).await?;
+    Some((h, dir))
+}
+
+/// A harness with calls on, relaying to an SFU at `upstream` (a fake one in the tests).
+pub async fn calls_harness(upstream: &str) -> Option<Harness> {
+    calls_harness_keys(upstream, "APItest", "test-livekit-secret-0123456789abcdef").await
+}
+
+/// Like `calls_harness`, with the LiveKit key pair given (a real SFU must be started with it).
+pub async fn calls_harness_keys(upstream: &str, key: &str, secret: &str) -> Option<Harness> {
+    let cfg = yap_server::config::CallsConfig {
+        key: key.into(),
+        secret: secret.into(),
+        internal: url::Url::parse(upstream).expect("upstream url"),
+    };
+    harness_with(None, None, Some(yap_server::calls::Calls::new(&cfg))).await
+}
+
+async fn harness_with(
+    blobs: Option<BlobStore>,
+    links: Option<LinkFetcher>,
+    calls: Option<yap_server::calls::Calls>,
+) -> Option<Harness> {
     let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
         eprintln!("SKIPPED: set TEST_DATABASE_URL to run server integration tests");
         return None;
@@ -74,6 +99,9 @@ async fn harness_with(blobs: Option<BlobStore>, links: Option<LinkFetcher>) -> O
     }
     if let Some(l) = links {
         state = state.with_link_previews(l);
+    }
+    if let Some(c) = calls {
+        state = state.with_calls(c);
     }
     Some(Harness {
         app: router(state),

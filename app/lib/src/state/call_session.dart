@@ -1,0 +1,99 @@
+// Calls: the models the app state and the UI share. Logic is in app_state_calls.dart.
+
+import 'dart:async';
+import 'dart:typed_data';
+
+import '../calls/call_media.dart';
+
+/// Where a call stands, as the UI shows it.
+enum CallState { connecting, connected, ended, failed }
+
+/// Why a call failed or ended badly (the UI turns this into plain words).
+enum CallFailure { none, disabled, noMicrophone, connect, removed, unknown }
+
+/// One call this device is in. At most one at a time.
+class CallSession {
+  CallSession({
+    required this.conversationId,
+    required this.callId,
+    required this.callIdBytes,
+    required this.groupId,
+    required this.startedByMe,
+    required this.media,
+  });
+
+  final String conversationId;
+
+  /// base64url call id, as the ring and the server know it.
+  final String callId;
+  final Uint8List callIdBytes;
+
+  /// The conversation's MLS group id (its UUID bytes).
+  final Uint8List groupId;
+  final bool startedByMe;
+  final CallMedia media;
+
+  /// Whether the call screen is shown (false: minimised to a small bar).
+  bool screenOpen = true;
+
+  CallState state = CallState.connecting;
+  CallFailure failure = CallFailure.none;
+
+  /// Reconnecting (the media layer retries on its own).
+  bool reconnecting = false;
+
+  /// A non-fatal problem (for example no microphone permission) shown on the call screen.
+  CallFailure? notice;
+
+  bool mic = false;
+  bool camera = false;
+  bool screen = false;
+
+  /// The MLS epoch whose key is installed for receiving (newest), and the one this device sends with.
+  int? installedEpoch;
+  int? sendEpoch;
+
+  StreamSubscription<void>? mediaSub;
+  Timer? switchTimer;
+  bool get live => state == CallState.connecting || state == CallState.connected;
+}
+
+/// A ring for a call that started in a chat (a control message), shown until dismissed or stale.
+class IncomingCall {
+  IncomingCall({required this.callId, required this.from, required this.at});
+  final String callId;
+
+  /// Username of the person who started the call.
+  final String from;
+
+  /// When the start message was written (its timestamp, not the arrival time).
+  final DateTime at;
+}
+
+/// Call state held by [YapApp] (one holder so the app state needs one field).
+class CallsState {
+  /// null until `/calls/config` has answered; then whether this server runs calls.
+  bool? enabled;
+  int maxParticipants = 10;
+
+  CallSession? session;
+
+  /// A call that ended because it failed or was lost; the call screen shows why until dismissed.
+  CallSession? failed;
+
+  /// callId -> (device id -> username), learned from `hello` control messages. Device ids are
+  /// what LiveKit knows; usernames come from MLS, which authenticates the sender.
+  final Map<String, Map<String, String>> namesByCall = {};
+
+  /// Builds the media layer. Tests replace it with a fake.
+  CallMedia Function()? mediaFactory;
+
+  /// How long after a key change the sender keeps the old key before switching.
+  Duration keySwitchGrace = const Duration(seconds: 2);
+
+  /// Serialises key work so rotations apply in order.
+  Future<void> keyQueue = Future.value();
+
+  /// Each conversation's ring expires after a minute, whatever else happens.
+  final Map<String, Timer> ringTimers = {};
+}

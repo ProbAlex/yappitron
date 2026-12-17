@@ -55,11 +55,25 @@ class LogEntryDto {
 }
 
 class ConversationDto {
-  ConversationDto({required this.id, required this.state, required this.lastSeq, required this.members});
+  ConversationDto({
+    required this.id,
+    required this.state,
+    required this.lastSeq,
+    required this.members,
+    this.kind = 'dm',
+    this.creator,
+  });
   final String id;
   final String state;
   final int lastSeq;
   final List<({String username, String state})> members;
+
+  /// `dm` or `group`.
+  final String kind;
+
+  /// The creator's username (null for direct chats, and for groups whose creator deleted their
+  /// account).
+  final String? creator;
 }
 
 class LinkPreviewDto {
@@ -70,6 +84,23 @@ class LinkPreviewDto {
   final String? site;
   final String? imageMime;
   final Uint8List? imageBytes;
+}
+
+/// The result of a settings write: saved (with the new version), or refused because the copy on
+/// the server is newer (its version and sealed data are handed back so this device can merge).
+sealed class SettingsWrite {
+  const SettingsWrite();
+}
+
+class SettingsSaved extends SettingsWrite {
+  const SettingsSaved(this.version);
+  final int version;
+}
+
+class SettingsConflict extends SettingsWrite {
+  const SettingsConflict({required this.version, this.data});
+  final int version;
+  final Uint8List? data;
 }
 
 class ApiClient {
@@ -106,6 +137,16 @@ class ApiClient {
   }
 
   Future<Map<String, dynamic>> _sendOnce(String method, String path, Object? body) async {
+    final r = await _sendRaw(method, path, body);
+    if (r.status >= 400) {
+      throw ApiException(r.status, (r.json['error'] as String?) ?? 'Request failed (${r.status})');
+    }
+    return r.json;
+  }
+
+  /// One request. Does not throw for HTTP error statuses (the caller reads the body); only a
+  /// connection failure throws.
+  Future<({int status, Map<String, dynamic> json})> _sendRaw(String method, String path, Object? body) async {
     final request = http.Request(method, base.replace(path: path.split('?').first, query: path.contains('?') ? path.split('?').last : null));
     request.headers['content-type'] = 'application/json';
     if (token != null) request.headers['authorization'] = 'Bearer $token';
@@ -123,10 +164,7 @@ class ApiClient {
         json = jsonDecode(text) as Map<String, dynamic>;
       } catch (_) {}
     }
-    if (streamed.statusCode >= 400) {
-      throw ApiException(streamed.statusCode, (json['error'] as String?) ?? 'Request failed (${streamed.statusCode})');
-    }
-    return json;
+    return (status: streamed.statusCode, json: json);
   }
 
   // ----- attachments (encrypted files; see docs/MEDIA.md) -----
@@ -379,6 +417,44 @@ class ApiClient {
       _send('POST', '/api/v1/conversations',
           {'id': id, 'member': member, 'welcome': b64e(welcome), 'recipients': recipients});
 
+  /// A group of 2 to 9 other people (see docs/API.md). The welcome goes to every recipient device.
+  Future<void> createGroup({
+    required String id,
+    required List<String> members,
+    required Uint8List welcome,
+    required List<String> recipients,
+  }) =>
+      _send('POST', '/api/v1/conversations',
+          {'id': id, 'members': members, 'welcome': b64e(welcome), 'recipients': recipients});
+
+  /// Add one account to a group with an MLS commit. Returns the commit's sequence number. A 409
+  /// "conversation changed" means catch up and retry.
+  Future<int> addMember(String conversation,
+          {required String username,
+          required Uint8List commit,
+          required Uint8List welcome,
+          required List<String> recipients,
+          required int baseSeq}) async =>
+      (await _send('POST', '/api/v1/conversations/$conversation/members', {
+        'username': username,
+        'commit': b64e(commit),
+        'welcome': b64e(welcome),
+        'recipients': recipients,
+        'base_seq': baseSeq,
+      }))['seq'] as int;
+
+  /// Remove a departed (or, for the creator, any) member with an MLS Remove commit. 409 "already
+  /// removed" means someone else finished it already.
+  Future<int> removeMember(String conversation,
+          {required String username, required Uint8List commit, required int baseSeq}) async =>
+      (await _send('POST', '/api/v1/conversations/$conversation/members/${Uri.encodeComponent(username)}/remove', {
+        'commit': b64e(commit),
+        'base_seq': baseSeq,
+      }))['seq'] as int;
+
+  /// Leave a group (its state becomes `left` for everyone).
+  Future<void> leave(String conversation) => _send('POST', '/api/v1/conversations/$conversation/leave');
+
   Future<List<ConversationDto>> conversations() async {
     final r = await _send('GET', '/api/v1/conversations');
     return [
@@ -387,6 +463,8 @@ class ApiClient {
           id: c['id'] as String,
           state: c['state'] as String,
           lastSeq: c['last_seq'] as int,
+          kind: (c['kind'] as String?) ?? 'dm',
+          creator: c['creator'] as String?,
           members: [
             for (final m in (c['members'] as List).cast<Map<String, dynamic>>())
               (username: m['username'] as String, state: m['state'] as String),
@@ -398,6 +476,17 @@ class ApiClient {
   Future<void> accept(String id) => _send('POST', '/api/v1/conversations/$id/accept');
 
   Future<void> decline(String id) => _send('POST', '/api/v1/conversations/$id/decline');
+
+  // ----- calls (only when the server runs them; see docs/API.md) -----
+
+  /// `{enabled, max_participants}`. A 404 means calls are off on this server.
+  Future<Map<String, dynamic>> callsConfig() => _send('GET', '/api/v1/calls/config');
+
+  /// A join token for one call. Everyone who uses the same [callId] is in the same room.
+  Future<({String token, String url})> callToken(String conversationId, String callId) async {
+    final j = await _send('POST', '/api/v1/conversations/$conversationId/call', {'call_id': callId});
+    return (token: j['token'] as String, url: j['url'] as String);
+  }
 
   Future<int> postMessage(String id, int kind, Uint8List data) async =>
       (await _send('POST', '/api/v1/conversations/$id/messages', {'kind': kind, 'data': b64e(data)}))['seq'] as int;
@@ -426,6 +515,64 @@ class ApiClient {
   }
 
   Future<void> deleteWelcome(int id) => _send('DELETE', '/api/v1/welcomes/$id');
+
+  // ----- privacy, blocks, synced settings, account (see docs/API.md) -----
+
+  Future<({String allowRequests, String allowGroups})> getPrivacy() async {
+    final r = await _send('GET', '/api/v1/account/privacy');
+    return (allowRequests: r['allow_requests'] as String, allowGroups: r['allow_groups'] as String);
+  }
+
+  /// Values are `everyone` or `nobody`. The server refuses anything else with `400`.
+  Future<void> putPrivacy({required String allowRequests, required String allowGroups}) =>
+      _send('PUT', '/api/v1/account/privacy', {'allow_requests': allowRequests, 'allow_groups': allowGroups});
+
+  Future<List<String>> blocks() async {
+    final r = await _send('GET', '/api/v1/blocks');
+    return [for (final u in (r['blocked'] as List).cast<String>()) u];
+  }
+
+  /// Idempotent. Also declines any request this account is waiting on from [username].
+  Future<void> block(String username) => _send('PUT', '/api/v1/blocks/${Uri.encodeComponent(username)}');
+
+  Future<void> unblock(String username) => _send('DELETE', '/api/v1/blocks/${Uri.encodeComponent(username)}');
+
+  /// The synced settings: `data` is the sealed blob, or null with version 0 when none is stored.
+  Future<({int version, Uint8List? data})> getSettings() async {
+    final r = await _send('GET', '/api/v1/account/settings');
+    final d = r['data'];
+    return (version: r['version'] as int, data: d is String ? b64d(d) : null);
+  }
+
+  /// Writes [data] if [version] is still the stored one. A stale version is not an error: it comes
+  /// back as [SettingsConflict] with the current copy (HTTP 409). Other failures throw.
+  Future<SettingsWrite> putSettings({required int version, required Uint8List data}) async {
+    final r = await _sendRaw('PUT', '/api/v1/account/settings', {'version': version, 'data': b64e(data)});
+    final status = r.status;
+    final json = r.json;
+    if (status == 409) {
+      final d = json['data'];
+      return SettingsConflict(version: json['version'] as int, data: d is String ? b64d(d) : null);
+    }
+    if (status >= 400) {
+      throw ApiException(status, (json['error'] as String?) ?? 'Request failed ($status)');
+    }
+    return SettingsSaved(json['version'] as int);
+  }
+
+  /// Deletes the account. [typedUsername] must be this account's name (the server checks).
+  /// Not retried: a repeat after a lost reply would only fail with 401.
+  Future<void> deleteAccount(String typedUsername) =>
+      _send('DELETE', '/api/v1/account', {'username': typedUsername}, false);
+
+  /// Disappearing messages: drop application messages up to [uptoSeq] that every member has
+  /// acknowledged. Commits are never dropped.
+  Future<void> prune(String conversation, int uptoSeq) =>
+      _send('POST', '/api/v1/conversations/$conversation/prune', {'upto_seq': uptoSeq});
+
+  /// Remove this account's own archive entries for [seqs] (1 to 500 per call).
+  Future<void> deleteArchive(String conversation, List<int> seqs) =>
+      _send('DELETE', '/api/v1/archive/$conversation', {'seqs': seqs});
 
   void close() => _http.close();
 }

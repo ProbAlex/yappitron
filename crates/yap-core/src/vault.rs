@@ -67,3 +67,19 @@ pub fn derive_key(secret: &[u8], label: &[u8]) -> [u8; 32] {
         .expect("32 bytes is a valid HKDF length");
     out
 }
+
+/// Output length of [kdf_slow].
+pub const SLOW_KEY_LEN: usize = 32;
+
+/// Memory-hard derivation for low-entropy secrets (the app lock PIN): Argon2id, 19 MiB, two
+/// passes, one lane (the OWASP minimum, small enough for web and low-end phones). `salt` must be
+/// at least 8 bytes; use a fresh random salt per secret.
+pub fn kdf_slow(secret: &[u8], salt: &[u8]) -> Result<[u8; SLOW_KEY_LEN], String> {
+    use argon2::{Algorithm, Argon2, Params, Version};
+    let params = Params::new(19 * 1024, 2, 1, Some(SLOW_KEY_LEN)).map_err(|e| e.to_string())?;
+    let mut out = [0u8; SLOW_KEY_LEN];
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password_into(secret, salt, &mut out)
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}

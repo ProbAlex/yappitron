@@ -1,0 +1,98 @@
+// Live typing: part of [YapApp] (see app_state.dart).
+
+part of 'app_state.dart';
+
+extension YapAppTyping on YapApp {
+  // ---------------------------------------------------------- live typing
+
+  void _handleTyping(String convId, String frameB64) {
+    final c = _convs[convId];
+    if (c == null || c.stale || c.state != ConversationState.joined) return;
+    try {
+      final o = core.typingOpen(_device!, uuidBytes(convId), b64d(frameB64));
+      // The sender is authenticated by the frame's signature, not claimed by it.
+      final who = o.sender.split('/').first;
+      if (who == username) return; // another device of mine
+      // Frames can arrive out of order; a sender restart resets the counter, hence the slack.
+      final last = c.typingSeqIn[who] ?? -1;
+      if (o.seq <= last && last - o.seq < 1000) return;
+      c.typingSeqIn[who] = o.seq;
+      final key = '$convId/$who';
+      _draftExpiry[key]?.cancel();
+      final indicator = o.mode == typingModeIndicator;
+      if (!indicator && o.text.isEmpty) {
+        c.typers.remove(who);
+      } else {
+        c.typers[who] = LiveDraft(sender: who, text: o.text, indicator: indicator, seq: o.seq);
+        _draftExpiry[key] = Timer(_typingExpiry, () {
+          c.typers.remove(who);
+          notifyListeners();
+        });
+      }
+      notifyListeners();
+    } on CoreException {
+      // A frame from another epoch, a forged sender, or garbage: drop it.
+    }
+  }
+
+  /// What this device sends while typing in [c]: the chat's own choice, else the global one.
+  TypingMode typingModeFor(Conversation c) => settings.typingFor(c.chat);
+
+  /// Called on every edit of the composer. Frames are batched every 200 ms.
+  void onDraftChanged(Conversation c, String text) {
+    if (typingModeFor(c) == TypingMode.off || c.stale || c.state != ConversationState.joined || _rt == null) return;
+    final d = _drafts.putIfAbsent(c.id, _OutgoingDraft.new);
+    d.pending = text;
+    d.timer ??= Timer(_typingBatch, () => _flushDraft(c));
+  }
+
+  void _flushDraft(Conversation c) {
+    final d = _drafts[c.id];
+    if (d == null) return;
+    d.timer = null;
+    if (d.pending == d.lastSent || _device == null) return;
+    final mode = typingModeFor(c);
+    if (mode == TypingMode.off) {
+      d.lastSent = d.pending;
+      return;
+    }
+    final now = DateTime.now();
+    final clearing = d.pending.isEmpty;
+    // An indicator says nothing about the text, so it only needs refreshing now and then.
+    if (mode == TypingMode.indicator && !clearing && d.lastFrameAt != null && now.difference(d.lastFrameAt!) < _indicatorRefresh) {
+      d.timer = Timer(_indicatorRefresh - now.difference(d.lastFrameAt!), () => _flushDraft(c));
+      return;
+    }
+    d.lastSent = d.pending;
+    d.lastFrameAt = now;
+    try {
+      // Clearing is always a (preview) frame with no text: it removes the sender's entry.
+      final frame = core.typingSeal(_device!, uuidBytes(c.id), d.seq++, mode == TypingMode.preview || clearing ? d.pending : '',
+          mode: mode == TypingMode.indicator && !clearing ? typingModeIndicator : typingModePreview);
+      _rt?.sendTyping(c.id, b64e(frame));
+    } on CoreException {
+      // Not in the group (yet); skip.
+    }
+  }
+
+  /// Tell the other side the draft is gone (sent or cleared) right away.
+  void clearDraft(Conversation c) {
+    final d = _drafts[c.id];
+    d?.timer?.cancel();
+    d?.timer = null;
+    d?.pending = '';
+    if (d != null && d.lastSent.isNotEmpty) _flushDraft(c);
+  }
+
+  /// Choose what this chat shares while I type; null follows the global setting.
+  Future<void> setTypingMode(Conversation c, TypingMode? mode) async {
+    c.chat.typingMode = mode;
+    if (mode == TypingMode.off) clearDraft(c);
+    await _saveConvs();
+    notifyListeners();
+  }
+
+  /// The old on/off switch: off now means "indicator only" (people still see that I am typing).
+  Future<void> setLiveTyping(Conversation c, bool on) =>
+      setTypingMode(c, on ? TypingMode.preview : TypingMode.indicator);
+}

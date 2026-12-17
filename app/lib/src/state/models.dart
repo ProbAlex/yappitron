@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'call_session.dart';
+import 'settings.dart';
+
 /// What kind of thing an attachment is, from its MIME type (the sender's claim: never trusted
 /// for anything but choosing how to display it).
 enum AttachmentKind { image, video, audio, file }
@@ -110,6 +113,14 @@ class LinkPreview {
       j is List ? [for (final p in j) ?tryFromJson(p)] : const [];
 }
 
+/// A link preview that is being fetched for the message being sent. [skip] sends the message
+/// without the card.
+class PendingPreview {
+  PendingPreview({required this.url, required this.skip});
+  final String url;
+  final void Function() skip;
+}
+
 class ChatMessage {
   ChatMessage({
     required this.seq,
@@ -118,7 +129,34 @@ class ChatMessage {
     required this.text,
     this.attachments = const [],
     this.previews = const [],
+    this.sender = '',
+    this.ctl,
+    this.data,
+    this.ex = 0,
   });
+
+  /// Seconds after [time] when this message is deleted on every device (0: it stays). Stamped by
+  /// the sender from the chat's timer (`ex` in the encrypted payload).
+  final int ex;
+
+  /// When this message expires, or null if it does not.
+  DateTime? get expiresAt => ex > 0 ? time.add(Duration(seconds: ex)) : null;
+
+  /// Whether this message has expired by [now].
+  bool expiredAt(DateTime now) => ex > 0 && !now.isBefore(time.add(Duration(seconds: ex)));
+
+  /// Username of the author (authenticated by MLS). Empty for messages stored by older versions.
+  final String sender;
+
+  /// Set on control messages: `rcpt` (receipt watermarks), `meta` (group name), `timer`
+  /// (disappearing messages), `sys` (a line like "ana added bo"; the only kind that is shown).
+  /// See docs/V2_PLAN.md. Null for ordinary messages.
+  final String? ctl;
+
+  /// Payload of a control message.
+  final Map<String, dynamic>? data;
+
+  bool get isSystem => ctl == 'sys';
 
   /// Server sequence number (the order of the conversation's log).
   final int seq;
@@ -132,7 +170,7 @@ class ChatMessage {
 
   /// Short description for the chat list and notifications.
   String get summary {
-    if (text.isNotEmpty) return text;
+    if (text.isNotEmpty || isSystem) return text;
     if (attachments.isEmpty) return '';
     final a = attachments.first;
     final what = switch (a.kind) {
@@ -151,9 +189,17 @@ class ChatMessage {
         'x': text,
         if (attachments.isNotEmpty) 'a': [for (final a in attachments) a.toJson()],
         if (previews.isNotEmpty) 'p': [for (final p in previews) p.toJson()],
+        if (sender.isNotEmpty) 'u': sender,
+        if (ctl != null) 'c': ctl,
+        if (data != null) 'd': data,
+        if (ex > 0) 'ex': ex,
       };
 
   factory ChatMessage.fromJson(Map<String, dynamic> j) => ChatMessage(
+        ex: j['ex'] is int ? j['ex'] as int : 0,
+        sender: j['u'] is String ? j['u'] as String : '',
+        ctl: j['c'] is String ? j['c'] as String : null,
+        data: j['d'] is Map ? Map<String, dynamic>.from(j['d'] as Map) : null,
         seq: j['s'] as int,
         mine: j['m'] as bool,
         time: DateTime.fromMillisecondsSinceEpoch(j['t'] as int),
@@ -161,6 +207,33 @@ class ChatMessage {
         attachments: Attachment.listFromJson(j['a']),
         previews: LinkPreview.listFromJson(j['p']),
       );
+}
+
+/// One person's live typing in a chat: a draft (preview) or just "typing" (indicator).
+class LiveDraft {
+  LiveDraft({required this.sender, required this.text, required this.indicator, required this.seq});
+  final String sender;
+
+  /// Empty when [indicator] is true.
+  final String text;
+
+  /// The sender only shares that they are typing, not what.
+  final bool indicator;
+  final int seq;
+}
+
+/// A person in a conversation as the server lists them (`state`: joined, invited, declined,
+/// left, removed).
+class GroupMember {
+  GroupMember({required this.username, required this.state});
+  final String username;
+  final String state;
+
+  bool get active => state == 'joined' || state == 'invited';
+
+  Map<String, dynamic> toJson() => {'u': username, 's': state};
+  static GroupMember? tryFromJson(Object? j) =>
+      j is Map && j['u'] is String && j['s'] is String ? GroupMember(username: j['u'] as String, state: j['s'] as String) : null;
 }
 
 /// `invited`: a request waiting for this account to accept. `declined`: the other person said no.
@@ -173,12 +246,25 @@ class Conversation {
     required this.state,
     this.lastSeq = 0,
     this.liveTyping = true,
+    ChatSettings? chat,
+    this.kind = 'dm',
+    this.name,
+    this.nameSeq = 0,
+    this.creator,
+    List<GroupMember>? members,
+    this.timerSeconds = 0,
+    this.timerSeq = 0,
     this.stale = false,
     this.archiveUntil = 0,
     this.archiveSeq = 0,
+    this.recvSeq = 0,
+    this.sentDelivered = 0,
+    this.sentRead = 0,
     Set<int>? sentSeqs,
     List<ChatMessage>? messages,
   })  : sentSeqs = sentSeqs ?? {},
+        chat = chat ?? ChatSettings(),
+        members = members ?? [],
         messages = [] {
     for (final m in messages ?? const <ChatMessage>[]) {
       addMessage(m);
@@ -186,14 +272,43 @@ class Conversation {
   }
 
   final String id;
-  final String peer;
+
+  /// A 1:1 chat: the other person. A group: the other members' names, comma separated (used
+  /// until the group has a name; see [title]).
+  String peer;
   ConversationState state;
+
+  /// `dm` or `group`.
+  String kind;
+
+  /// The group's name, set by a `meta` control message (highest sequence number wins).
+  String? name;
+  int nameSeq;
+
+  /// Username of the account that created the group (may remove members); null for 1:1 chats.
+  String? creator;
+
+  /// Everyone the server lists, in every state (refreshed on each sync).
+  List<GroupMember> members;
+
+  /// Disappearing-message timer set for the whole chat by a `timer` control message (0 = off).
+  int timerSeconds;
+  int timerSeq;
+
+  bool get isGroup => kind == 'group';
+
+  /// What to show as the chat's name.
+  String get title => isGroup ? (name?.isNotEmpty == true ? name! : peer) : peer;
 
   /// Highest log sequence number processed on this device.
   int lastSeq;
 
-  /// Whether this device sends live-typing frames for this chat.
+  /// Whether this device sends live-typing frames for this chat. Superseded by
+  /// `chat.typingMode` (kept so old stored conversations still load).
   bool liveTyping;
+
+  /// This chat's overrides of the global settings (typing mode, receipts, timer, mute).
+  ChatSettings chat;
 
   /// This device is not (or no longer) a member of the conversation's encryption group, for
   /// example after the account's keys were reset with the recovery key. The history stays
@@ -207,6 +322,15 @@ class Conversation {
   /// Highest archive entry already imported.
   int archiveSeq;
 
+  /// Highest ordinary message (not a control message) written by someone else that this device
+  /// has processed in this chat. It is the watermark this device reports as delivered, and as
+  /// read while the chat is open (see app_state_receipts.dart).
+  int recvSeq;
+
+  /// The watermarks this device has already sent (they only move forward).
+  int sentDelivered;
+  int sentRead;
+
   /// Sequence numbers this device wrote itself and has not yet moved `lastSeq` past. The server
   /// replays them to us; MLS cannot decrypt them, so they are skipped.
   final Set<int> sentSeqs;
@@ -214,13 +338,31 @@ class Conversation {
   final List<ChatMessage> messages;
   final Set<int> _seqs = {};
 
-  /// What the other person is typing right now (live, never stored).
-  String? liveDraft;
-  DateTime? liveDraftAt;
+  /// A call started in this chat that is ringing on this device (live, never stored).
+  IncomingCall? incomingCall;
+
+  /// Who is typing right now, by username (live, never stored).
+  final Map<String, LiveDraft> typers = {};
+
+  /// The first full draft being typed (null when nobody shares one).
+  String? get liveDraft {
+    for (final t in typers.values) {
+      if (!t.indicator && t.text.isNotEmpty) return t.text;
+    }
+    return null;
+  }
+
+  /// Everyone who is typing, whether they share the text or not.
+  List<String> get typingNames => typers.keys.toList();
+
   int unread = 0;
 
-  /// Highest typing-frame sequence seen (frames can arrive out of order).
-  int typingSeqIn = -1;
+  /// Highest typing-frame sequence seen per sender (frames can arrive out of order).
+  final Map<String, int> typingSeqIn = {};
+
+  /// What each other person has confirmed: highest message sequence number delivered to / read
+  /// by them. Filled from `rcpt` control messages.
+  final Map<String, ({int delivered, int read})> receipts = {};
 
   ChatMessage? get last => messages.isEmpty ? null : messages.last;
 
@@ -238,12 +380,31 @@ class Conversation {
     messages.insert(at < 0 ? messages.length : at, m);
   }
 
+  /// Forget the messages held on this device. Their sequence numbers stay known, so the history
+  /// archive cannot bring them back in this session. Local only: other devices keep theirs.
+  void clearMessages() {
+    messages.clear();
+    unread = 0;
+  }
+
   Map<String, dynamic> metaJson() => {
         'id': id,
         'peer': peer,
         'state': state.name,
         'lastSeq': lastSeq,
         'liveTyping': liveTyping,
+        if (isGroup) 'kind': kind,
+        if (name != null) 'name': name,
+        if (nameSeq != 0) 'nameSeq': nameSeq,
+        if (creator != null) 'creator': creator,
+        if (members.isNotEmpty) 'members': [for (final m in members) m.toJson()],
+        if (timerSeconds != 0) 'timer': timerSeconds,
+        if (timerSeq != 0) 'timerSeq': timerSeq,
+        if (receipts.isNotEmpty) 'receipts': {for (final e in receipts.entries) e.key: [e.value.delivered, e.value.read]},
+        if (!chat.isDefault) 'chat': chat.toJson(),
+        if (recvSeq != 0) 'recv': recvSeq,
+        if (sentDelivered != 0) 'sentD': sentDelivered,
+        if (sentRead != 0) 'sentR': sentRead,
         'unread': unread,
         'stale': stale,
         'archiveUntil': archiveUntil,
@@ -257,9 +418,34 @@ class Conversation {
         state: ConversationState.values.byName(j['state'] as String),
         lastSeq: j['lastSeq'] as int,
         liveTyping: (j['liveTyping'] as bool?) ?? true,
+        chat: _chatSettingsFrom(j),
+        kind: (j['kind'] as String?) ?? 'dm',
+        name: j['name'] as String?,
+        nameSeq: (j['nameSeq'] as int?) ?? 0,
+        creator: j['creator'] as String?,
+        members: [for (final m in (j['members'] as List?) ?? const []) ?GroupMember.tryFromJson(m)],
+        timerSeconds: (j['timer'] as int?) ?? 0,
+        timerSeq: (j['timerSeq'] as int?) ?? 0,
         stale: (j['stale'] as bool?) ?? false,
         archiveUntil: (j['archiveUntil'] as int?) ?? 0,
         archiveSeq: (j['archiveSeq'] as int?) ?? 0,
+        recvSeq: (j['recv'] as int?) ?? 0,
+        sentDelivered: (j['sentD'] as int?) ?? 0,
+        sentRead: (j['sentR'] as int?) ?? 0,
         sentSeqs: {...((j['sent'] as List?) ?? const []).cast<int>()},
-      )..unread = (j['unread'] as int?) ?? 0;
+      )
+        ..unread = (j['unread'] as int?) ?? 0
+        ..receipts.addAll({
+          for (final e in ((j['receipts'] as Map?) ?? const {}).entries)
+            if (e.value is List && (e.value as List).length == 2)
+              e.key as String: (delivered: (e.value as List)[0] as int, read: (e.value as List)[1] as int),
+        });
+
+  /// Stored conversations from before typing modes existed: "live typing off" meant the other
+  /// person saw nothing but sent messages; it now means the indicator only.
+  static ChatSettings _chatSettingsFrom(Map<String, dynamic> j) {
+    final chat = ChatSettings.fromJson(j['chat'] as Map<String, dynamic>?);
+    if (j['liveTyping'] == false && chat.typingMode == null) chat.typingMode = TypingMode.indicator;
+    return chat;
+  }
 }

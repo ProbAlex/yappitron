@@ -5,10 +5,16 @@ A self-hosted, end-to-end encrypted messenger with **live typing**: see what the
 - One Flutter codebase: web, Windows, macOS, Linux, Android, iOS
 - Rust backend in Docker, designed to scale across servers
 - End-to-end encryption (MLS), OPAQUE password login, no metadata logs
+- Direct chats and group chats of up to 10 people. Typing previews work in both.
+- Typing can be a live preview, just a "typing" indicator, or off, for all chats or one at a time. Turning it off only changes what you send.
+- Delivered and read receipts with the same switches
+- Photos, video, Markdown and text files shown inside the chat, plus link cards built by the sender so the recipient never contacts the site
+- Disappearing messages, an app lock with a PIN, hiding the app in the switcher, and a settings screen that says what the server can and cannot see
+- Voice and video calls, 1:1 and groups of up to 10, with screen sharing. Media is end to end encrypted with keys from the chat's MLS group, through a self-hosted LiveKit SFU (see [docs/CALLS.md](docs/CALLS.md))
 
-> **Status: early development.** The crypto core, accounts, the messaging server and the Flutter app (web and Linux desktop verified) work end to end, including live typing and multiple devices per account, and are covered by automated tests. Mobile and other desktop builds are not verified yet. This is pre-release software. Not audited. Do not use for high-risk communication.
+> **Status: pre-release.** The crypto core, accounts, the messaging server and the Flutter app work end to end and are covered by automated tests on the web and on Linux. Calls are verified in the browser against a real SFU. Android, iOS, macOS, Windows and Wayland screen sharing are written but have not been built or run, so treat them as unverified. Not audited. Do not use for high-risk communication.
 
-See [docs/DESIGN.md](docs/DESIGN.md) for the design, [docs/API.md](docs/API.md) for the server API, [docs/CORE_API.md](docs/CORE_API.md) for the client crypto boundary, and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for what the server can and cannot see.
+See [docs/DESIGN.md](docs/DESIGN.md) for the design, [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) for how the app looks, [docs/MEDIA.md](docs/MEDIA.md) for photos, video and files, [docs/CI.md](docs/CI.md) for the test suites, [docs/CALLS.md](docs/CALLS.md) for calls, [docs/API.md](docs/API.md) for the server API, [docs/CORE_API.md](docs/CORE_API.md) for the client crypto boundary, and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for what the server can and cannot see.
 
 ## Layout
 
@@ -35,7 +41,8 @@ just test-server  # server integration tests against a throwaway Postgres (needs
 just app-test     # Dart tests: the real Rust core called over FFI
 just wasm-test    # run the core's MLS + OPAQUE tests inside WASM (needs wasm-bindgen-cli)
 just web-app      # build the Rust core to WASM and the Flutter web app
-just e2e          # two real browsers chat through a real gateway (after `just web-app`)
+just e2e          # real browsers and native clients chat through a real gateway (after `just web-app`)
+scripts/check.sh  # every check CI runs; add `calls` for browser calls through a real SFU (needs Xvfb and Docker)
 just lint         # fmt + clippy
 ```
 
