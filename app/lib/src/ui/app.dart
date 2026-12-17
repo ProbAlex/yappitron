@@ -6,6 +6,7 @@ import 'auth_layout.dart';
 import 'auth_screen.dart';
 import 'home_screen.dart';
 import 'link_screen.dart';
+import 'receipts/receipt_lifecycle.dart';
 import 'settings/app_lock.dart';
 import 'strings/auth.dart';
 import 'theme/theme.dart';
@@ -53,10 +54,19 @@ class YapRoot extends StatelessWidget {
               final mq = MediaQuery.of(context);
               return MediaQuery(
                 data: mq.copyWith(
-                  textScaler: TextScaler.linear(mq.textScaler.scale(1) * app.settings.textScale),
-                  disableAnimations: mq.disableAnimations || app.settings.reduceMotion,
+                  textScaler: TextScaler.linear(
+                    mq.textScaler.scale(1) * app.settings.textScale,
+                  ),
+                  disableAnimations:
+                      mq.disableAnimations || app.settings.reduceMotion,
                 ),
-                child: AppLockGate(app: app, child: child ?? const SizedBox.shrink()),
+                child: AppLockGate(
+                  app: app,
+                  child: ReceiptLifecycle(
+                    app: app,
+                    child: child ?? const SizedBox.shrink(),
+                  ),
+                ),
               );
             },
       home: app == null

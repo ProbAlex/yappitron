@@ -130,6 +130,7 @@ extension YapAppSync on YapApp {
           }
         } else if (d.state == 'joined' && c.state == ConversationState.invited) {
           c.state = ConversationState.joined;
+          scheduleReceipts(c);
         }
       }
       // A conversation the account is in but this device has no encryption state for (its keys
@@ -243,6 +244,7 @@ extension YapAppSync on YapApp {
           if (!mine && ctl == null && openConversationId != c.id && !c.chat.muted) c.unread++;
         }
         if (ctl != null) _applyControl(c, m);
+        if (!mine && ctl == null) _noteIncoming(c, e.seq);
         // Receipts are never archived: they only matter while the people involved are around.
         if (ctl != 'rcpt') _archiveQueue.add((conv: c.id, message: m));
         if (!mine && ctl == null) c.typers.remove(who);
