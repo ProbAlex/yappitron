@@ -122,7 +122,7 @@ Conversation _group(String id, List<String> others, {required DateTime at}) {
 }
 
 Finder _field(String label) => find.byWidgetPredicate(
-  (w) => w is TextField && w.decoration?.labelText == label,
+  (w) => w is TextField && (w.decoration?.labelText == label || w.key == ValueKey(label)),
 );
 
 bool _isChipRemove(Widget w) =>

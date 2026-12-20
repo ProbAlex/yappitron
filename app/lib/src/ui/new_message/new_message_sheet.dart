@@ -723,6 +723,7 @@ class _Composer extends StatelessWidget {
                 alignment: Alignment.centerLeft,
                 children: [
                   TextField(
+                    key: ValueKey(label),
                     controller: controller,
                     focusNode: focusNode,
                     maxLines: 1,
