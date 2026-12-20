@@ -15,6 +15,7 @@ import 'chat/chat_header.dart';
 import 'chat/chat_timeline.dart';
 import 'chat/composer.dart';
 import 'chat/message_list.dart';
+import 'chat/voice_playback.dart';
 import 'groups/group_chrome.dart';
 import 'home/chat_actions_ui.dart';
 import 'strings/chat_actions.dart';
@@ -54,6 +55,7 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
   final _focus = FocusNode();
   final _listKey = GlobalKey<ChatMessageListState>();
   final _headerKey = GlobalKey();
+  late final _voicePlayback = VoicePlayback(app, widget.conversationId);
 
   YapApp get app => widget.app;
 
@@ -122,6 +124,7 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
     _text.dispose();
     _scroll.dispose();
     _focus.dispose();
+    _voicePlayback.dispose();
     super.dispose();
   }
 
@@ -358,6 +361,8 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
 
     return ChatActionsScope(
       actions: this,
+      child: VoicePlaybackScope(
+      playback: _voicePlayback,
       child: Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: YapLayout.maxChatWidth),
@@ -443,6 +448,7 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
             ),
           ],
         ),
+      ),
       ),
       ),
     );

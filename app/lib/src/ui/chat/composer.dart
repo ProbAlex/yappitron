@@ -17,6 +17,7 @@ import '../theme/glass_bar.dart';
 import '../theme/glow_send_button.dart';
 import '../theme/theme.dart';
 import 'chat_timeline.dart';
+import 'voice_composer.dart';
 
 /// The mic slot on the right of an empty field. Null for now; a later task puts the mic here.
 typedef MicSlotBuilder = Widget Function(BuildContext context);
@@ -246,7 +247,14 @@ class _ChatComposerState extends State<ChatComposer> {
                     child: Text(_error!, style: TextStyle(color: c.danger)),
                   ),
                 ),
-              Row(
+              VoiceComposer(
+                enabled: enabled,
+                onSend: (clip) async {
+                  await app.sendVoice(widget.conversation, clip);
+                  final messages = widget.conversation.messages;
+                  if (mounted && messages.isNotEmpty && app.canUndo(messages.last)) widget.onSentUndoable(messages.last.seq);
+                },
+                builder: (context, microphone) => Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   _PlusButton(enabled: enabled, onSelected: _attach),
@@ -271,11 +279,7 @@ class _ChatComposerState extends State<ChatComposer> {
                           widget.editing != null;
                       if (!hasText) {
                         // Reserved for the mic, so the row does not jump when the first letter lands.
-                        return widget.micSlotBuilder?.call(context) ??
-                            const SizedBox(
-                              width: YapSpace.tapTarget,
-                              height: YapSpace.tapTarget,
-                            );
+                        return widget.micSlotBuilder?.call(context) ?? microphone;
                       }
                       return GlowSendButton(
                         icon: Icons.arrow_upward,
@@ -286,6 +290,7 @@ class _ChatComposerState extends State<ChatComposer> {
                     },
                   ),
                 ],
+              ),
               ),
             ],
           ),

@@ -112,6 +112,8 @@ abstract final class SettingsStrings {
   static const dlVideosTitle = 'Download videos automatically';
   static const dlVideosHelp =
       'Videos load on their own. When this is off, you tap each one to download it. Nothing plays by itself.';
+  static const dlVoiceTitle = 'Download voice messages automatically';
+  static const dlVoiceHelp = 'Voice messages are ready to play when you open a chat.';
   static const dlFilesTitle = 'Download files automatically';
   static const dlFilesHelp =
       'Files up to this size load on their own, and so do text and Markdown previews. Larger files wait for a tap.';
