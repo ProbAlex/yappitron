@@ -485,3 +485,12 @@ production runs the M0 web files only.
   network failure and for the person's own name; the push client needs the Firebase and Apple setup in
   [PUSH.md](PUSH.md) before native push can be tested.
 - **Never run in this environment:** real microphones, real iPhones, the native recorder and player, native push.
+
+### Takeover progress (2026-12-19)
+
+The five outstanding feature branches have been integrated in order into `feature/polish`, together with the new message menu, voice UI, chat search, shared media, profile links, camera capture, image paste and interface polish. This branch carries the complete feature implementation. The integration work preserves the encrypted message contracts and the existing WebSocket and archive paths.
+
+- The baseline Rust and Flutter lint and unit suites passed. The baseline browser scenarios passed, while the native E2E suite exposed shared database fixtures. All 15 affected native tests passed against a fresh database. The E2E runner now isolates each native test file's database.
+- The integrated Flutter suite passed 725 tests before the final accessibility and audio changes. Dedicated 200% text-scale checks now cover chat, home, new-message and settings layouts. The recording gesture tests cover hold/release, cancel, lock, pause, review, send and the five-minute cap.
+- The browser run confirmed the first-message flow, iPhone-media fixes and rich-media cards. It also found accessibility-tree and keyboard issues corrected in subsequent commits. The final browser rebuild, server/WASM verification and the release checks are still in progress.
+- Production preflight confirmed migration 0005 is applied and the existing gateway can resolve and complete TLS connections to the three browser push service hosts. The gateway, database and media stack have not been changed. Migration 0006 remains a release step.
