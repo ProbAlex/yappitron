@@ -165,6 +165,15 @@ but cannot replace your phone. Fixtures: JPEG, PNG, WebP, HEIC, a 12 MP photo, M
   level bars, indicator shows "recording a voice message", off shows nothing. It needs one new state in
   the signed typing frames in `yap-core`.
 
+**Voice (what shipped, branch `feature/voice-core`, Phase A: no screens).**
+
+- *Shipped:* the attachment fields of 10.2 (`kd`, `du`, `pk`), tolerant parsing and clamping; `app/lib/src/audio/` with the pure interfaces (`VoiceRecorder`, `VoicePlayer`, `VoiceClip`, `VoiceError`), the peak maths (`peaks.dart`), the recording format order (`pickRecorderMime`), the browser recorder and player (MediaRecorder, AnalyserNode, Wake Lock, an `<audio>` element on a blob URL) and the native ones (`record`: AAC in m4a, mono, 32 kbps, 44.1 kHz; `audioplayers` from bytes); state in `app_state_voice.dart` (`sendVoice`, `loadVoice`, `isPlayed`, `markPlayed`, `nextUnplayedVoice`), with the played set kept in the sealed conversation record.
+- *Limits enforced:* at least 1 s, at most 5 minutes and 8 MB, checked before any request. The recorders stop at 5 minutes by themselves.
+- *Contract additions:* `VoicePlayer.load` takes an optional `knownDuration` (Chrome writes WebM without a length, so the element reports infinity). A message's own played state counts as played.
+- *Not in this milestone:* the composer gesture, the recorder strip and the player widget (Phase B).
+- *Verified by tests:* peaks (short, long, silence, rounding), attachment JSON round trip and old-shape tolerance, limits, the format order for Safari-like and Chrome-like tables, the played rules, and `sendVoice` through the real core over FFI, including the e2e test against a gateway when it is run.
+- *Unverified:* real microphones and speakers in any browser, iOS Safari recording and playback (the reason Option B needs a check on a phone), the native recorder and player on any device, the Wake Lock effect, and WebM durations in Chrome. None of these ran in this environment.
+
 ### 4.3 Menus, delete, mute and block
 
 One component, `YapActionMenu`. On a phone a long-press lifts the target and blurs the rest, with a haptic
@@ -432,16 +441,47 @@ a no-op when unconfigured.
 
 | Branch | What | Status |
 |:--|:--|:--|
-| `fix/iphone-media` | M0: HEIC and large photos, silent failures, Diagnostics, WebKit lane | built, in final verification |
+| `fix/iphone-media` | M0: HEIC and large photos, silent failures, Diagnostics, WebKit lane | merged; shipped to production on 2026-12-17 (web files only, from `release/m0-iphone-media`) |
 | `feature/design-v2` | design system rewrite, tokens, font, palettes, shared widgets, boot screen | merged |
 | `feature/push-server` | push tables, VAPID, Web Push and FCM senders, routes | merged |
 | `feature/user-lookup` | `GET /users/{username}` | merged |
 | `feature/messages-core` | retract, react, edit, reply, undo send (state only) | merged |
 | `feature/chats-core` | delete chat, mute until, pin, mark unread, block state (state only) | merged |
-| `feature/voice-core` | recorder and player layers, voice attachment, wave peaks (no screens) | built, in final verification |
-| `feature/shell-home` | chats header, compose button, filters, rows, swipe actions | in progress |
-| `feature/shell-settings` | settings, appearance, sign-in and sign-up, devices | in progress |
-| `feature/shell-calls` | call screens | in progress |
-| `feature/push-client` | service worker, Web Push and FCM client, settings section | in progress |
-| `feature/shell-chat` | chat screen, composer, bubbles, ghost bubble, media cards | waits for iphone-media |
-| later | action menu, new-message sheet, voice UI, extras (search, gallery, invite links), polish, deploy | not started |
+| `feature/shell-settings` | settings, appearance, sign-in and sign-up, devices | merged |
+| `feature/shell-calls` | call screens | merged |
+| `feature/shell-home` | chats header, compose button, filters, rows, swipe actions | merged |
+| `feature/voice-core` | recorder and player layers, voice attachment, wave peaks (no screens) | merged |
+| `feature/push-client` | service worker, Web Push and FCM client, settings section | committed, not merged (6 commits, 15 behind preproduction). The desktop-browser spec `push.spec.ts` was still failing on its last run; the last two fixes are committed and were not re-run |
+| `feature/shell-chat` | chat screen, composer, bubbles, ghost bubble | committed, not merged (4 commits, 15 behind). Lint and app tests passed on the branch; its final `web e2e` run never started |
+| `feature/shell-media` | media cards, link cards, viewer, receipts | committed, not merged (5 commits, 15 behind). `media.spec.ts` failed on the last run; the later spec fixes are committed and were not re-run. The viewer gallery is not wired in the chat screen yet |
+| `feature/new-message` | iMessage-style New message sheet | committed, not merged (2 commits, 9 behind). 28 widget tests pass. Four e2e specs failed because the To: field had no accessible name in the browser; fixed in `daaa81d` and not re-run. `new-message.spec.ts` never ran |
+| `feature/action-menu` | long-press menu component, chat and people actions, delete for me | committed, not merged (3 commits, 9 behind). 546 app tests pass. `menus.spec.ts` fails, see "Where the work stopped" |
+| later | message menu (needs shell-chat), voice UI, extras (search, gallery, invite links), polish, deploy | not started |
+
+### Where the work stopped (2026-12-17, on the owner's request)
+
+A full hand-off for a new agent, with the original request, the design decisions and the remaining work in order,
+is [HANDOFF_V3.md](HANDOFF_V3.md).
+
+Everything is committed on its own branch and every worktree is clean. Nothing from this list is deployed:
+production runs the M0 web files only.
+
+- **Merge order I would use:** `new-message`, then `action-menu`, `shell-chat`, `push-client`, `shell-media`.
+  Each of those branches is behind `preproduction` and will need a merge from it (conflicts are likely in
+  `app_state.dart` part lines, `ui_home_test.dart` and the e2e helpers).
+- **Known e2e findings, not yet fixed in the branches:**
+  - Flutter web with semantics on holds back `pointerdown` for 200 ms, so a mouse long-press in Playwright
+    must be held for 1000 ms or more. `menus.spec.ts` holds 500 ms and gets a tap instead of the menu.
+  - `menus.spec.ts` still starts chats with the old "Start chat" button, so it has to follow `new-message`
+    (use `addPerson` and send the first message). Its 900 s test timeout hid a sign-up hang for 15 minutes;
+    keep timeouts at 240 s or less.
+  - A decoration label is dropped from the accessibility tree while the field text is not empty (the To:
+    field holds a hidden character), so such a field needs an explicit `Semantics` label.
+  - `push-client` and `shell-media` last locked runs failed in several older specs (chat, groups, receipts,
+    media, iphone-media). Those branches were cut before `shell-home` merged, so their specs and the UI may not
+    match; the cause was not diagnosed.
+- **Decisions waiting for the owner:** plain Block keeps the chat in the list (only "Block and delete" hides
+  it), because the chat menu has to offer Unblock; the New message sheet shows a separate message for a
+  network failure and for the person's own name; the push client needs the Firebase and Apple setup in
+  [PUSH.md](PUSH.md) before native push can be tested.
+- **Never run in this environment:** real microphones, real iPhones, the native recorder and player, native push.

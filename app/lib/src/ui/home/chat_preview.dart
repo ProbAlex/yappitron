@@ -27,8 +27,8 @@ String messageLine(ChatMessage m) {
   final what = switch (a.kind) {
     AttachmentKind.image => HomeStrings.photo,
     AttachmentKind.video => HomeStrings.video,
-    // Voice messages are sent as audio. Other audio is shown the same way until they are told apart.
-    AttachmentKind.audio => HomeStrings.voiceMessage,
+    AttachmentKind.voice => HomeStrings.voiceMessage,
+    AttachmentKind.audio => HomeStrings.audio,
     AttachmentKind.file => a.name,
   };
   return m.attachments.length > 1 ? '$what +${m.attachments.length - 1}' : what;

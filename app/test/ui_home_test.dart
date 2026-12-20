@@ -153,10 +153,17 @@ void main() {
       expect(chatPreview(_chat('bea', text: 'hi', mine: true)).text, 'You: hi');
       expect(chatPreview(_chat('bea', text: 'hi')).text, 'hi');
 
-      Conversation withFile(String mime, String name) {
+      Conversation withFile(String mime, String name, {bool voice = false}) {
         final c = _chat('bea', text: '');
         c.messages.last.attachments = [
-          Attachment(id: 'a', key: _key, name: name, mime: mime, size: 1),
+          Attachment(
+            id: 'a',
+            key: _key,
+            name: name,
+            mime: mime,
+            size: 1,
+            voice: voice,
+          ),
         ];
         return c;
       }
@@ -170,8 +177,12 @@ void main() {
         HomeStrings.video,
       );
       expect(
-        chatPreview(withFile('audio/mp4', 'x.m4a')).text,
+        chatPreview(withFile('audio/mp4', 'x.m4a', voice: true)).text,
         HomeStrings.voiceMessage,
+      );
+      expect(
+        chatPreview(withFile('audio/mp4', 'x.m4a')).text,
+        HomeStrings.audio,
       );
       expect(
         chatPreview(withFile('application/pdf', 'notes.pdf')).text,

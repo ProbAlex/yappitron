@@ -69,7 +69,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Yappitron uses the camera for video calls.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Yappitron uses the microphone for calls.</string>
+	<string>Yappitron uses the microphone for calls and voice messages.</string>
 	<key>RTCAppGroupIdentifier</key>
 	<string>group.app.yappitron.ios</string>
 	<key>RTCScreenSharingExtension</key>
