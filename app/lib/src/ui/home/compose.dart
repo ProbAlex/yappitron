@@ -17,8 +17,9 @@ Future<void> startNewMessage(
   BuildContext context,
   YapApp app, {
   ValueChanged<Conversation>? onOpened,
+  String? initialUsername,
 }) async {
-  final id = await showNewMessageSheet(context, YapNewMessageActions(app));
+  final id = await showNewMessageSheet(context, YapNewMessageActions(app), initialUsername: initialUsername);
   if (id == null || !context.mounted) return;
   final c = app.conversation(id);
   if (c != null) _showChat(context, app, c, onOpened);

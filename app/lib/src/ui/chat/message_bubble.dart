@@ -22,6 +22,7 @@ import '../theme/widgets.dart';
 import '../widgets/action_menu.dart';
 import 'message_menu.dart';
 import 'chat_controller.dart';
+import 'chat_extras.dart';
 import 'chat_timeline.dart';
 
 /// The widest a text bubble gets, on wide screens.
@@ -176,6 +177,7 @@ class MessageRow extends StatelessWidget {
               child: AttachmentGroup(
                 host: host,
                 attachments: m.attachments,
+                gallery: chatGallery(app, conversation),
                 width: media,
                 mine: mine,
               ),

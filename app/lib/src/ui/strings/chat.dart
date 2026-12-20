@@ -1,6 +1,18 @@
 // Words inside an open chat: banners, the composer, and what shows when something goes wrong.
 
 abstract final class ChatStrings {
+  static const searchInChat = 'Search in chat';
+  static const searchPrompt = 'Find a message';
+  static const searchEmpty = 'No matching messages';
+  static const searchLocal = 'Search the history on this device.';
+  static const sharedMedia = 'Shared media';
+  static const sharedMediaEmpty = 'Nothing shared yet';
+  static const sharedMediaHelp = 'Photos, videos, voice messages and files appear here.';
+  static const galleryAll = 'All';
+  static const galleryPhotos = 'Photos';
+  static const galleryVideos = 'Videos';
+  static const galleryFiles = 'Files';
+  static const galleryVoice = 'Voice';
   static const gone = 'This conversation is no longer available';
   static const declinedBanner = 'This person declined your message request.';
   static String staleBanner(String peer) =>

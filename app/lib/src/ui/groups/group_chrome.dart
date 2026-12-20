@@ -8,6 +8,8 @@ import '../../state/app_state.dart';
 import '../../state/models.dart';
 import '../../state/settings.dart';
 import '../chat/timer_chip.dart';
+import '../chat/chat_controller.dart';
+import '../chat/chat_extras.dart';
 import '../home/chat_actions_ui.dart';
 import '../widgets/action_menu.dart';
 import '../settings/chat_settings_sheet.dart';
@@ -58,7 +60,17 @@ class ChatMenuButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = conversation;
     final sharing = app.typingModeFor(c) == TypingMode.preview;
+    final actions = ChatActionsScope.maybeOf(context);
     final entries = [
+      YapMenuAction(label: ChatStrings.searchInChat, icon: Icons.search, onTap: () async {
+        final seq = await showChatSearch(context, app, c);
+        if (seq != null) actions?.scrollToSeq(seq);
+      }),
+      YapMenuAction(label: ChatStrings.sharedMedia, icon: Icons.photo_library_outlined, onTap: () async {
+        final seq = await showSharedMedia(context, app, c);
+        if (seq != null) actions?.scrollToSeq(seq);
+      }),
+      const YapMenuDivider(),
       YapMenuAction(
         label: GroupStrings.shareTyping,
         icon: sharing ? Icons.check_box_outlined : Icons.check_box_outline_blank,

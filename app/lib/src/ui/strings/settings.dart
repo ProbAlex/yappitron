@@ -186,6 +186,12 @@ abstract final class SettingsStrings {
   static const callsHelp = 'Applies to the next call you start or join.';
 
   // ---- account
+  static const myLink = 'My link';
+  static const myLinkQr = 'QR code for my profile link';
+  static const copyLink = 'Copy link';
+  static const shareLink = 'Share link';
+  static const linkCopied = 'Link copied';
+  static const myLinkHelp = 'Share your link so people can find you and send a message request.';
   static const usernameLabel = 'Username';
   static const usernameHelp = 'This is how others find you. It cannot be changed here.';
   static const serverLabel = 'Server';

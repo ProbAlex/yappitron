@@ -6,6 +6,8 @@ import '../state/models.dart';
 import 'auth_layout.dart';
 import 'chat_screen.dart';
 import 'home/chat_list.dart';
+import 'home/compose.dart';
+import 'settings/profile_link.dart';
 import 'link_screen.dart';
 import 'strings/home.dart';
 import 'theme/theme.dart';
@@ -23,8 +25,15 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   String? _selected;
   bool _recoveryDialogOpen = false;
+  String? _invite;
 
   YapApp get app => widget.app;
+
+  @override
+  void initState() {
+    super.initState();
+    _invite = kIsWeb ? inviteUsername(Uri.base) : null;
+  }
 
   bool _isWide(BuildContext context) =>
       ScreenClass.of(context) == ScreenClass.expanded;
@@ -41,6 +50,13 @@ class _HomeScreenState extends State<HomeScreen> {
           WidgetsBinding.instance.addPostFrameCallback((_) async {
             if (mounted) await showRecoveryKeyDialog(context, app, key);
             _recoveryDialogOpen = false;
+          });
+        }
+        final invite = _invite;
+        if (key == null && invite != null) {
+          _invite = null;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) startNewMessage(context, app, initialUsername: invite, onOpened: (c) => _open(c, _isWide(context)));
           });
         }
         final wide = _isWide(context);

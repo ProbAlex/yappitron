@@ -20,7 +20,7 @@ const double _wideBreakpoint = 600;
 /// the sheet was closed without sending. Closing it creates nothing.
 Future<String?> showNewMessageSheet(
   BuildContext context,
-  NewMessageActions actions,
+  NewMessageActions actions, {String? initialUsername}
 ) {
   final size = MediaQuery.sizeOf(context);
   if (size.width >= _wideBreakpoint) {
@@ -36,7 +36,7 @@ Future<String?> showNewMessageSheet(
         child: SizedBox(
           width: _panelWidth,
           height: size.height * 0.84 > 720 ? 720 : size.height * 0.84,
-          child: _NewMessageSheet(actions: actions),
+          child: _NewMessageSheet(actions: actions, initialUsername: initialUsername),
         ),
       ),
     );
@@ -55,14 +55,15 @@ Future<String?> showNewMessageSheet(
       final media = MediaQuery.of(sheetContext);
       return SizedBox(
         height: media.size.height - media.padding.top - YapSpace.sm,
-        child: _NewMessageSheet(actions: actions),
+        child: _NewMessageSheet(actions: actions, initialUsername: initialUsername),
       );
     },
   );
 }
 
 class _NewMessageSheet extends StatefulWidget {
-  const _NewMessageSheet({required this.actions});
+  const _NewMessageSheet({required this.actions, this.initialUsername});
+  final String? initialUsername;
   final NewMessageActions actions;
 
   @override
@@ -84,6 +85,18 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
   final _bodyFocus = FocusNode();
   String _previousTo = _sentinel;
   String _typingToken = '';
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialUsername;
+    if (initial != null) {
+      _setTo(initial);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _commitToken(initial);
+      });
+    }
+  }
 
   void _changed() {
     if (mounted) setState(() {});
