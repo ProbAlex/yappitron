@@ -137,8 +137,7 @@ test('three people in a group: create, accept, talk, see two people typing, rena
 
   // Bob switches to "indicator only" from the chat menu: Alice sees he types, not what.
   await button(bob.page, 'Chat menu').click();
-  await bob.page.getByRole('menuitemcheckbox', { name: /Share what I type/ }).click();
-  await bob.page.keyboard.press('Escape');
+  await button(bob.page, 'Share what I type').click();
   await composer(bob.page).click();
   await bob.page.keyboard.type('secret words', { delay: 40 });
   await expect(alice.page.getByText(`${bob.name} is typing…`).first()).toBeVisible();

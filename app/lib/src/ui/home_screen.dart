@@ -53,9 +53,9 @@ class _HomeScreenState extends State<HomeScreen> {
         // A chat waiting out its undo window is hidden from the list, so its pane is cleared too.
         final pending = app.pendingDelete?.conversationId;
         final selectedId = _selected == pending ? null : _selected;
-        final selected = selectedId == null
-            ? null
-            : app.conversation(selectedId);
+        final candidate = selectedId == null ? null : app.conversation(selectedId);
+        final selected = candidate == null || isChatDeleted(candidate, app.settings.prefOf(candidate.id), blocked: app.blockedUsernames)
+            ? null : candidate;
         return Scaffold(
           body: Row(
             children: [

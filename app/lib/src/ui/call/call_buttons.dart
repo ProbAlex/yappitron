@@ -21,7 +21,7 @@ class CallHeaderActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = conversation;
-    if (!app.callsEnabled || c.stale || c.state != ConversationState.joined) {
+    if (!app.callsEnabled || c.stale || c.state != ConversationState.joined || (!c.isGroup && app.isBlocked(c.peer))) {
       return const SizedBox.shrink();
     }
     return Row(

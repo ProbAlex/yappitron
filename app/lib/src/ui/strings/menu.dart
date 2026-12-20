@@ -22,6 +22,20 @@ abstract final class MenuStrings {
   };
 
   /// Group member rows.
+  static const reply = 'Reply';
+  static const copyText = 'Copy text';
+  static const copyLink = 'Copy link';
+  static const selectText = 'Select text';
+  static const copyImage = 'Copy image';
+  static const saveImage = 'Save image';
+  static const images = 'Images';
+  static const edit = 'Edit';
+  static const seenBy = 'Seen by';
+  static const deleteForMe = 'Delete for me';
+  static const deleteForEveryone = 'Delete for everyone';
+  static const deleteForEveryoneHelp = 'This removes the message from everyone’s chat. Someone may have saved it, taken a screenshot, or used a modified app that keeps it.';
+  static const actionFailed = 'Could not complete this action. Try again.';
+  static const done = 'Done';
   static const message = 'Message';
   static const removeFromGroup = 'Remove from group';
 

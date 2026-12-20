@@ -8,6 +8,8 @@ import '../../state/app_state.dart';
 import '../../state/models.dart';
 import '../../state/settings.dart';
 import '../chat/timer_chip.dart';
+import '../home/chat_actions_ui.dart';
+import '../widgets/action_menu.dart';
 import '../settings/chat_settings_sheet.dart';
 import '../strings/groups.dart';
 import 'group_info_screen.dart';
@@ -45,50 +47,45 @@ class GroupAppBarTitle extends StatelessWidget {
   }
 }
 
-/// The chat menu: "Share what I type" (for every chat), and group info (for groups).
+/// The same actions that the chat list offers, together with the typing and group controls.
 class ChatMenuButton extends StatelessWidget {
-  const ChatMenuButton({super.key, required this.app, required this.conversation});
+  const ChatMenuButton({super.key, required this.app, required this.conversation, this.onDeleted});
   final YapApp app;
   final Conversation conversation;
+  final VoidCallback? onDeleted;
 
   @override
   Widget build(BuildContext context) {
     final c = conversation;
     final sharing = app.typingModeFor(c) == TypingMode.preview;
-    return PopupMenuButton<String>(
-      tooltip: ChatStrings.chatMenuTooltip,
-      icon: const Icon(Icons.more_vert),
-      onSelected: (v) {
-        if (v == 'typing') {
-          app.setTypingMode(c, sharing ? TypingMode.indicator : TypingMode.preview);
-        } else if (v == 'settings') {
-          showChatSettingsSheet(context, app, c);
-        } else if (v == 'info') {
-          Navigator.of(context).push(MaterialPageRoute<void>(
+    final entries = [
+      YapMenuAction(
+        label: GroupStrings.shareTyping,
+        icon: sharing ? Icons.check_box_outlined : Icons.check_box_outline_blank,
+        onTap: () => app.setTypingMode(c, sharing ? TypingMode.indicator : TypingMode.preview),
+      ),
+      if (c.isGroup)
+        YapMenuAction(
+          label: GroupStrings.groupInfo,
+          icon: Icons.group_outlined,
+          onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
             builder: (_) => GroupInfoScreen(
               app: app,
               conversationId: c.id,
               onChatSettings: () => showChatSettingsSheet(context, app, c),
             ),
-          ));
-        }
-      },
-      itemBuilder: (_) => [
-        CheckedPopupMenuItem<String>(
-          value: 'typing',
-          checked: sharing,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(GroupStrings.shareTyping),
-              Text(GroupStrings.shareTypingHelp, style: Theme.of(context).textTheme.labelSmall),
-            ],
-          ),
+          )),
         ),
-        const PopupMenuItem<String>(value: 'settings', child: Text(GroupStrings.chatSettings)),
-        if (c.isGroup) const PopupMenuItem<String>(value: 'info', child: Text(GroupStrings.groupInfo)),
-      ],
+      const YapMenuDivider(),
+      ...chatActions(context, app, c, onDeleted: onDeleted).menu,
+    ];
+    return IconButton(
+      tooltip: ChatStrings.chatMenuTooltip,
+      icon: const Icon(Icons.more_vert),
+      onPressed: () {
+        final box = context.findRenderObject() as RenderBox;
+        showYapActionMenu(context, entries: entries, anchor: box.localToGlobal(Offset.zero) & box.size);
+      },
     );
   }
 }

@@ -53,11 +53,12 @@ Future<void> openLink(BuildContext context, Uri url, {bool confirm = true}) asyn
 /// Message text with its links made tappable. The domain of each link is bold, so a long path
 /// does not hide where it goes.
 class LinkText extends StatefulWidget {
-  const LinkText(this.text, {super.key, this.confirmLinks = true, this.onAccent = false});
+  const LinkText(this.text, {super.key, this.confirmLinks = true, this.onAccent = false, this.selectable = true});
   final String text;
 
   /// On one of my own bubbles (deep accent): links take the bubble's text colour, underlined.
   final bool onAccent;
+  final bool selectable;
 
   /// Off: a tapped link opens without the confirmation.
   final bool confirmLinks;
@@ -86,17 +87,18 @@ class _LinkTextState extends State<LinkText> {
   Widget build(BuildContext context) {
     _disposeRecognizers();
     final parts = splitLinks(widget.text);
-    if (parts.every((p) => !p.isLink)) return SelectableText(widget.text);
+    if (parts.every((p) => !p.isLink)) {
+      return widget.selectable ? SelectableText(widget.text) : Text(widget.text);
+    }
     final linkColor = widget.onAccent ? context.yap.onBubbleMine : Theme.of(context).colorScheme.primary;
     final linkStyle = TextStyle(color: linkColor, decoration: TextDecoration.underline, decorationColor: linkColor);
-    return SelectableText.rich(
-      TextSpan(
+    final span = TextSpan(
         children: [
           for (final p in parts)
             if (p.url == null) TextSpan(text: p.text) else _linkSpan(p, linkStyle),
         ],
-      ),
     );
+    return widget.selectable ? SelectableText.rich(span) : Text.rich(span);
   }
 
   TextSpan _linkSpan(TextPart p, TextStyle style) {
@@ -126,9 +128,10 @@ class _LinkTextState extends State<LinkText> {
 /// A card under a message summarising a link, with its picture on top. Built by the sender.
 /// Tap opens the link (after asking); long press copies it.
 class LinkCard extends StatelessWidget {
-  const LinkCard({super.key, required this.host, required this.preview, required this.width});
+  const LinkCard({super.key, required this.host, required this.preview, required this.width, this.copyOnLongPress = true});
   final MediaHost host;
   final LinkPreview preview;
+  final bool copyOnLongPress;
 
   /// Width of the card (the same width media take in the column).
   final double width;
@@ -145,7 +148,7 @@ class LinkCard extends StatelessWidget {
       container: true,
       link: uri != null,
       label: MediaStrings.linkPreview(p.title ?? site),
-      hint: MediaStrings.copyLinkHint,
+      hint: copyOnLongPress ? MediaStrings.copyLinkHint : null,
       child: SizedBox(
         width: width,
         child: DecoratedBox(
@@ -158,7 +161,7 @@ class LinkCard extends StatelessWidget {
             borderRadius: radius,
             child: InkWell(
               onTap: uri == null ? null : () => openLink(context, uri, confirm: host.confirmLinks),
-              onLongPress: () {
+              onLongPress: !copyOnLongPress ? null : () {
                 Clipboard.setData(ClipboardData(text: p.url));
                 ScaffoldMessenger.maybeOf(context)
                     ?.showSnackBar(const SnackBar(content: Text(MediaStrings.linkCopied)));

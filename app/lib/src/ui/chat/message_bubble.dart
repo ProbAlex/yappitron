@@ -19,6 +19,8 @@ import '../strings/groups.dart';
 import '../theme/bubble_cluster.dart';
 import '../theme/theme.dart';
 import '../theme/widgets.dart';
+import '../widgets/action_menu.dart';
+import 'message_menu.dart';
 import 'chat_controller.dart';
 import 'chat_timeline.dart';
 
@@ -59,7 +61,11 @@ class MessageRow extends StatelessWidget {
     final mine = m.mine;
     final group = conversation.isGroup;
     final gap = BubbleCluster.gapBefore(entry.position);
-    final body = _body(context);
+    final body = YapMenuTarget(
+      entries: messageMenu(context, app, conversation, m),
+      showMoreButton: ScreenClass.of(context) == ScreenClass.expanded,
+      child: _body(context),
+    );
 
     final row = Row(
       crossAxisAlignment: CrossAxisAlignment.end,
@@ -205,6 +211,7 @@ class MessageRow extends StatelessWidget {
                         m.text,
                         confirmLinks: host.confirmLinks,
                         onAccent: mine,
+                        selectable: false,
                       ),
                       if (meta)
                         _Meta(
@@ -235,7 +242,7 @@ class MessageRow extends StatelessWidget {
                 top: YapSpace.xs,
                 bottom: YapSpace.xxs,
               ),
-              child: LinkCard(host: host, preview: p, width: media),
+              child: LinkCard(host: host, preview: p, width: media, copyOnLongPress: false),
             ),
           ),
         if (reactions.isNotEmpty)
@@ -564,6 +571,7 @@ class _ReactionChip extends StatelessWidget {
       button: true,
       selected: mine,
       label: '$emoji, $count${mine ? ', yours' : ''}',
+      onTap: () => ChatActionsScope.maybeOf(context)?.react(message, emoji),
       child: ExcludeSemantics(
         child: InkWell(
           customBorder: const StadiumBorder(),

@@ -81,6 +81,13 @@ class YapMenuSubmenu extends YapMenuEntry {
   final List<YapMenuEntry> entries;
 }
 
+/// A reaction picker whose choices close the menu just like the other actions.
+class YapMenuReactions extends YapMenuEntry {
+  const YapMenuReactions({this.selected, required this.onPick});
+  final String? selected;
+  final ValueChanged<String> onPick;
+}
+
 /// The reactions offered on a message. Chosen with a tap; [selected] is drawn filled.
 class YapReactionBar extends StatelessWidget {
   const YapReactionBar({super.key, this.emojis = defaultEmojis, this.selected, required this.onPick});
@@ -96,14 +103,15 @@ class YapReactionBar extends StatelessWidget {
     final c = context.yap;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: YapSpace.sm, vertical: YapSpace.xs),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      child: Wrap(
+        alignment: WrapAlignment.spaceEvenly,
         children: [
           for (final e in emojis)
             Semantics(
               button: true,
               selected: e == selected,
               label: MenuStrings.reactWith(e),
+              onTap: () => onPick(e),
               excludeSemantics: true,
               child: InkResponse(
                 onTap: () => onPick(e),
@@ -318,6 +326,10 @@ Iterable<YapMenuAction> _flatten(List<YapMenuEntry> entries) sync* {
         yield e;
       case YapMenuSubmenu():
         yield* _flatten(e.entries);
+      case YapMenuReactions():
+        for (final emoji in YapReactionBar.defaultEmojis) {
+          yield YapMenuAction(label: MenuStrings.reactWith(emoji), icon: Icons.emoji_emotions_outlined, onTap: () => e.onPick(emoji));
+        }
       case YapMenuDivider() || YapMenuHeader():
         break;
     }
@@ -595,6 +607,8 @@ class _MenuPanelState extends State<_MenuPanel> {
           );
         case YapMenuHeader():
           rows.add(e.child);
+        case YapMenuReactions():
+          rows.add(YapReactionBar(selected: e.selected, onPick: (emoji) => _choose(() => e.onPick(emoji))));
       }
     }
 

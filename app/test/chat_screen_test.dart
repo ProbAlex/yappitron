@@ -19,6 +19,7 @@ import 'package:yappitron/src/ui/chat/composer.dart';
 import 'package:yappitron/src/ui/chat/message_bubble.dart';
 import 'package:yappitron/src/ui/chat_screen.dart';
 import 'package:yappitron/src/ui/strings/chat.dart';
+import 'package:yappitron/src/ui/strings/menu.dart';
 import 'package:yappitron/src/ui/theme/bubble_cluster.dart';
 import 'package:yappitron/src/ui/theme/ghost_bubble.dart';
 import 'package:yappitron/src/ui/theme/widgets.dart';
@@ -418,6 +419,21 @@ void main() {
       sem.dispose();
     },
   );
+
+  testWidgets('long press on a message opens its actions and Reply quotes the message', (tester) async {
+    final c = _chat(messages: [_msg(1, text: 'meet for lunch?')]);
+    final sem = await _show(tester, phone, ChatScreen(app: _appWith(c), conversationId: c.id));
+    await tester.longPress(find.text('meet for lunch?'));
+    await tester.pumpAndSettle();
+    expect(find.text(MenuStrings.reply), findsOneWidget);
+    expect(find.text(MenuStrings.copyText), findsOneWidget);
+    expect(find.text(MenuStrings.deleteForMe), findsOneWidget);
+    expect(find.text(MenuStrings.deleteForEveryone), findsNothing);
+    await tester.tap(find.text(MenuStrings.reply));
+    await tester.pumpAndSettle();
+    expect(find.text(ChatStrings.replyingTo('bob')), findsOneWidget);
+    sem.dispose();
+  });
 
   testWidgets('the reply bar and the edit bar, with their cancel buttons', (
     tester,

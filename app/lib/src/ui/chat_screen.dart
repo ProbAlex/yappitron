@@ -16,6 +16,8 @@ import 'chat/chat_timeline.dart';
 import 'chat/composer.dart';
 import 'chat/message_list.dart';
 import 'groups/group_chrome.dart';
+import 'home/chat_actions_ui.dart';
+import 'strings/chat_actions.dart';
 import 'media/links.dart';
 import 'strings/groups.dart';
 import 'strings/chat.dart';
@@ -324,7 +326,8 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
       dayLabel: _dayLabel,
     );
 
-    final enabled = c.state == ConversationState.joined && !c.stale;
+    final blocked = !c.isGroup && app.isBlocked(c.peer);
+    final enabled = c.state == ConversationState.joined && !c.stale && !blocked;
     final hasRows = entries.isNotEmpty;
     // The server says there are messages but none are held here yet: the history is loading.
     final loading = !hasRows && c.lastSeq > 0;
@@ -386,7 +389,14 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
                 ],
               ),
             ),
-            if (c.state == ConversationState.invited)
+            if (blocked)
+              Row(
+                children: [
+                  Expanded(child: NoticeBar(text: ChatActionStrings.blockedNotice(c.peer))),
+                  TextButton(onPressed: () => unblockFromChat(context, app, c), child: const Text(ChatActionStrings.unblock)),
+                ],
+              )
+            else if (c.state == ConversationState.invited)
               c.isGroup
                   ? GroupInviteBanner(app: app, conversation: c)
                   : RequestBar(app: app, conversation: c),
@@ -416,7 +426,7 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
               controller: _text,
               focus: _focus,
               enabled: enabled,
-              hint: c.stale
+              hint: c.stale || blocked
                   ? ChatStrings.readOnlyHint
                   : c.state == ConversationState.invited
                   ? ChatStrings.acceptToReply

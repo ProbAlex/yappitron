@@ -144,8 +144,13 @@ class ChatHeader extends StatelessWidget {
                     : identity,
               ),
               CallHeaderActions(app: app, conversation: c),
-              ChatMenuButton(app: app, conversation: c),
-              // TODO(menu): the new action menu (V3 section 4.3: long-press and "..." actions) goes here.
+              ChatMenuButton(
+                app: app,
+                conversation: c,
+                onDeleted: embedded ? null : () {
+                  if (context.mounted) Navigator.of(context).maybePop();
+                },
+              ),
             ],
           ),
         ),

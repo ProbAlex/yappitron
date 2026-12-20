@@ -32,7 +32,7 @@ typedef ChatActionSet = ({List<YapMenuAction> swipeStart, List<YapMenuAction> sw
 
 /// The actions for a chat. Groups get "Leave group" in place of "Delete chat". A direct chat gets
 /// Block, or Unblock when the person is already blocked.
-ChatActionSet chatActions(BuildContext context, YapApp app, Conversation c) {
+ChatActionSet chatActions(BuildContext context, YapApp app, Conversation c, {VoidCallback? onDeleted}) {
   final pinned = app.settings.prefOf(c.id).isPinned;
   final unread = isUnreadChat(c, app.settings);
   final muted = app.isMuted(c.id);
@@ -60,7 +60,10 @@ ChatActionSet chatActions(BuildContext context, YapApp app, Conversation c) {
     label: c.isGroup ? ChatActionStrings.leaveGroup : ChatActionStrings.deleteChat,
     icon: c.isGroup ? Icons.logout : Icons.delete_outline,
     destructive: true,
-    onTap: () => confirmAndDeleteChat(context, app, c),
+    onTap: () async {
+      await confirmAndDeleteChat(context, app, c);
+      if (app.pendingDelete?.conversationId == c.id) onDeleted?.call();
+    },
   );
   final blocked = !c.isGroup && app.isBlocked(c.peer);
   final YapMenuAction? block = c.isGroup
@@ -75,7 +78,10 @@ ChatActionSet chatActions(BuildContext context, YapApp app, Conversation c) {
           label: ChatActionStrings.blockAction,
           icon: Icons.block,
           destructive: true,
-          onTap: () => confirmAndBlock(context, app, c),
+          onTap: () async {
+            await confirmAndBlock(context, app, c);
+            if (app.pendingDelete?.conversationId == c.id) onDeleted?.call();
+          },
         );
   // The swipe panel is narrow, so its delete says just "Delete" (or "Leave" for a group).
   final swipeDelete = YapMenuAction(
