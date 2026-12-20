@@ -1,0 +1,261 @@
+part of 'app_state.dart';
+
+// Push notifications for this device: registration with the server, the mute map, and the
+// tap that opens a chat. The server side and the rules are in docs/PUSH.md and docs/V3_PLAN.md
+// 10.4 and 10.5. Nothing here reads a message.
+//
+// Flow: the settings switch calls enablePush (a tap, so the browser may ask for permission). After
+// every sign-in the device registers again when it is on here, because sign-out removed its row.
+// Mute changes and the show-sender switch re-send the device's row (debounced).
+
+/// The server's answer to GET /api/v1/push/config.
+class PushServerConfig {
+  const PushServerConfig({this.webVapid, this.fcm = false});
+
+  /// The VAPID public key for browsers, or null when Web Push is off on this server.
+  final String? webVapid;
+
+  /// Native push through FCM is on on this server.
+  final bool fcm;
+
+  factory PushServerConfig.fromJson(Map<String, dynamic> j) {
+    final web = j['web'];
+    final vapid = web is Map ? web['vapid_public'] : null;
+    return PushServerConfig(webVapid: vapid is String && vapid.isNotEmpty ? vapid : null, fcm: j['fcm'] == true);
+  }
+}
+
+/// What the settings row shows.
+enum PushStatus { hidden, notSetUp, blocked, on, off }
+
+/// The outcome of turning push on or off.
+enum PushResult { on, off, blocked, declined, unavailable, failed }
+
+/// The state behind the push functions below. One per [YapApp]. Tests replace [registrar].
+class PushState {
+  PushRegistrar registrar = createPushRegistrar();
+
+  /// Loaded from the server at sign-in and when the settings page opens.
+  PushServerConfig? config;
+  bool configLoaded = false;
+
+  /// Last known permission from the platform (refreshed by pushRefresh).
+  PushPermission permission = PushPermission.prompt;
+
+  /// A chat to open because a notification was tapped. The UI takes it (ui/push_open.dart).
+  final ValueNotifier<String?> pendingOpen = ValueNotifier<String?>(null);
+
+  bool _listening = false;
+  StreamSubscription<String>? _openSub;
+  StreamSubscription<PushRegistration>? _refreshSub;
+  StreamSubscription<void>? _muteSub;
+  Timer? _muteTimer;
+  Timer? _subscriptionTimer;
+  Timer? _expiryTimer;
+  bool? _lastShowSender;
+  void Function()? _settingsListener;
+
+  /// The longest a timer may wait: browsers cap a timer at about 24 days, so longer mutes are
+  /// re-checked every few hours instead.
+  static const _maxWait = Duration(hours: 6);
+
+  void _cancelTimers() {
+    _muteTimer?.cancel();
+    _subscriptionTimer?.cancel();
+    _expiryTimer?.cancel();
+  }
+
+  void dispose() {
+    _cancelTimers();
+    _openSub?.cancel();
+    _refreshSub?.cancel();
+    _muteSub?.cancel();
+    pendingOpen.dispose();
+  }
+}
+
+extension PushActions on YapApp {
+  /// The platform can take pushes here (desktop browser, or a configured phone app). The settings
+  /// row is shown only then.
+  bool get pushSupportedHere => push.registrar.supported;
+
+  /// The platform can push and the server has it switched on for this platform.
+  bool get pushAvailable {
+    final c = push.config;
+    if (c == null || !pushSupportedHere) return false;
+    return kIsWeb ? c.webVapid != null : c.fcm;
+  }
+
+  PushStatus get pushStatus {
+    if (!pushSupportedHere) return PushStatus.hidden;
+    if (!push.configLoaded) return PushStatus.off;
+    if (!pushAvailable) return PushStatus.notSetUp;
+    if (push.permission == PushPermission.denied) return PushStatus.blocked;
+    return device.pushOnHere ? PushStatus.on : PushStatus.off;
+  }
+
+  /// Reads the platform permission again (the person may have changed it in the browser). No network.
+  Future<void> pushRefreshPermission() async {
+    push.permission = await push.registrar.permission();
+    notifyListeners();
+  }
+
+  /// Loads the server config and the platform permission. Called at sign-in and by the settings page.
+  Future<void> pushRefresh() async {
+    push.permission = await push.registrar.permission();
+    try {
+      push.config = PushServerConfig.fromJson(await api.pushConfig());
+    } on ApiException {
+      push.config = null;
+    }
+    push.configLoaded = true;
+    notifyListeners();
+  }
+
+  /// The settings switch turned on. Must be called straight from the tap: the browser asks for
+  /// permission only while the tap is fresh, so nothing awaits before the subscribe.
+  Future<PushResult> enablePush() async {
+    if (!pushAvailable) return PushResult.unavailable;
+    final reg = await push.registrar.subscribe(PushConfig(vapidPublic: push.config!.webVapid));
+    if (reg == null) {
+      push.permission = await push.registrar.permission();
+      notifyListeners();
+      return push.permission == PushPermission.denied ? PushResult.blocked : PushResult.declined;
+    }
+    push.permission = PushPermission.granted;
+    if (!await _putRegistration(reg)) {
+      notifyListeners();
+      return PushResult.failed;
+    }
+    await device.setPushOnHere(true);
+    await updateSettings((s) => s.notifyDesktop = true);
+    _startPushListeners();
+    return PushResult.on;
+  }
+
+  /// The settings switch turned off: drop the platform subscription, then the server row. A
+  /// subscription the platform dropped is also removed by the server on its next failed push, so
+  /// a failed DELETE here is not a leak.
+  Future<PushResult> disablePush() async {
+    try {
+      await push.registrar.unsubscribe();
+    } catch (_) {
+      // The platform could not confirm; the server removes a dead endpoint when a push fails.
+    }
+    try {
+      await api.deletePushSubscription();
+    } on ApiException {
+      // Offline: see above.
+    }
+    await device.setPushOnHere(false);
+    await updateSettings((s) => s.notifyDesktop = false);
+    push._cancelTimers();
+    notifyListeners();
+    return PushResult.off;
+  }
+
+  /// Called when a session becomes active: start the listeners, then register this device again if
+  /// it is on here (its row was removed at sign-out, or the browser may have a new subscription).
+  Future<void> pushOnSignedIn() async {
+    _startPushListeners();
+    await pushRefresh();
+    await _resendRegistration();
+  }
+
+  /// Sign-out: remove this device's server row. The browser keeps its subscription, and the
+  /// next sign-in on this device registers again.
+  Future<void> pushOnSignOut() async {
+    push._cancelTimers();
+    if (!device.pushOnHere) return;
+    try {
+      await api.deletePushSubscription();
+    } on ApiException {
+      // Offline at sign-out: the row stays until the next push to it fails, or the next sign-in.
+    }
+  }
+
+  Future<void> _resendRegistration() async {
+    if (!device.pushOnHere || username == null || !pushAvailable) return;
+    push.permission = await push.registrar.permission();
+    if (push.permission != PushPermission.granted) {
+      notifyListeners();
+      return;
+    }
+    final reg = await push.registrar.subscribe(PushConfig(vapidPublic: push.config!.webVapid));
+    if (reg != null) await _putRegistration(reg);
+  }
+
+  Future<bool> _putRegistration(PushRegistration reg) async {
+    try {
+      await api.putPushSubscription(
+        pushSubscriptionBody(reg, showSender: settings.notifyShowSender, muted: pushMuteMap()),
+      );
+      return true;
+    } on ApiException {
+      return false;
+    }
+  }
+
+  /// Listeners for mutes, token refresh, notification taps and the show-sender switch. Attached
+  /// once per app.
+  void _startPushListeners() {
+    if (push._listening) return;
+    push._listening = true;
+    push._muteSub = pushMuteChanged.listen((_) => _schedulePushMuted());
+    push._openSub = push.registrar.onOpenChat.listen((id) => push.pendingOpen.value = id);
+    push._refreshSub = push.registrar.onRefresh.listen((reg) {
+      if (device.pushOnHere && username != null) unawaited(_putRegistration(reg));
+    });
+    push._lastShowSender = settings.notifyShowSender;
+    push._settingsListener = _pushSettingsChanged;
+    addListener(push._settingsListener!);
+    _scheduleExpiry();
+  }
+
+  /// Sent whenever the show-sender switch changes, from this device or (through a sync) another one.
+  void _pushSettingsChanged() {
+    final now = settings.notifyShowSender;
+    if (now == push._lastShowSender) return;
+    push._lastShowSender = now;
+    if (device.pushOnHere && username != null) _scheduleSubscription();
+  }
+
+  void _scheduleSubscription() {
+    push._subscriptionTimer?.cancel();
+    push._subscriptionTimer = Timer(const Duration(milliseconds: 500), () => unawaited(_resendRegistration()));
+  }
+
+  /// Sends the mute map, 500 ms after the last change. Also re-arms the expiry timer.
+  void _schedulePushMuted() {
+    push._muteTimer?.cancel();
+    push._muteTimer = Timer(const Duration(milliseconds: 500), () => unawaited(_sendPushMuted()));
+    _scheduleExpiry();
+  }
+
+  Future<void> _sendPushMuted() async {
+    if (!device.pushOnHere || username == null) return;
+    try {
+      await api.putPushMuted(pushMuteMap());
+    } on ApiException {
+      // Offline: the next mute change or sign-in sends it again.
+    }
+  }
+
+  /// Wakes up when the next timed mute ends, so the server stops holding it.
+  void _scheduleExpiry() {
+    push._expiryTimer?.cancel();
+    int? next;
+    for (final until in pushMuteMap().values) {
+      if (until >= 0 && (next == null || until < next)) next = until;
+    }
+    if (next == null) return;
+    var wait = Duration(milliseconds: next - clock().millisecondsSinceEpoch + 50);
+    if (wait < Duration.zero) {
+      wait = Duration.zero;
+    }
+    if (wait > PushState._maxWait) {
+      wait = PushState._maxWait;
+    }
+    push._expiryTimer = Timer(wait, _schedulePushMuted);
+  }
+}

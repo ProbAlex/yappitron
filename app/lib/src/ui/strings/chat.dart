@@ -45,4 +45,37 @@ abstract final class ChatStrings {
   static const emptyEdit = 'A message cannot be empty.';
   static const pickOneEmoji = 'Pick one emoji.';
   static const tooLong = 'That message is too long (4000 characters at most).';
+
+  // ----- the screen's header and day chips -----
+  static const back = 'Back';
+  static const typingNow = 'typing…';
+  static const today = 'Today';
+  static const yesterday = 'Yesterday';
+  static const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  static String newMessages(int n) => n == 1 ? '1 new message' : '$n new messages';
+  static const jumpToLatest = 'Jump to latest';
+
+  // ----- empty, loading and request states -----
+  static const emptyChat = "Say hello. They'll see you typing.";
+  static const emptyGroupChat = 'No messages yet. Say hello.';
+  static String requestSummary(String peer) => '$peer wants to chat with you.';
+  static const requestHelp = "They can't see when you read messages, and live typing stays off until you accept.";
+  static const block = 'Block';
+  static String blockTitle(String peer) => 'Block $peer?';
+  static const blockBody =
+      "They won't be told. They can't message you or add you to groups, and a request they sent is declined.";
+  static const blockDone = 'Blocked';
+
+  // ----- composer: reply, edit, undo and failed sends -----
+  static String replyingTo(String name) => 'Replying to $name';
+  static const replyingToYou = 'Replying to yourself';
+  static const cancelReply = 'Cancel reply';
+  static const editingMessage = 'Editing message';
+  static const cancelEdit = 'Cancel edit';
+  static const photo = 'Photo';
+  static const sentToast = 'Sent';
+  static const undo = 'Undo';
+  static const notSent = 'Not sent. Tap to try again.';
+  static const retry = 'Retry';
+  static const sending = 'Sending';
 }

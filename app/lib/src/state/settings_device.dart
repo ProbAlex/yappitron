@@ -193,12 +193,17 @@ class DeviceSettings extends ChangeNotifier {
   static const _kDlVideos = 'device.dlVideos';
   static const _kDlFilesMb = 'device.dlFilesMb';
   static const _kDlImported = 'device.dlImported';
+  static const _kPush = 'device.push';
 
   /// Whether a PIN is set (cached, so the lock can be drawn without waiting for storage).
   bool hasPin = false;
   LockTimeout lockTimeout = LockTimeout.immediately;
   bool hideInSwitcher = true;
   bool blockScreenshots = false;
+
+  /// Push notifications are on for this device (its browser or app). Each account's server copy is
+  /// separate; see app_state_push.dart.
+  bool pushOnHere = false;
 
   /// Photos load by themselves (up to [kAutoLoadImageBytes]).
   bool autoDownloadImages = true;
@@ -222,12 +227,19 @@ class DeviceSettings extends ChangeNotifier {
     lockTimeout = LockTimeout.values.where((e) => e.name == t).firstOrNull ?? LockTimeout.immediately;
     hideInSwitcher = (await _store.getString(_kHide)) != '0';
     blockScreenshots = (await _store.getString(_kNoCapture)) == '1';
+    pushOnHere = (await _store.getString(_kPush)) == '1';
     autoDownloadImages = (await _store.getString(_kDlImages)) != '0';
     autoDownloadVideos = (await _store.getString(_kDlVideos)) == '1';
     autoDownloadFilesMaxMb = int.tryParse(await _store.getString(_kDlFilesMb) ?? '') ?? 10;
     notifyListeners();
     // Only when on: the window is plain by default, and no platform call is needed for that.
     if (blockScreenshots) await applyScreenPrivacy(true);
+  }
+
+  Future<void> setPushOnHere(bool on) async {
+    pushOnHere = on;
+    notifyListeners();
+    await _store.putString(_kPush, on ? '1' : '0');
   }
 
   Future<void> setLockTimeout(LockTimeout v) async {

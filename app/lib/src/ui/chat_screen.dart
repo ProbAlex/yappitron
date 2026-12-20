@@ -1,24 +1,25 @@
-import 'package:flutter/services.dart';
+// One conversation: the header over the messages, the banners, the composer, and the state that
+// ties them (reply, edit, a message that failed to send, the Sent / Undo pill, the jump to the
+// latest). The screen is the chat's [ChatActions]; see ui/chat/ for the parts.
+
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
-import '../api/api_client.dart';
 import '../state/app_state.dart';
 import '../state/models.dart';
-import 'attachments.dart';
-import 'call/call_buttons.dart';
-import 'chat/timer_chip.dart';
-import 'format.dart';
+import 'chat/chat_banners.dart';
+import 'chat/chat_controller.dart';
+import 'chat/chat_header.dart';
+import 'chat/chat_timeline.dart';
+import 'chat/composer.dart';
+import 'chat/message_list.dart';
 import 'groups/group_chrome.dart';
-import 'groups/group_messages.dart';
-import 'groups/group_text.dart';
-import 'home_screen.dart' show isTouchPlatform;
-import 'media/layout.dart';
 import 'media/links.dart';
-import 'strings/media.dart';
-import 'receipts/receipt_ticks.dart';
-import 'receipts/seen_by.dart';
-import 'strings/chat.dart';
 import 'strings/groups.dart';
+import 'strings/chat.dart';
+import 'theme/glass_bar.dart';
 import 'theme/theme.dart';
 import 'theme/widgets.dart';
 
@@ -39,20 +40,72 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+/// How far up the list the person may scroll before the jump-to-latest button appears.
+const double _jumpThreshold = 240;
+
+/// How long the "Sent / Undo" pill stays up.
+const Duration _undoFor = Duration(seconds: 5);
+
+class _ChatScreenState extends State<ChatScreen> implements ChatActions {
   final _text = TextEditingController();
   final _scroll = ScrollController();
   final _focus = FocusNode();
-  String? _error;
+  final _listKey = GlobalKey<ChatMessageListState>();
+  final _headerKey = GlobalKey();
 
   YapApp get app => widget.app;
+
+  // Unread divider: worked out when the chat opens, before it is marked read.
+  int? _firstUnread;
+  int _unreadAtOpen = 0;
+
+  // Animation: rows that arrive after the chat opened, each shown once.
+  int _openMaxSeq = 0;
+  final Set<int> _seenSeqs = {};
+  Set<String> _typingBefore = const {};
+
+  // Reply and edit.
+  ChatMessage? _replyTo;
+  ChatMessage? _editing;
+  String? _draftBeforeEdit;
+
+  // Highlight after a jump to a quoted message.
+  int? _highlightSeq;
+  Timer? _highlightTimer;
+
+  // Messages that did not send, kept for Retry.
+  final List<FailedEntry> _failed = [];
+  final Map<int, int?> _failedReply = {};
+  int _failedId = 0;
+
+  // The Sent / Undo pill.
+  int? _undoSeq;
+  Timer? _undoTimer;
+
+  // Jump to latest.
+  final _showJump = ValueNotifier<bool>(false);
+  int _seqWhenLeft = 0;
+
+  double _headerHeight = 0;
 
   @override
   void initState() {
     super.initState();
     app.openConversationId = widget.conversationId;
     final c = app.conversation(widget.conversationId);
-    if (c != null) app.markRead(c);
+    if (c != null) {
+      final visible = visibleMessages(c.messages, app.isHiddenFromBlocked);
+      _unreadAtOpen = c.unread;
+      _firstUnread = firstUnreadSeq(visible, c.unread);
+      _openMaxSeq = c.messages.isEmpty ? 0 : c.messages.last.seq;
+      _seenSeqs.addAll(c.messages.map((m) => m.seq));
+      app.markRead(c);
+    }
+    _scroll.addListener(_onScroll);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _firstUnread == null) return;
+      _listKey.currentState?.reveal('unread', alignment: 0.15);
+    });
   }
 
   @override
@@ -60,41 +113,152 @@ class _ChatScreenState extends State<ChatScreen> {
     if (app.openConversationId == widget.conversationId) {
       app.openConversationId = null;
     }
+    _highlightTimer?.cancel();
+    _undoTimer?.cancel();
+    _scroll.removeListener(_onScroll);
+    _showJump.dispose();
     _text.dispose();
     _scroll.dispose();
     _focus.dispose();
     super.dispose();
   }
 
-  Future<void> _send(Conversation c) async {
-    final text = _text.text;
-    if (text.trim().isEmpty) return;
-    _text.clear();
-    try {
-      await app.send(c, text);
-      setState(() => _error = null);
-    } on ApiException catch (e) {
-      _text.text = text; // give the message back so nothing is lost
-      setState(() => _error = e.message);
+  void _onScroll() {
+    final away = _scroll.hasClients && _scroll.offset > _jumpThreshold;
+    if (away == _showJump.value) return;
+    if (away) {
+      final c = app.conversation(widget.conversationId);
+      _seqWhenLeft = c == null || c.messages.isEmpty ? 0 : c.messages.last.seq;
     }
+    _showJump.value = away;
+  }
+
+  void _jumpToLatest() {
+    _scroll.animateTo(
+      0,
+      duration: YapMotion.duration(context, YapMotion.medium),
+      curve: YapMotion.standard,
+    );
+  }
+
+  // ------------------------------------------------------------ ChatActions
+
+  @override
+  void startReply(ChatMessage m) {
+    setState(() {
+      _replyTo = m;
+    });
     _focus.requestFocus();
   }
 
-  Future<void> _attach(Conversation c, AttachKind kind) async {
+  @override
+  void startEdit(ChatMessage m) {
+    if (!app.canEdit(m)) {
+      _toast(ChatStrings.editClosed);
+      return;
+    }
+    setState(() {
+      _draftBeforeEdit ??= _text.text;
+      _editing = m;
+      _replyTo = null;
+      _text.text = m.text;
+      _text.selection = TextSelection.collapsed(offset: m.text.length);
+    });
+    _focus.requestFocus();
+  }
+
+  @override
+  void scrollToSeq(int seq) {
+    _listKey.currentState?.scrollToSeq(seq);
+    _highlightTimer?.cancel();
+    setState(() => _highlightSeq = seq);
+    _highlightTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (mounted) setState(() => _highlightSeq = null);
+    });
+  }
+
+  @override
+  void react(ChatMessage m, String emoji) {
+    final c = app.conversation(widget.conversationId);
+    if (c == null) return;
+    final next = nextReaction(m, emoji, app.username);
+    app.setReaction(c.id, m.seq, next).catchError((Object e) {
+      if (e is MessageActionException) _toast(e.message);
+    });
+  }
+
+  // ------------------------------------------------------------ helpers
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _cancelEdit() {
+    final draft = _draftBeforeEdit ?? '';
+    setState(() {
+      _editing = null;
+      _draftBeforeEdit = null;
+      _text.text = draft;
+      _text.selection = TextSelection.collapsed(offset: draft.length);
+    });
+    final c = app.conversation(widget.conversationId);
+    if (c != null) app.onDraftChanged(c, draft);
+  }
+
+  void _onFailed(String text, int? replyToSeq) {
+    final id = ++_failedId;
+    setState(() {
+      _failed.add(FailedEntry(id, text));
+      _failedReply[id] = replyToSeq;
+    });
+  }
+
+  Future<void> _retry(Conversation c, FailedEntry f) async {
+    final reply = _failedReply[f.id];
+    setState(() => _failed.removeWhere((e) => e.id == f.id));
     try {
-      final files = await pickOutgoingFiles(kind);
-      if (files.isEmpty || !mounted) return;
-      final caption = await confirmSend(context, files, c.peer, _text.text);
-      if (caption == null) return;
-      if (caption.trim() == _text.text.trim()) _text.clear();
-      await app.sendFiles(c, files, caption: caption);
-      if (mounted) setState(() => _error = null);
-    } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    } catch (_) {
-      if (mounted) setState(() => _error = ChatStrings.couldNotSendFile);
+      await app.sendMessage(c, f.text, replyToSeq: reply);
+      _failedReply.remove(f.id);
+    } on Exception {
+      if (!mounted) return;
+      setState(() => _failed.add(f));
     }
   }
+
+  void _onSentUndoable(int seq) {
+    _undoTimer?.cancel();
+    setState(() => _undoSeq = seq);
+    _undoTimer = Timer(_undoFor, () {
+      if (mounted) setState(() => _undoSeq = null);
+    });
+  }
+
+  Future<void> _undo(Conversation c) async {
+    final seq = _undoSeq;
+    if (seq == null) return;
+    _undoTimer?.cancel();
+    setState(() => _undoSeq = null);
+    try {
+      await app.undoSend(c.id, seq);
+    } on MessageActionException catch (e) {
+      _toast(e.message);
+    }
+  }
+
+  String _dayLabel(DateTime day) => dayLabelFor(day, DateTime.now());
+
+  void _measureHeader() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final h = _headerKey.currentContext?.size?.height;
+      if (!mounted || h == null || h == _headerHeight) return;
+      setState(() => _headerHeight = h);
+    });
+  }
+
+  // ------------------------------------------------------------ build
 
   @override
   Widget build(BuildContext context) {
@@ -114,398 +278,240 @@ class _ChatScreenState extends State<ChatScreen> {
         if (app.openConversationId == c.id && c.unread > 0) {
           WidgetsBinding.instance.addPostFrameCallback((_) => app.markRead(c));
         }
-        return Scaffold(
-          appBar: AppBar(
-            automaticallyImplyLeading: !widget.embedded,
-            title: c.isGroup
-                ? GroupAppBarTitle(app: app, conversation: c)
-                : ChatTimerTitle(name: c.peer, seconds: app.timerSecondsFor(c)),
-            actions: [
-              CallHeaderActions(app: app, conversation: c),
-              ChatMenuButton(app: app, conversation: c),
-            ],
-          ),
-          body: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: YapLayout.maxChatWidth,
-              ),
-              child: Column(
+        final body = _body(context, c);
+        return Scaffold(body: body);
+      },
+    );
+  }
+
+  Widget _body(BuildContext context, Conversation c) {
+    final visible = visibleMessages(c.messages, app.isHiddenFromBlocked);
+    final typers = [
+      for (final t in c.typers.values)
+        if (!app.blockedUsernames.contains(t.sender)) t,
+    ];
+    final typerEntries = [
+      for (final t in typers)
+        TyperEntry(
+          name: t.sender,
+          text: t.text,
+          indicator: t.indicator,
+          showName: c.isGroup,
+        ),
+    ];
+
+    // Who was typing before this build, so the message that replaces a preview fades in over it.
+    final typingNow = {for (final t in typers) t.sender};
+    final solidified = {
+      for (final m in visible)
+        if (!m.mine && m.seq > _openMaxSeq && !_seenSeqs.contains(m.seq) && _typingBefore.contains(m.sender)) m.seq,
+    };
+    final enter = {
+      for (final m in visible)
+        if (m.seq > _openMaxSeq && !_seenSeqs.contains(m.seq) && !solidified.contains(m.seq)) m.seq,
+    };
+    _seenSeqs.addAll(enter);
+    _seenSeqs.addAll(solidified);
+    _typingBefore = typingNow;
+
+    final entries = buildTimeline(
+      visible: visible,
+      isGroup: c.isGroup,
+      firstUnread: _firstUnread,
+      unread: _unreadAtOpen,
+      typers: typerEntries,
+      failed: _failed,
+      dayLabel: _dayLabel,
+    );
+
+    final enabled = c.state == ConversationState.joined && !c.stale;
+    final hasRows = entries.isNotEmpty;
+    // The server says there are messages but none are held here yet: the history is loading.
+    final loading = !hasRows && c.lastSeq > 0;
+    _measureHeader();
+
+    final messages = loading
+        ? const ChatSkeleton()
+        : !hasRows
+        ? EmptyChat(group: c.isGroup)
+        : ChatMessageList(
+            key: _listKey,
+            app: app,
+            conversation: c,
+            controller: _scroll,
+            entries: entries,
+            topPadding: _headerHeight,
+            highlightSeq: _highlightSeq,
+            enterSeqs: enter,
+            crossfadeSeqs: solidified,
+            replyTarget: (seq) => c.messageAt(seq),
+            onRetry: (f) => _retry(c, f),
+          );
+
+    // Count of messages that came in below the view since the person scrolled up.
+    final away = _showJump.value
+        ? visible.where((m) => !m.mine && m.seq > _seqWhenLeft).length
+        : 0;
+
+    return ChatActionsScope(
+      actions: this,
+      child: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: YapLayout.maxChatWidth),
+        child: Column(
+          children: [
+            Expanded(
+              child: Stack(
                 children: [
-                  if (c.state == ConversationState.invited)
-                    c.isGroup
-                        ? GroupInviteBanner(app: app, conversation: c)
-                        : _RequestBanner(app: app, conversation: c),
-                  if (c.stale)
-                    c.isGroup
-                        ? const GroupRemovedBanner()
-                        : _StaleBanner(app: app, conversation: c),
-                  if (c.state == ConversationState.declined)
-                    const MaterialBanner(
-                      content: Text(ChatStrings.declinedBanner),
-                      actions: [SizedBox.shrink()],
-                    ),
-                  Expanded(
-                    child: _Messages(
-                      app: app,
-                      conversation: c,
-                      scroll: _scroll,
-                    ),
-                  ),
-                  if (app.busy.contains(c.id)) const LinearProgressIndicator(),
-                  ValueListenableBuilder<PendingPreview?>(
-                    valueListenable: app.pendingPreview,
-                    builder: (context, pending, _) => pending == null
-                        ? const SizedBox.shrink()
-                        : PreviewBuildingChip(pending: pending),
-                  ),
-                  if (_error != null)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: YapSpace.lg,
-                        vertical: YapSpace.xs,
-                      ),
-                      child: Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          _error!,
-                          style: TextStyle(color: context.yap.danger),
-                        ),
+                  Positioned.fill(child: messages),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: KeyedSubtree(
+                      key: _headerKey,
+                      child: ChatHeader(
+                        app: app,
+                        conversation: c,
+                        embedded: widget.embedded,
+                        typers: typers,
                       ),
                     ),
-                  _Composer(
-                    controller: _text,
-                    focus: _focus,
-                    enabled: c.state == ConversationState.joined && !c.stale,
-                    hint: c.stale
-                        ? ChatStrings.readOnlyHint
-                        : c.state == ConversationState.invited
-                        ? ChatStrings.acceptToReply
-                        : c.isGroup
-                        ? GroupStrings.composerHint
-                        : ChatStrings.messageHint(c.peer),
-                    onChanged: (v) => app.onDraftChanged(c, v),
-                    onSend: () => _send(c),
-                    onAttach: (kind) => _attach(c, kind),
+                  ),
+                  Positioned(
+                    right: YapSpace.lg,
+                    bottom: YapSpace.md,
+                    child: _JumpButton(visible: _showJump, unread: away, onPressed: _jumpToLatest),
                   ),
                 ],
               ),
             ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-/// This device is not part of the chat's encryption any more (the account's keys were reset).
-class _StaleBanner extends StatelessWidget {
-  const _StaleBanner({required this.app, required this.conversation});
-  final YapApp app;
-  final Conversation conversation;
-
-  @override
-  Widget build(BuildContext context) => MaterialBanner(
-    content: Text(ChatStrings.staleBanner(conversation.peer)),
-    actions: [
-      FilledButton(
-        onPressed: () async {
-          try {
-            await app.startConversation(conversation.peer);
-          } on ApiException catch (e) {
-            if (context.mounted) {
-              ScaffoldMessenger.of(context)
-                  .showSnackBar(SnackBar(content: Text(e.message)));
-            }
-          }
-        },
-        child: const Text(ChatStrings.startNewChat),
-      ),
-    ],
-  );
-}
-
-class _RequestBanner extends StatelessWidget {
-  const _RequestBanner({required this.app, required this.conversation});
-  final YapApp app;
-  final Conversation conversation;
-
-  @override
-  Widget build(BuildContext context) => MaterialBanner(
-    content: Text(ChatStrings.requestBanner(conversation.peer)),
-    actions: [
-      TextButton(
-        onPressed: () => app.decline(conversation),
-        child: const Text(ChatStrings.decline),
-      ),
-      FilledButton(
-        onPressed: () => app.accept(conversation),
-        child: const Text(ChatStrings.accept),
-      ),
-    ],
-  );
-}
-
-class _Messages extends StatelessWidget {
-  const _Messages({
-    required this.app,
-    required this.conversation,
-    required this.scroll,
-  });
-  final YapApp app;
-  final Conversation conversation;
-  final ScrollController scroll;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = conversation;
-    final typers = c.typers.values.toList();
-    final msgs = c.messages;
-    // Newest at the bottom: the list is reversed so the viewport stays anchored there. Who is
-    // typing sits below the newest message, one row per person.
-    final extra = typers.length;
-    return LayoutBuilder(
-      builder: (context, constraints) => ListView.builder(
-        controller: scroll,
-        reverse: true,
-        padding: const EdgeInsets.all(YapSpace.md),
-        itemCount: msgs.length + extra,
-        itemBuilder: (context, i) {
-          if (i < extra) {
-            final t = typers[i];
-            return TypingRow(name: t.sender, draft: t, showName: c.isGroup);
-          }
-          final idx = msgs.length - 1 - (i - extra);
-          final m = msgs[idx];
-          if (m.isSystem) return SystemLine(text: m.text);
-          final prev = idx > 0 ? msgs[idx - 1] : null;
-          // Keyed by the message: a list item must never reuse the state (loaded bytes, video
-          // players) of another message that happened to sit in the same slot. In a group the
-          // avatar column takes some of the width, so media is sized against what is left.
-          final bubble = _Bubble(
-            key: ValueKey('msg-${m.seq}'),
-            app: app,
-            conversation: c,
-            message: m,
-            showTime:
-                prev == null || m.time.difference(prev.time).inMinutes >= 5,
-            columnWidth:
-                constraints.maxWidth -
-                (c.isGroup && !m.mine ? groupAvatarSlot : 0),
-          );
-          if (!c.isGroup) return bubble;
-          final edges = runEdges(msgs, idx);
-          return GroupMessageFrame(
-            sender: m.sender,
-            mine: m.mine,
-            showName: edges.showName,
-            showAvatar: edges.showAvatar,
-            child: bubble,
-          );
-        },
-      ),
-    );
-  }
-}
-
-/// One message. Photos and files, the text (in a bubble), then link cards: each is its own
-/// block, aligned to the side the message is on. [columnWidth] is the width of the chat column,
-/// which media and bubbles are sized against.
-class _Bubble extends StatelessWidget {
-  const _Bubble({
-    super.key,
-    required this.app,
-    required this.conversation,
-    required this.message,
-    required this.showTime,
-    required this.columnWidth,
-  });
-  final YapApp app;
-  final Conversation conversation;
-  final ChatMessage message;
-  final bool showTime;
-  final double columnWidth;
-
-  @override
-  Widget build(BuildContext context) {
-    final mine = message.mine;
-    final align = mine ? Alignment.centerRight : Alignment.centerLeft;
-    final media = mediaMaxWidth(columnWidth);
-    final host = mediaHostFor(app);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (showTime)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: YapSpace.sm),
-            child: Text(
-              shortTime(message.time),
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.labelSmall
-                  ?.copyWith(color: context.yap.textMuted),
-            ),
-          ),
-        if (message.attachments.isNotEmpty)
-          Align(
-            alignment: align,
-            child: AttachmentGroup(
-              host: host,
-              attachments: message.attachments,
-              width: media,
-              mine: mine,
-            ),
-          ),
-        if (message.text.isNotEmpty)
-          Align(
-            alignment: align,
-            child: Semantics(
-              label: mine
-                  ? ChatStrings.saidByMe(message.text)
-                  : ChatStrings.saidByThem(message.text),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: YapSpace.xxs),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: columnWidth * kMediaColumnFraction,
-                  ),
-                  child: YapBubble(
-                    mine: mine,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 9,
+            if (c.state == ConversationState.invited)
+              c.isGroup
+                  ? GroupInviteBanner(app: app, conversation: c)
+                  : RequestBar(app: app, conversation: c),
+            if (c.stale)
+              c.isGroup
+                  ? const GroupRemovedBanner()
+                  : StaleBar(app: app, conversation: c),
+            if (c.state == ConversationState.declined) const NoticeBar(text: ChatStrings.declinedBanner),
+            if (app.busy.contains(c.id)) const LinearProgressIndicator(),
+            ValueListenableBuilder<PendingPreview?>(
+              valueListenable: app.pendingPreview,
+              builder: (context, pending, _) => pending == null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.fromLTRB(YapSpace.md, YapSpace.xs, YapSpace.md, 0),
+                      child: PreviewBuildingChip(pending: pending),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Flexible(
-                          child: LinkText(
-                            message.text,
-                            confirmLinks: host.confirmLinks,
-                            onAccent: mine,
-                          ),
-                        ),
-                        ReceiptTicks(
-                          conversation: conversation,
-                          message: message,
-                          onBubble: true,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
             ),
-          ),
-        for (final p in message.previews)
-          Align(
-            alignment: align,
-            child: Padding(
-              padding: const EdgeInsets.only(
-                top: YapSpace.xs,
-                bottom: YapSpace.xxs,
+            if (_undoSeq != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(YapSpace.md, 0, YapSpace.md, 0),
+                child: UndoPill(onUndo: () => _undo(c)),
               ),
-              child: LinkCard(host: host, preview: p, width: media),
-            ),
-          ),
-        // Photos or files without a caption have no bubble to carry the tick.
-        if (message.text.isEmpty && mine)
-          Align(
-            alignment: align,
-            child: ReceiptTicks(conversation: conversation, message: message),
-          ),
-        SeenBySummary(conversation: conversation, message: message),
-      ],
-    );
-  }
-}
-
-class _Composer extends StatelessWidget {
-  const _Composer({
-    required this.controller,
-    required this.focus,
-    required this.enabled,
-    required this.hint,
-    required this.onChanged,
-    required this.onSend,
-    required this.onAttach,
-  });
-  final TextEditingController controller;
-  final FocusNode focus;
-  final bool enabled;
-  final String hint;
-  final ValueChanged<String> onChanged;
-  final VoidCallback onSend;
-  final ValueChanged<AttachKind> onAttach;
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          YapSpace.md,
-          YapSpace.xs,
-          YapSpace.md,
-          YapSpace.md,
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            PopupMenuButton<AttachKind>(
-              tooltip: ChatStrings.attachTooltip,
+            ChatComposer(
+              app: app,
+              conversation: c,
+              controller: _text,
+              focus: _focus,
               enabled: enabled,
-              icon: const Icon(Icons.attach_file),
-              onSelected: onAttach,
-              itemBuilder: (context) => const [
-                PopupMenuItem(value: AttachKind.photo, child: Text(MediaStrings.attachPhotoOrVideo)),
-                PopupMenuItem(value: AttachKind.file, child: Text(MediaStrings.attachFile)),
-              ],
-            ),
-            Expanded(
-              child: Focus(
-                // On desktop and web, Enter sends and Shift+Enter adds a line. On phones Enter
-                // is a newline and the send button sends.
-                onKeyEvent: (node, event) {
-                  if (!isTouchPlatform &&
-                      event is KeyDownEvent &&
-                      event.logicalKey == LogicalKeyboardKey.enter &&
-                      !HardwareKeyboard.instance.isShiftPressed) {
-                    onSend();
-                    return KeyEventResult.handled;
-                  }
-                  return KeyEventResult.ignored;
-                },
-                child: TextField(
-                  controller: controller,
-                  focusNode: focus,
-                  enabled: enabled,
-                  minLines: 1,
-                  maxLines: 5,
-                  textCapitalization: TextCapitalization.sentences,
-                  onChanged: onChanged,
-                  decoration: InputDecoration(
-                    labelText: hint,
-                    border: const OutlineInputBorder(
-                      borderRadius: BorderRadius.all(
-                        Radius.circular(YapRadius.pill),
-                      ),
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: YapSpace.md,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: YapSpace.sm),
-            IconButton.filled(
-              tooltip: ChatStrings.sendTooltip,
-              onPressed: enabled ? onSend : null,
-              icon: const Icon(Icons.send),
+              hint: c.stale
+                  ? ChatStrings.readOnlyHint
+                  : c.state == ConversationState.invited
+                  ? ChatStrings.acceptToReply
+                  : c.isGroup
+                  ? GroupStrings.composerHint
+                  : ChatStrings.messageHint(c.peer),
+              replyTo: _replyTo,
+              editing: _editing,
+              onCancelReply: () => setState(() => _replyTo = null),
+              onCancelEdit: _cancelEdit,
+              onChanged: (v) => app.onDraftChanged(c, v),
+              onFailed: _onFailed,
+              onSentUndoable: _onSentUndoable,
             ),
           ],
         ),
+      ),
+      ),
+    );
+  }
+}
+
+/// The round glass button that brings the view back to the newest message, with a count of what came
+/// in while the person was away.
+class _JumpButton extends StatelessWidget {
+  const _JumpButton({required this.visible, required this.unread, required this.onPressed});
+  final ValueListenable<bool> visible;
+  final int unread;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.yap;
+    return ValueListenableBuilder<bool>(
+      valueListenable: visible,
+      builder: (context, show, child) => IgnorePointer(
+        ignoring: !show,
+        child: AnimatedOpacity(
+          opacity: show ? 1 : 0,
+          duration: YapMotion.duration(context, YapMotion.fast),
+          child: AnimatedScale(
+            scale: show ? 1 : 0.8,
+            duration: YapMotion.duration(context, YapMotion.fast),
+            child: child,
+          ),
+        ),
+      ),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Semantics(
+            button: true,
+            label: ChatStrings.jumpToLatest,
+            child: Tooltip(
+              message: ChatStrings.jumpToLatest,
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: onPressed,
+                  child: ClipOval(
+                    child: Container(
+                      width: YapSpace.tapTarget,
+                      height: YapSpace.tapTarget,
+                      decoration: BoxDecoration(
+                        color: GlassBar.blurAllowed(context) ? c.surface.withValues(alpha: 0.86) : c.surface,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: c.divider),
+                        boxShadow: [BoxShadow(color: c.text.withValues(alpha: 0.12), blurRadius: 12, offset: const Offset(0, 4))],
+                      ),
+                      child: Icon(Icons.keyboard_arrow_down, color: c.accent),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (unread > 0)
+            Positioned(
+              right: -2,
+              top: -2,
+              child: ExcludeSemantics(
+                child: Container(
+                  constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(color: c.accent, borderRadius: BorderRadius.circular(YapRadius.pill)),
+                  child: Text(
+                    '$unread',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(color: c.onAccent, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

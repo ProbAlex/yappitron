@@ -1,0 +1,155 @@
+// The chat's header: a frosted bar over the messages. Back (on phones), the avatar (ringed while
+// they type), the name, one line of status, the call buttons and the chat menu.
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../state/app_state.dart';
+import '../../state/models.dart';
+import '../call/call_buttons.dart';
+import '../groups/group_chrome.dart';
+import '../groups/group_info_screen.dart';
+import '../strings/chat.dart';
+import '../strings/groups.dart';
+import '../theme/glass_bar.dart';
+import '../theme/theme.dart';
+import '../theme/widgets.dart';
+import 'timer_chip.dart';
+
+class ChatHeader extends StatelessWidget {
+  const ChatHeader({
+    super.key,
+    required this.app,
+    required this.conversation,
+    required this.embedded,
+    required this.typers,
+  });
+
+  final YapApp app;
+  final Conversation conversation;
+
+  /// In the wide two-pane layout there is no back button.
+  final bool embedded;
+
+  /// Who is typing right now, in this chat.
+  final List<LiveDraft> typers;
+
+  /// The status line: what is being typed (accent), the member count in groups, or nothing.
+  String? _status() {
+    final c = conversation;
+    if (typers.isNotEmpty) {
+      final first = typers.first;
+      if (!first.indicator && first.text.isNotEmpty) return first.text;
+      return c.isGroup
+          ? GroupStrings.indicatorTyping(first.sender)
+          : ChatStrings.typingNow;
+    }
+    if (c.isGroup) {
+      return GroupStrings.membersCount(c.members.where((m) => m.active).length);
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = conversation;
+    final colors = context.yap;
+    final theme = Theme.of(context);
+    final typing = typers.isNotEmpty;
+    final status = _status();
+    final timer = app.timerSecondsFor(c);
+    final title = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          c.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        Row(
+          children: [
+            if (status != null)
+              Flexible(
+                child: Text(
+                  status,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: typing ? colors.accent : colors.textMuted,
+                    fontWeight: typing ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                ),
+              ),
+            if (timer > 0) ...[
+              if (status != null) const SizedBox(width: YapSpace.xs),
+              TimerChip(seconds: timer),
+            ],
+          ],
+        ),
+      ],
+    );
+
+    final identity = Row(
+      children: [
+        YapAvatar(name: c.title, size: YapAvatar.medium, live: typing),
+        const SizedBox(width: YapSpace.sm),
+        Expanded(child: title),
+      ],
+    );
+
+    return GlassBar(
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            embedded ? YapSpace.lg : YapSpace.xs,
+            YapSpace.xs,
+            YapSpace.xs,
+            YapSpace.xs,
+          ),
+          child: Row(
+            children: [
+              if (!embedded)
+                IconButton(
+                  tooltip: ChatStrings.back,
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: () => Navigator.of(context).maybePop(),
+                ),
+              Expanded(
+                child: c.isGroup
+                    ? Semantics(
+                        button: true,
+                        label: '${c.title}. ${GroupStrings.groupInfo}',
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(YapRadius.md),
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => GroupInfoScreen(
+                                app: app,
+                                conversationId: c.id,
+                              ),
+                            ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: YapSpace.xxs,
+                            ),
+                            child: identity,
+                          ),
+                        ),
+                      )
+                    : identity,
+              ),
+              CallHeaderActions(app: app, conversation: c),
+              ChatMenuButton(app: app, conversation: c),
+              // TODO(menu): the new action menu (V3 section 4.3: long-press and "..." actions) goes here.
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

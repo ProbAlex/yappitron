@@ -1,13 +1,17 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../audio/voice_limits.dart';
+import '../ui/strings/voice.dart';
 import '../ui/strings/chat.dart';
 import 'call_session.dart';
 import 'settings.dart';
 
 /// What kind of thing an attachment is, from its MIME type (the sender's claim: never trusted
 /// for anything but choosing how to display it).
-enum AttachmentKind { image, video, audio, file }
+enum AttachmentKind { image, video, audio, voice, file }
+
+bool _isAudioMime(String mime) => mime.toLowerCase().startsWith('audio/');
 
 /// A file sent in a message. The bytes live on the server, encrypted under [key]; this record
 /// (with the key) only ever exists inside end-to-end encrypted messages and in local storage.
@@ -20,6 +24,9 @@ class Attachment {
     required this.size,
     this.width,
     this.height,
+    this.voice = false,
+    this.durationMs,
+    this.peaks,
   });
 
   /// Server-side blob id.
@@ -35,8 +42,22 @@ class Attachment {
   final int? width;
   final int? height;
 
+  /// Written as `kd: "voice"`. Only audio attachments are voice messages (see [isVoice]).
+  final bool voice;
+
+  /// Length of a voice message in milliseconds (`du`), or null when unknown.
+  final int? durationMs;
+
+  /// [voicePeakCount] waveform peaks, each 0..255 (`pk`), or null when unknown.
+  final List<int>? peaks;
+
+  /// A voice message: an audio attachment the sender marked as voice. Old clients see a plain
+  /// audio file.
+  bool get isVoice => voice && _isAudioMime(mime);
+
   AttachmentKind get kind {
     final m = mime.toLowerCase();
+    if (isVoice) return AttachmentKind.voice;
     if (m.startsWith('image/') && m != 'image/svg+xml') return AttachmentKind.image;
     if (m.startsWith('video/')) return AttachmentKind.video;
     if (m.startsWith('audio/')) return AttachmentKind.audio;
@@ -51,6 +72,9 @@ class Attachment {
         's': size,
         if (width != null) 'w': width,
         if (height != null) 'h': height,
+        if (isVoice) 'kd': 'voice',
+        if (isVoice && durationMs != null) 'du': durationMs,
+        if (isVoice && peaks != null) 'pk': peaks,
       };
 
   /// Returns null for a malformed entry (a peer's message is untrusted input).
@@ -61,6 +85,8 @@ class Attachment {
     try {
       final key = base64Url.decode(base64Url.normalize(k));
       if (key.length != 32 || sz < 0) return null;
+      // Voice fields are optional and tolerant: a bad one is ignored, never the whole attachment.
+      final voice = j['kd'] == 'voice' && _isAudioMime(m);
       return Attachment(
         id: id,
         key: Uint8List.fromList(key),
@@ -69,6 +95,9 @@ class Attachment {
         size: sz,
         width: j['w'] is int ? j['w'] as int : null,
         height: j['h'] is int ? j['h'] as int : null,
+        voice: voice,
+        durationMs: voice ? _voiceDurationFrom(j['du']) : null,
+        peaks: voice ? _voicePeaksFrom(j['pk']) : null,
       );
     } on FormatException {
       return null;
@@ -77,6 +106,25 @@ class Attachment {
 
   static List<Attachment> listFromJson(Object? j) =>
       j is List ? [for (final a in j) ?tryFromJson(a)] : const [];
+}
+
+/// `du`: a whole number of milliseconds. Negative or non-integer values are ignored, and a
+/// longer-than-allowed length is clamped to the limit.
+int? _voiceDurationFrom(Object? du) {
+  if (du is! int || du < 0) return null;
+  return du > maxVoiceMs ? maxVoiceMs : du;
+}
+
+/// `pk`: exactly [voicePeakCount] integers. Any other shape is ignored as a whole (a partial
+/// waveform would be misleading); each value is clamped to 0..255.
+List<int>? _voicePeaksFrom(Object? pk) {
+  if (pk is! List || pk.length != voicePeakCount) return null;
+  final out = <int>[];
+  for (final p in pk) {
+    if (p is! int) return null;
+    out.add(p < 0 ? 0 : (p > 255 ? 255 : p));
+  }
+  return out;
 }
 
 /// A link card shown under a message. The sender's app builds it; the recipient never contacts
@@ -208,6 +256,7 @@ class ChatMessage {
       AttachmentKind.image => 'Photo',
       AttachmentKind.video => 'Video',
       AttachmentKind.audio => 'Audio',
+      AttachmentKind.voice => VoiceStrings.summary,
       AttachmentKind.file => a.name,
     };
     return attachments.length > 1 ? '$what +${attachments.length - 1}' : what;
@@ -398,7 +447,9 @@ class Conversation {
     Set<int>? sentSeqs,
     Map<int, TargetControls>? targetControls,
     List<ChatMessage>? messages,
+    Set<int>? playedVoice,
   })  : sentSeqs = sentSeqs ?? {},
+        playedVoice = playedVoice ?? {},
         targetControls = targetControls ?? {},
         chat = chat ?? ChatSettings(),
         members = members ?? [],
@@ -472,6 +523,10 @@ class Conversation {
   /// replays them to us; MLS cannot decrypt them, so they are skipped.
   final Set<int> sentSeqs;
 
+  /// Sequence numbers of voice messages this device has finished (or passed 90 % of) playing.
+  /// Local to this device's conversation record; never synced.
+  final Set<int> playedVoice;
+
   final List<ChatMessage> messages;
   final Set<int> _seqs = {};
 
@@ -508,6 +563,21 @@ class Conversation {
   ChatMessage? get last => messages.isEmpty ? null : messages.last;
 
   bool hasSeq(int seq) => _seqs.contains(seq);
+
+  /// Messages this device was asked to delete for itself ("Delete for me"; see
+  /// app_state_message_hide.dart). Local only: other devices keep their copies. Their sequence
+  /// numbers stay here, so neither the log nor the archive brings them back.
+  final Set<int> hiddenSeqs = {};
+
+  bool isHiddenSeq(int seq) => hiddenSeqs.contains(seq);
+
+  /// Take one message out of this device for good. Its controls go with it.
+  void hideSeq(int seq) {
+    hiddenSeqs.add(seq);
+    _seqs.add(seq);
+    messages.removeWhere((m) => m.seq == seq);
+    targetControls.remove(seq);
+  }
 
   /// Insert in sequence order; ignores a message whose sequence number is already present
   /// (the same message can arrive both through the archive and through the log).
@@ -634,6 +704,8 @@ class Conversation {
         'archiveUntil': archiveUntil,
         'archiveSeq': archiveSeq,
         'sent': sentSeqs.toList(),
+        if (hiddenSeqs.isNotEmpty) 'hid': hiddenSeqs.toList(),
+        if (playedVoice.isNotEmpty) 'played': playedVoice.toList(),
         if (targetControls.isNotEmpty)
           'mc': {for (final e in targetControls.entries) '${e.key}': e.value.toJson()},
       };
@@ -659,6 +731,7 @@ class Conversation {
         sentDelivered: (j['sentD'] as int?) ?? 0,
         sentRead: (j['sentR'] as int?) ?? 0,
         sentSeqs: {...((j['sent'] as List?) ?? const []).cast<int>()},
+        playedVoice: {for (final s in (j['played'] as List?) ?? const []) if (s is int) s},
         targetControls: {
           for (final e in ((j['mc'] as Map?) ?? const {}).entries)
             if (int.tryParse(e.key as String) != null && e.value is Map)
@@ -666,6 +739,7 @@ class Conversation {
         },
       )
         ..unread = (j['unread'] as int?) ?? 0
+        ..hiddenSeqs.addAll(((j['hid'] as List?) ?? const []).cast<int>())
         ..receipts.addAll({
           for (final e in ((j['receipts'] as Map?) ?? const {}).entries)
             if (e.value is List && (e.value as List).length == 2)
