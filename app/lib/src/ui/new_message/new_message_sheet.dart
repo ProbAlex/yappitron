@@ -727,30 +727,34 @@ class _Composer extends StatelessWidget {
           Expanded(
             child: Semantics(
               label: label,
-              child: TextField(
-              controller: controller,
-              focusNode: focusNode,
-              maxLines: 1,
-              textInputAction: TextInputAction.send,
-              textCapitalization: TextCapitalization.sentences,
-              onChanged: onChanged,
-              onSubmitted: (_) => onSend(),
-              decoration: InputDecoration(
-                labelText: label,
-                floatingLabelBehavior: FloatingLabelBehavior.never,
-                filled: true,
-                fillColor: c.surfaceRaised,
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: YapSpace.lg,
-                  vertical: 10,
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(22),
-                  borderSide: BorderSide.none,
-                ),
+              child: Stack(
+                alignment: Alignment.centerLeft,
+                children: [
+                  TextField(
+                    key: ValueKey(label),
+                    controller: controller,
+                    focusNode: focusNode,
+                    maxLines: 1,
+                    textInputAction: TextInputAction.send,
+                    textCapitalization: TextCapitalization.sentences,
+                    onChanged: onChanged,
+                    onSubmitted: (_) => onSend(),
+                    decoration: InputDecoration(
+                      filled: true,
+                      fillColor: c.surfaceRaised,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: YapSpace.lg, vertical: 10),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(YapRadius.bubble), borderSide: BorderSide.none),
+                    ),
+                  ),
+                  if (controller.text.isEmpty)
+                    Positioned(
+                      left: YapSpace.lg,
+                      right: YapSpace.lg,
+                      child: IgnorePointer(child: ExcludeSemantics(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: c.textMuted)))),
+                    ),
+                ],
               ),
-            ),
             ),
           ),
           const SizedBox(width: YapSpace.xs),

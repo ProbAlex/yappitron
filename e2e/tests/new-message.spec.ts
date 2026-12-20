@@ -25,7 +25,7 @@ const composerFor = (page: Page, name: string) =>
   page.getByRole('textbox', { name: `Message ${name}`, exact: true });
 
 test.describe('new message', () => {
-  test.setTimeout(300_000);
+  test.setTimeout(240_000);
 
   test('a direct message: one person, and the first message starts the chat', async ({ browser }) => {
     const alice = await newUser(browser, 'alice');
@@ -33,7 +33,7 @@ test.describe('new message', () => {
 
     await openNewChat(alice.page);
     await addPerson(alice.page, bob.name);
-    await expect(alice.page.getByText('Direct chat')).toBeVisible();
+    await expect(alice.page.getByRole('group', { name: /Direct chat/ })).toBeVisible();
     await expect(alice.page.getByText("They'll see this as a request until they accept.")).toBeVisible();
 
     // Nothing was created by adding the person. The first message creates the chat.
