@@ -187,6 +187,9 @@ extension YapAppMessaging on YapApp {
     notifyListeners();
     _armExpiry();
     unawaited(_flushArchive());
+    if (ctl == null && settings.sounds && foreground && calls.session == null) {
+      unawaited(_messageSounds.play(incoming: false));
+    }
     return m;
   }
 

@@ -412,7 +412,16 @@ class _MenuOverlay extends StatelessWidget {
                   );
                 },
                 // The lifted copy is for looking at; the backdrop beneath takes the taps that close the menu.
-                child: IgnorePointer(child: SizedBox.expand(child: lifted)),
+                child: IgnorePointer(
+                  child: ExcludeSemantics(
+                    child: Material(
+                      color: c.surface,
+                      borderRadius: BorderRadius.circular(YapRadius.md),
+                      clipBehavior: Clip.antiAlias,
+                      child: SizedBox.expand(child: lifted),
+                    ),
+                  ),
+                ),
               ),
             ),
           menuLayer,
@@ -529,6 +538,27 @@ class _MenuPanel extends StatefulWidget {
 class _MenuPanelState extends State<_MenuPanel> {
   /// The submenu on screen, and its title. Null: the top list.
   YapMenuSubmenu? _submenu;
+
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_onHardwareKey);
+  }
+
+  bool _onHardwareKey(KeyEvent event) {
+    if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape &&
+        mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
+      widget.onDismiss();
+      return true;
+    }
+    return false;
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onHardwareKey);
+    super.dispose();
+  }
 
   List<YapMenuEntry> get _shown => _submenu?.entries ?? widget.entries;
 

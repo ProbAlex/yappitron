@@ -753,6 +753,16 @@ void main() {
     },
   );
 
+  test('closing while a lookup is pending leaves the model unused', () async {
+    final actions = FakeActions()..gate = Completer<void>();
+    final model = NewMessageModel(actions);
+    final pending = model.addTyped('bob');
+    model.dispose();
+    actions.gate!.complete();
+    expect(await pending, isFalse);
+    expect(model.people, isEmpty);
+  });
+
   test('suggestions skip excluded names and keep the recency order', () {
     final s = suggestionsFor(
       chats: [

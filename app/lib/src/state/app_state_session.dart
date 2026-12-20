@@ -155,6 +155,7 @@ extension YapAppSession on YapApp {
   }
 
   Future<void> _teardownSession() async {
+    unawaited(_messageSounds.stop());
     _approvalTimer?.cancel();
     _approvalTimer = null;
     // A delete still in its undo window keeps its stored intent: it commits on the next start.

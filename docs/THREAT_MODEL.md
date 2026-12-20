@@ -49,6 +49,7 @@
 - Search and shared media use the decrypted history already on the device. Search terms and selected results are never sent to the gateway. Opening a media item uses the normal encrypted attachment download.
 - A profile link contains a public username and the account's server address. The QR code is rendered locally. Sharing the link reveals it to the selected recipient or platform share target. Visiting `/@name` serves the same app and triggers the existing authenticated exact-name lookup after sign-in. A conversation is created when the first message is sent.
 - Images captured from the camera or pasted into the composer go through the same client-side preparation and encryption path as other photos.
+- Optional message sounds are generated and played on the device. They require no network request.
 
 ## Replies, reactions, edits and deletes
 

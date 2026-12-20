@@ -287,6 +287,9 @@ extension YapAppSync on YapApp {
           final expired = _alreadyExpired(m);
           if ((ctl == null || m.isSystem) && !c.hasSeq(e.seq) && !expired) {
             c.addMessage(m);
+            if (live && !mine && ctl == null && settings.sounds && foreground && calls.session == null && !isMuted(c.id) && !isHiddenFromBlocked(m)) {
+              unawaited(_messageSounds.play(incoming: true));
+            }
             if (!mine && ctl == null && openConversationId != c.id && !isMuted(c.id) && !isHiddenFromBlocked(m)) {
               c.unread++;
             }

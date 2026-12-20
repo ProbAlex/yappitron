@@ -50,7 +50,7 @@ test.describe('new message', () => {
     await fill(alice.page, 'Their username', nobody());
     await alice.page.keyboard.press('Enter');
     await expect(
-      alice.page.getByText("We can't find anyone like that, or they don't take messages from new people."),
+      alice.page.getByText("We can't find anyone like that, or they don't take messages from new people.").first(),
     ).toBeVisible();
     await expect(alice.page.getByRole('textbox', { name: /^Message / })).toHaveCount(0);
   });

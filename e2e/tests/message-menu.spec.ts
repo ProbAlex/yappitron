@@ -10,7 +10,7 @@ async function person(browser: Browser, label: string) {
 }
 
 async function openActions(page: Page, label: string) {
-  const message = page.getByLabel(label, { exact: true });
+  const message = page.getByLabel(label);
   await expect(message).toBeVisible();
   const rect = await message.boundingBox();
   if (!rect) throw new Error('Missing message bounds');

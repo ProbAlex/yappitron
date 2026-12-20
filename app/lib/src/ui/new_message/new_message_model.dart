@@ -103,6 +103,7 @@ class NewMessageModel extends ChangeNotifier {
   NewMessageModel(this.actions);
 
   final NewMessageActions actions;
+  bool _disposed = false;
   final List<Person> people = [];
 
   /// The last thing said to the person: an error, or a short confirmation for screen readers.
@@ -147,7 +148,7 @@ class NewMessageModel extends ChangeNotifier {
   /// (the caller clears the field then).
   Future<bool> addTyped(String raw) async {
     final name = raw.trim().toLowerCase();
-    if (name.isEmpty || locked) return false;
+    if (_disposed || name.isEmpty || locked || checkingInput) return false;
     if (hasPerson(name)) {
       _notify(NewMessageStrings.alreadyAdded(name));
       return true;
@@ -176,6 +177,7 @@ class NewMessageModel extends ChangeNotifier {
       return false;
     }
     checkingInput = false;
+    if (_disposed) return false;
     if (canonical == null || actions.isBlocked(canonical)) {
       _notify(NewMessageStrings.notFound, error: true);
       return false;
@@ -194,7 +196,7 @@ class NewMessageModel extends ChangeNotifier {
 
   /// Adds a suggestion. Suggestions come from the chat list, so no lookup runs for them.
   Future<void> addSuggestion(String name) async {
-    if (locked || hasPerson(name) || name == actions.me) return;
+    if (_disposed || locked || checkingInput || hasPerson(name) || name == actions.me) return;
     if (people.length >= maxOtherPeople) {
       _notify(NewMessageStrings.capReached, error: true);
       return;
@@ -280,4 +282,15 @@ class NewMessageModel extends ChangeNotifier {
       notifyListeners();
     }
   }
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
 }

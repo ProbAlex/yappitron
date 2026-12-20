@@ -100,8 +100,12 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
   }
 
   bool _onHardwareKey(KeyEvent event) {
-    if (!mounted || !_bodyFocus.hasFocus || event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.enter) return false;
-    if (HardwareKeyboard.instance.isShiftPressed) return false;
+    if (!mounted || event is! KeyDownEvent || !(ModalRoute.of(context)?.isCurrent ?? false)) return false;
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      Navigator.of(context).pop();
+      return true;
+    }
+    if (!_bodyFocus.hasFocus || event.logicalKey != LogicalKeyboardKey.enter || HardwareKeyboard.instance.isShiftPressed) return false;
     _send();
     return true;
   }

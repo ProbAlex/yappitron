@@ -13,6 +13,7 @@ import '../calls/call_keys.dart';
 import '../calls/call_media.dart';
 import '../audio/voice_limits.dart';
 import '../audio/voice_recorder.dart';
+import '../audio/message_sounds.dart';
 import '../calls/livekit_media.dart';
 import '../core/codec.dart';
 import '../core/yap_core.dart';
@@ -161,6 +162,7 @@ class YapApp extends ChangeNotifier {
   /// False while the app is in the background (hidden, paused or detached). Read receipts are only
   /// sent for an open chat while this is true.
   bool foreground = true;
+  final _messageSounds = MessageSounds();
 
   /// Receipt checks wait this long so that a burst of messages makes one receipt.
   final _receiptTimer = Debouncer(const Duration(milliseconds: 1500));
@@ -327,6 +329,7 @@ class YapApp extends ChangeNotifier {
     _deleteTimer?.cancel();
     _pushMuteChanges.close();
     push.dispose();
+    _messageSounds.dispose();
     _receiptTimer.cancel();
     for (final s in _subs) {
       s.cancel();

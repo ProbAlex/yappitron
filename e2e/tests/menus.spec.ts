@@ -82,13 +82,13 @@ test.describe('menus on chat rows', () => {
       await rightClick(a, row(a, bob.name));
       await a.getByRole('button', { name: 'Mute', exact: true }).click();
       await a.getByText('1 hour', { exact: true }).click();
-      await expect(a.getByLabel('Muted', { exact: true }).first()).toBeVisible();
+      await expect(a.getByRole('button', { name: new RegExp(`${bob.name}.*Muted`) }).first()).toBeVisible();
 
       // Delete chat with Undo: the chat goes, and Undo brings it back.
       await rightClick(a, row(a, cy.name));
       await a.getByRole('button', { name: 'Delete chat', exact: true }).click();
       await a.getByRole('button', { name: 'Delete', exact: true }).click();
-      await expect(a.getByText('Chat deleted.')).toBeVisible();
+      await expect(a.getByText('Chat deleted.').first()).toBeVisible();
       await expect(row(a, cy.name)).toHaveCount(0);
       await a.getByRole('button', { name: 'Undo', exact: true }).click();
       await expect(row(a, cy.name)).toBeVisible();
