@@ -3,7 +3,7 @@
 import { test, expect, Browser, Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { PASSWORD, emailFor, enterCode, fill, button, openNewChat } from './helpers';
+import { PASSWORD, emailFor, enterCode, fill, button, openNewChat, addPerson } from './helpers';
 import { person } from './calls.helpers';
 
 test.skip(!process.env.E2E_SCREENSHOTS, 'set E2E_SCREENSHOTS=1 to take the screen screenshots');
@@ -125,8 +125,7 @@ test.describe('chat list with chats', () => {
         [dee, 'running late, sorry'],
       ] as const) {
         await openNewChat(a);
-        await fill(a, 'Their username', who.name);
-        await button(a, 'Start chat').click();
+        await addPerson(a, who.name);
         await fill(a, `Message ${who.name}`, line);
         await a.keyboard.press('Enter');
         await expect(a.getByLabel(`You said: ${line}`)).toBeVisible();
@@ -134,8 +133,7 @@ test.describe('chat list with chats', () => {
       }
 
       await openNewChat(eve.page);
-      await fill(eve.page, 'Their username', alice.name);
-      await button(eve.page, 'Start chat').click();
+      await addPerson(eve.page, alice.name);
       await fill(eve.page, `Message ${alice.name}`, 'are you free this weekend?');
       await eve.page.keyboard.press('Enter');
       await a.reload();

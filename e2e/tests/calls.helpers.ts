@@ -2,7 +2,7 @@
 // other work); the two must stay in step if the sign-up flow changes.
 import { expect, Browser, BrowserContext, Page } from '@playwright/test';
 import { readFileSync, existsSync } from 'node:fs';
-import { openNewChat } from './helpers';
+import { openNewChat, addPerson, enterCode } from './helpers';
 
 const MAIL_FILE = process.env.E2E_MAIL_FILE;
 const RESEND_KEY = process.env.E2E_RESEND_KEY;
@@ -90,8 +90,7 @@ async function signup(page: Page, username: string) {
   await button(page, 'Create an account').click();
   await fill(page, 'Email address', email);
   await button(page, 'Send me a code').click();
-  await fill(page, 'Verification code', await codeFor(email));
-  await button(page, 'Verify').click();
+  await enterCode(page, email, async () => {});
   await fill(page, 'Username', username);
   await fill(page, 'Password', PASSWORD);
   await fill(page, 'Repeat password', PASSWORD);
@@ -135,8 +134,7 @@ export async function person(browser: Browser, label: string, origin: string): P
 /** Accepts a chat request from [from]: [from] writes first, then [to] opens the request and accepts. */
 export async function acceptChat(from: Person, to: Person, firstLine: string) {
   await openNewChat(from.page);
-  await fill(from.page, 'Their username', to.name);
-  await button(from.page, 'Start chat').click();
+  await addPerson(from.page, to.name);
   await fill(from.page, `Message ${to.name}`, firstLine);
   await from.page.keyboard.press('Enter');
   await expect(to.page.getByRole('button', { name: new RegExp(firstLine) }).first()).toBeVisible({ timeout: 30_000 });

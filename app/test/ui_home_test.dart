@@ -18,6 +18,7 @@ import 'package:yappitron/src/ui/home_screen.dart';
 import 'package:yappitron/src/ui/strings/chat.dart';
 import 'package:yappitron/src/ui/strings/chat_actions.dart';
 import 'package:yappitron/src/ui/strings/home.dart';
+import 'package:yappitron/src/ui/strings/new_message.dart';
 import 'package:yappitron/src/ui/theme/ghost_bubble.dart';
 import 'package:yappitron/src/ui/theme/skeleton.dart';
 import 'package:yappitron/src/ui/theme/widgets.dart';
@@ -171,10 +172,17 @@ void main() {
       expect(chatPreview(_chat('bea', text: 'hi', mine: true)).text, 'You: hi');
       expect(chatPreview(_chat('bea', text: 'hi')).text, 'hi');
 
-      Conversation withFile(String mime, String name) {
+      Conversation withFile(String mime, String name, {bool voice = false}) {
         final c = _chat('bea', text: '');
         c.messages.last.attachments = [
-          Attachment(id: 'a', key: _key, name: name, mime: mime, size: 1),
+          Attachment(
+            id: 'a',
+            key: _key,
+            name: name,
+            mime: mime,
+            size: 1,
+            voice: voice,
+          ),
         ];
         return c;
       }
@@ -188,8 +196,12 @@ void main() {
         HomeStrings.video,
       );
       expect(
-        chatPreview(withFile('audio/mp4', 'x.m4a')).text,
+        chatPreview(withFile('audio/mp4', 'x.m4a', voice: true)).text,
         HomeStrings.voiceMessage,
+      );
+      expect(
+        chatPreview(withFile('audio/mp4', 'x.m4a')).text,
+        HomeStrings.audio,
       );
       expect(
         chatPreview(withFile('application/pdf', 'notes.pdf')).text,
@@ -452,25 +464,18 @@ void main() {
       },
     );
 
-    testWidgets('the compose menu offers new message and new group', (
+    testWidgets('the compose button opens the new message sheet', (
       tester,
     ) async {
       final app = appWith(sample());
       await pumpHome(tester, app, phone);
       await tester.tap(find.byTooltip(HomeStrings.composeTooltip));
       await tester.pumpAndSettle();
-      expect(find.text(HomeStrings.menuNewMessage), findsOneWidget);
-      expect(find.text(HomeStrings.menuNewGroup), findsOneWidget);
-      await tester.tap(find.text(HomeStrings.menuNewMessage));
+      expect(find.text(NewMessageStrings.title), findsOneWidget);
+      expect(find.text(NewMessageStrings.toPrefix), findsOneWidget);
+      await tester.tap(find.text(NewMessageStrings.cancel));
       await tester.pumpAndSettle();
-      expect(
-        find.text(HomeStrings.newChatTitle),
-        findsOneWidget,
-        reason: 'the existing new-chat dialog',
-      );
-      await tester.tap(find.text(HomeStrings.cancel));
-      await tester.pumpAndSettle();
-      expect(find.text(HomeStrings.newChatTitle), findsNothing);
+      expect(find.text(NewMessageStrings.title), findsNothing);
     });
 
     testWidgets('filters: unread, groups and requests; requests show a count', (
