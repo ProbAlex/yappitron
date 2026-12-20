@@ -121,7 +121,7 @@ test.describe('new message', () => {
 
       await fill(alice.page, 'Their username', nobody());
       await alice.page.keyboard.press('Enter');
-      await expect(alice.page.getByText("We can't find anyone like that, or they don't take messages from new people.")).toBeVisible();
+      await expect(alice.page.getByText("We can't find anyone like that, or they don't take messages from new people.").first()).toBeVisible();
       await shot('error');
 
       // Group mode: three chips, a name.
