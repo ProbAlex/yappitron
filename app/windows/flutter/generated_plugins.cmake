@@ -3,11 +3,13 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  audioplayers_windows
   connectivity_plus
   firebase_core
   flutter_secure_storage_windows
   flutter_webrtc
   livekit_client
+  record_windows
   url_launcher_windows
 )
 

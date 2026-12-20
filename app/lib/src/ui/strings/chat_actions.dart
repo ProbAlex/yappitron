@@ -9,6 +9,8 @@ abstract final class ChatActionStrings {
   static const groupDeleteConfirm =
       'Leave and delete this group? It disappears on all your devices. You will not get new messages from it.';
   static const groupDeleteAction = 'Leave and delete';
+  static const deleteChat = 'Delete chat';
+  static const leaveGroup = 'Leave group';
   static const chatDeleted = 'Chat deleted.';
   static const undo = 'Undo';
 
@@ -18,12 +20,16 @@ abstract final class ChatActionStrings {
       "Block $name? They won't be told. They can't start chats with you, add you to groups or call you.";
   static const blockAction = 'Block';
   static const blockAndDeleteAction = 'Block and delete';
+  static const unblock = 'Unblock';
+  static String blockedToast(String name) => 'Blocked $name.';
+  static String unblockedToast(String name) => '$name is unblocked.';
   static String blockedNotice(String name) => '$name is blocked.';
   static String hiddenFromBlocked(String name) =>
       'Messages from $name are hidden. Unblock them to see them again.';
 
   // ----- mute
 
+  static const chatSettings = 'Chat settings';
   static const muteTitle = 'Mute';
   static const unmute = 'Unmute';
   static const mute1Hour = '1 hour';

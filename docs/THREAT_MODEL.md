@@ -43,6 +43,7 @@
   Argon2 cost slows guessing, it does not make a short PIN strong. Hashes from the earlier build
   (HKDF) still open the lock and are replaced on the next correct unlock.
 
+- **Voice messages.** A recording is sealed on this device with the same per-file key as any attachment, and the server stores only that ciphertext. Nothing is written to disk unsealed: on native the recorder's temporary file is read into memory and deleted at once; in the browser the recording stays in memory until it is sealed. Playback reads the decrypted bytes from memory (a browser blob URL, revoked when the player is disposed). The microphone is released when a recording stops, is cancelled or its recorder is disposed, and the screen wake lock goes with it. Which voice messages were played is kept in this device's sealed conversation record and is never sent anywhere.
 ## Replies, reactions, edits and deletes
 
 - The reply target, the emoji, the edited text and the deleted message are inside the encrypted

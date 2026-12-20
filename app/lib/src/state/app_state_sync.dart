@@ -253,7 +253,8 @@ extension YapAppSync on YapApp {
       return;
     }
     final gid = uuidBytes(c.id);
-    final hidden = e.kind == 1 && e.seq <= settings.prefOf(c.id).deletedUpTo;
+    // Hidden: a deleted chat's history, or a message this device deleted for itself.
+    final hidden = e.kind == 1 && (e.seq <= settings.prefOf(c.id).deletedUpTo || c.isHiddenSeq(e.seq));
     if (e.kind == 1) {
       try {
         final out = core.convDecrypt(_device!, gid, e.data);

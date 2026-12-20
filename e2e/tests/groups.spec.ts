@@ -1,7 +1,7 @@
 import { test, expect, Browser, BrowserContext, Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { button, fill, signup } from './helpers';
+import { button, fill, openNewGroup, signup } from './helpers';
 
 // Group chats in the browser: three people (Alice creates, Bob and Carol accept), messages with
 // the right senders, two people typing at once, and screenshots for a visual check.
@@ -83,16 +83,18 @@ test('three people in a group: create, accept, talk, see two people typing, rena
   const carol = await newUser(browser, 'carol', PHONE);
   const groupTitle = 'Trio';
 
-  // Alice starts a group from the new-group button, adds Bob and Carol as chips.
-  await button(alice.page, 'Start a group').click();
-  await fill(alice.page, 'Add a username', bob.name);
+  // Alice opens the sheet, adds Bob and Carol as chips, names the group, and sends the first message.
+  // The group is made by that send.
+  await openNewGroup(alice.page);
+  await fill(alice.page, 'Their username', bob.name);
   await alice.page.keyboard.press('Enter');
-  await fill(alice.page, 'Add a username', carol.name);
+  await fill(alice.page, 'Their username', carol.name);
   await alice.page.keyboard.press('Enter');
-  await expect(alice.page.getByText('2 people chosen.')).toBeVisible();
+  await expect(alice.page.getByText('3 of 10')).toBeVisible();
   await shot(alice.page, 'phone-new-group');
   await fill(alice.page, 'Group name (optional)', groupTitle);
-  await button(alice.page, 'Create group').click();
+  await fill(alice.page, 'Message the group', 'hi all, it is alice');
+  await alice.page.keyboard.press('Enter');
   await expect(composer(alice.page)).toBeVisible();
 
   // Bob and Carol get an invitation, and accept it from the request list.
@@ -110,8 +112,6 @@ test('three people in a group: create, accept, talk, see two people typing, rena
 
   // Messages: the sender's avatar sits beside the others' bubbles.
   step('messages');
-  await fill(alice.page, 'Message the group', 'hi all, it is alice');
-  await alice.page.keyboard.press('Enter');
   await expect(bob.page.getByLabel('They said: hi all, it is alice')).toBeVisible();
   await expect(carol.page.getByLabel('They said: hi all, it is alice')).toBeVisible();
   await expect(bob.page.getByRole('img', { name: alice.name }).first()).toBeVisible();

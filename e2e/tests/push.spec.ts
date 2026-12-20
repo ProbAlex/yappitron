@@ -11,7 +11,7 @@ import { createServer, IncomingMessage, Server } from 'node:http';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { AddressInfo } from 'node:net';
 
-import { PASSWORD, emailFor, codeFor, fill, button, signup } from './helpers';
+import { PASSWORD, emailFor, codeFor, fill, button, signup, openNewChat, addPerson } from './helpers';
 
 // The default headless shell reports Notification.permission as "denied" and ignores grants; the new
 // headless mode (the "chromium" channel, as run.sh's host-map path uses) honours them.
@@ -119,9 +119,8 @@ test('desktop browser: subscribe, show sender, and a push while the page is clos
   const bob = await newUser(browser, 'bob');
 
   // A chat with Bob, so there is something to push about.
-  await button(alice.page, /New chat/).click();
-  await fill(alice.page, 'Their username', bob.name);
-  await button(alice.page, 'Start chat').click();
+  await openNewChat(alice.page);
+  await addPerson(alice.page, bob.name);
   await fill(alice.page, `Message ${bob.name}`, 'hello bob, it is alice');
   await alice.page.keyboard.press('Enter');
   await expect(bob.page.getByRole('button', { name: /hello bob, it is alice/ })).toBeVisible();

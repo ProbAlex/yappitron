@@ -7,9 +7,14 @@ import '../../api/api_client.dart';
 import '../../state/app_state.dart';
 import '../../state/models.dart';
 import '../../state/settings.dart';
+import '../chat_screen.dart';
+import '../home/chat_actions_ui.dart';
+import '../strings/chat_actions.dart';
 import '../strings/groups.dart';
+import '../strings/menu.dart';
 import '../theme/theme.dart';
 import '../theme/widgets.dart';
+import '../widgets/action_menu.dart';
 import 'group_avatar.dart';
 
 class GroupInfoScreen extends StatelessWidget {
@@ -80,24 +85,7 @@ class _GroupInfoBody extends StatelessWidget {
           ),
           const YapSectionHeader(title: GroupStrings.members),
           for (final m in c.members.where((m) => m.state != 'removed' || m.username == me))
-            ListTile(
-              leading: YapAvatar(name: m.username, size: YapAvatar.small),
-              title: Text(m.username == me ? '$me ${GroupStrings.youSuffix}' : m.username),
-              subtitle: Wrap(
-                spacing: YapSpace.xs,
-                children: [
-                  PillBadge(label: _stateLabel(m.state), background: _stateColor(context, m.state), foreground: _stateText(context, m.state)),
-                  if (m.username == c.creator) PillBadge(label: GroupStrings.creator),
-                ],
-              ),
-              trailing: _isCreator && _canChange && m.username != me && m.state != 'removed'
-                  ? IconButton(
-                      tooltip: GroupStrings.removeMemberTooltip(m.username),
-                      icon: const Icon(Icons.person_remove_outlined),
-                      onPressed: () => _remove(context, m.username),
-                    )
-                  : null,
-            ),
+            _memberRow(context, m, me),
           if (_canChange)
             ListTile(
               leading: const Icon(Icons.person_add_alt_outlined),
@@ -123,6 +111,83 @@ class _GroupInfoBody extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  /// A member's row. Long-press (or right-click, or the keyboard) opens: Message, Block or Unblock,
+  /// and Remove from group for the creator.
+  Widget _memberRow(BuildContext context, GroupMember m, String? me) {
+    final isMe = m.username == me;
+    final canRemove = _isCreator && _canChange && !isMe && m.state != 'removed';
+    final blocked = app.isBlocked(m.username);
+    final entries = <YapMenuEntry>[
+      if (!isMe)
+        YapMenuAction(
+          label: MenuStrings.message,
+          icon: Icons.chat_bubble_outline,
+          onTap: () => _message(context, m.username),
+        ),
+      if (!isMe)
+        blocked
+            ? YapMenuAction(
+                label: ChatActionStrings.unblock,
+                icon: Icons.lock_open_outlined,
+                onTap: () => unblockPerson(context, app, m.username),
+              )
+            : YapMenuAction(
+                label: ChatActionStrings.blockAction,
+                icon: Icons.block,
+                destructive: true,
+                onTap: () => confirmAndBlockPerson(context, app, m.username),
+              ),
+      if (canRemove) ...[
+        const YapMenuDivider(),
+        YapMenuAction(
+          label: MenuStrings.removeFromGroup,
+          icon: Icons.person_remove_outlined,
+          destructive: true,
+          onTap: () => _remove(context, m.username),
+        ),
+      ],
+    ];
+    return YapMenuTarget(
+      entries: entries,
+      child: ListTile(
+        leading: YapAvatar(name: m.username, size: YapAvatar.small),
+        title: Text(isMe ? '$me ${GroupStrings.youSuffix}' : m.username),
+        subtitle: Wrap(
+          spacing: YapSpace.xs,
+          children: [
+            PillBadge(label: _stateLabel(m.state), background: _stateColor(context, m.state), foreground: _stateText(context, m.state)),
+            if (m.username == conversation.creator) PillBadge(label: GroupStrings.creator),
+          ],
+        ),
+        trailing: canRemove
+            ? IconButton(
+                tooltip: GroupStrings.removeMemberTooltip(m.username),
+                icon: const Icon(Icons.person_remove_outlined),
+                onPressed: () => _remove(context, m.username),
+              )
+            : null,
+      ),
+    );
+  }
+
+  /// Opens the direct chat with [who] (starting one if there is none), on top of this screen.
+  Future<void> _message(BuildContext context, String who) async {
+    try {
+      String? id;
+      for (final x in app.conversations) {
+        if (!x.isGroup && x.peer == who && x.state != ConversationState.declined && !x.stale) {
+          id = x.id;
+          break;
+        }
+      }
+      id ??= await app.startConversation(who);
+      if (!context.mounted) return;
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ChatScreen(app: app, conversationId: id!)));
+    } catch (e) {
+      if (context.mounted) _report(context, e);
+    }
   }
 
   String _stateLabel(String state) => switch (state) {
