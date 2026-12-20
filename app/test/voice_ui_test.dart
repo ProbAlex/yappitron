@@ -103,6 +103,20 @@ void main() {
     },
   );
 
+  testWidgets('a held recording stops and sends at the five-minute cap', (tester) async {
+    final recorder = FakeVoiceRecorder();
+    final sent = <VoiceClip>[];
+    await show(tester, recorder, sent);
+    final gesture = await tester.startGesture(tester.getCenter(find.byTooltip(VoiceStrings.record)));
+    await tester.pump(const Duration(milliseconds: 300));
+    recorder.advance(const Duration(minutes: 5));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pumpAndSettle();
+    expect(sent.single.durationMs, 300000);
+    expect(recorder.disposed, isTrue);
+    await gesture.up();
+  });
+
   testWidgets('a short recording is discarded', (tester) async {
     final recorder = FakeVoiceRecorder();
     final sent = <VoiceClip>[];

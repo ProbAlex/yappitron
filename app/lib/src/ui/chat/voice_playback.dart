@@ -47,7 +47,11 @@ class VoicePlayback extends ChangeNotifier {
     _positions = null;
     await states?.cancel();
     await positions?.cancel();
-    await player?.dispose();
+    try {
+      await player?.dispose();
+    } catch (_) {
+      // A platform audio failure must not prevent the next note from loading.
+    }
   }
 
   Future<void> play(

@@ -46,7 +46,7 @@ class _VoiceComposerState extends State<VoiceComposer> {
   VoicePlayer? _preview;
   StreamSubscription<double>? _levelsSub;
   StreamSubscription<PlayerState>? _previewSub;
-  Timer? _hold, _clock;
+  Timer? _hold, _clock, _limit;
   int? _pointer;
   Offset? _origin;
   bool _locked = false;
@@ -133,6 +133,9 @@ class _VoiceComposerState extends State<VoiceComposer> {
           if (_levels.length > 64) _levels.removeAt(0);
         });
       });
+      _limit = Timer(const Duration(milliseconds: maxVoiceMs), () {
+        unawaited(_finish(send: !_locked));
+      });
       _clock = Timer.periodic(const Duration(milliseconds: 100), (_) {
         if (!mounted) return;
         if (recorder.elapsed.inMilliseconds >= maxVoiceMs) {
@@ -143,7 +146,7 @@ class _VoiceComposerState extends State<VoiceComposer> {
       });
       if (_stopAfterStart) await _finish(send: !_locked);
     } catch (error) {
-      unawaited(recorder.dispose());
+      unawaited(recorder.dispose().catchError((Object _) {}));
       _recorder = null;
       if (mounted) {
         setState(() => _state = _Recording.idle);
@@ -157,12 +160,13 @@ class _VoiceComposerState extends State<VoiceComposer> {
     if (recorder == null || _state == _Recording.stopping) return;
     if (mounted) setState(() => _state = _Recording.stopping);
     _clock?.cancel();
+    _limit?.cancel();
     unawaited(_levelsSub?.cancel());
     _levelsSub = null;
     try {
       if (cancel) await recorder.cancel();
       final clip = cancel ? null : await recorder.stop();
-      unawaited(recorder.dispose());
+      unawaited(recorder.dispose().catchError((Object _) {}));
       _recorder = null;
       if (!mounted) return;
       if (clip == null ||
@@ -185,7 +189,7 @@ class _VoiceComposerState extends State<VoiceComposer> {
       });
       if (send) await _send();
     } catch (_) {
-      unawaited(recorder.dispose());
+      unawaited(recorder.dispose().catchError((Object _) {}));
       _recorder = null;
       if (mounted) {
         setState(() => _state = _Recording.idle);
@@ -216,7 +220,7 @@ class _VoiceComposerState extends State<VoiceComposer> {
     _preview = null;
     unawaited(_previewSub?.cancel());
     _previewSub = null;
-    unawaited(player?.dispose());
+    unawaited(player?.dispose().catchError((Object _) {}));
     _previewPlaying = false;
   }
 
@@ -303,10 +307,11 @@ class _VoiceComposerState extends State<VoiceComposer> {
   void dispose() {
     _hold?.cancel();
     _clock?.cancel();
+    _limit?.cancel();
     unawaited(_levelsSub?.cancel());
     unawaited(_clearPreview());
     // A permission request can still be pending. _start disposes it once it resolves.
-    if (_state != _Recording.starting) unawaited(_recorder?.dispose());
+    if (_state != _Recording.starting) unawaited(_recorder?.dispose().catchError((Object _) {}));
     super.dispose();
   }
 
