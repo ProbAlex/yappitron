@@ -92,6 +92,7 @@ class _GhostBubbleState extends State<GhostBubble>
     );
 
     return Semantics(
+      container: true,
       label: widget.semanticsLabel ?? text,
       liveRegion: false,
       child: ExcludeSemantics(
@@ -261,6 +262,7 @@ class _GhostDotsState extends State<GhostDots>
       position: widget.position,
     );
     return Semantics(
+      container: true,
       label: widget.semanticsLabel ?? 'Typing',
       child: ExcludeSemantics(
         child: Align(

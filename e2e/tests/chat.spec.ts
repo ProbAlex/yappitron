@@ -64,21 +64,19 @@ test('two people chat end to end, with live typing', async ({ browser }) => {
   await expect(bob.page.getByRole('textbox', { name: `Message ${alice.name}` })).toBeEnabled();
 
   // LIVE TYPING: Alice types slowly; Bob sees the draft before it is sent.
-  const aliceBox = alice.page.getByRole('textbox', { name: `Message ${bob.name}` });
-  await aliceBox.click();
-  await alice.page.keyboard.type('are you the', { delay: 60 });
+  await fill(alice.page, `Message ${bob.name}`, 'are you the');
   if (process.env.E2E_DEBUG) {
     await bob.page.waitForTimeout(1500);
     const snap = await bob.page.locator('body').ariaSnapshot();
     console.log('[bob] tree while Alice types:\n' + snap.split('\n').filter((l) => /typing|draft|are you|They said|alice/i.test(l)).join('\n'));
   }
-  await expect(bob.page.getByText(`${alice.name} is typing: are you the`).first()).toBeVisible();
+  await expect(bob.page.getByLabel(`${alice.name} is typing: are you the`).first()).toBeVisible();
   await alice.page.keyboard.type('re?', { delay: 60 });
-  await expect(bob.page.getByText(`${alice.name} is typing: are you there?`).first()).toBeVisible();
+  await expect(bob.page.getByLabel(`${alice.name} is typing: are you there?`).first()).toBeVisible();
 
   // Sending clears the draft and delivers the real message.
   await alice.page.keyboard.press('Enter');
-  await expect(bob.page.getByText(/is typing/)).toHaveCount(0);
+  await expect(bob.page.getByLabel(/is typing/)).toHaveCount(0);
   await expect(bob.page.getByLabel('They said: are you there?')).toBeVisible();
 
   // Bob replies.

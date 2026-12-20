@@ -126,26 +126,23 @@ test('three people in a group: create, accept, talk, see two people typing, rena
 
   // Bob and Carol type at once; Alice sees both, each under their own name.
   step('typing');
-  await composer(bob.page).click();
-  await bob.page.keyboard.type('bob is drafting', { delay: 40 });
-  await composer(carol.page).click();
-  await carol.page.keyboard.type('carol draft', { delay: 40 });
-  await expect(alice.page.getByText(`${bob.name} is typing: bob is drafting`).first()).toBeVisible();
-  await expect(alice.page.getByText(`${carol.name} is typing: carol draft`).first()).toBeVisible();
+  await fill(bob.page, 'Message the group', 'bob is drafting');
+  await fill(carol.page, 'Message the group', 'carol draft');
+  await expect(alice.page.getByLabel(`${bob.name} is typing: bob is drafting`).first()).toBeVisible();
+  await expect(alice.page.getByLabel(`${carol.name} is typing: carol draft`).first()).toBeVisible();
   await shot(alice.page, 'phone-typing-alice');
   await shot(alice.page, 'phone-typing-alice');
 
   // Bob switches to "indicator only" from the chat menu: Alice sees he types, not what.
   await button(bob.page, 'Chat menu').click();
   await button(bob.page, 'Share what I type').click();
-  await composer(bob.page).click();
-  await bob.page.keyboard.type('secret words', { delay: 40 });
-  await expect(alice.page.getByText(`${bob.name} is typing…`).first()).toBeVisible();
+  await fill(bob.page, 'Message the group', 'secret words');
+  await expect(alice.page.getByLabel(`${bob.name} is typing…`).first()).toBeVisible();
   await expect(alice.page.getByText('secret words')).toHaveCount(0);
 
   // Alice reads the group's details.
   // The app bar title is a heading for screen readers, and opens the group's info.
-  await alice.page.getByRole('heading', { name: new RegExp(`${groupTitle}, 3 members`) }).click();
+  await alice.page.getByRole('button', { name: new RegExp(`${groupTitle}.*Group info`) }).click();
   await expect(alice.page.getByRole('heading', { name: 'Group info' })).toBeVisible();
   await shot(alice.page, 'phone-group-info-alice');
 

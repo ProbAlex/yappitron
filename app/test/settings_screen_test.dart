@@ -72,7 +72,7 @@ void main() {
       });
 
       testWidgets('every section lays out at the normal and the largest text size', (tester) async {
-        for (final scale in const [1.0, 1.6]) {
+        for (final scale in const [1.0, 2.0]) {
           await useSize(tester, size);
           final app = makeApp();
           for (final s in sectionsFor(app)) {

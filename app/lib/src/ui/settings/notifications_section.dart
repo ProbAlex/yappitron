@@ -40,9 +40,8 @@ class _NotificationsSectionState extends State<NotificationsSection> {
     PushResult result;
     try {
       result = on ? await app.enablePush() : await app.disablePush();
-    } catch (e) {
-      // A platform error, never a message or a username: say so and leave the switch off.
-      debugPrint('push ${on ? 'enable' : 'disable'} failed: ${e.runtimeType}: $e');
+    } catch (_) {
+      // Platform errors can include subscription details. Only show the generic failure.
       result = PushResult.failed;
     }
     if (!mounted) return;

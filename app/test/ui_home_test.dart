@@ -446,6 +446,13 @@ void main() {
       },
     );
 
+    testWidgets('home rows and filters fit 200 percent text at 360 dp', (tester) async {
+      final app = appWith(sample());
+      await pumpHome(tester, app, const Size(360, 800), textScale: 2.0);
+      expect(find.text(HomeStrings.title), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets(
       'the header: large title, account and compose buttons, no floating buttons',
       (tester) async {

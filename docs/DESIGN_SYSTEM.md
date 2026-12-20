@@ -492,3 +492,10 @@ set to Tidepool. The chat screen is not in these; the screenshot run has no conv
 
 `app.dart` builds the light and dark themes from `AppSettings.accent` and `ThemePreference`, so a
 change in Settings applies at once.
+
+## 12. V3 conversation controls
+
+- The Chats header keeps the account avatar, large title and compose action in one row. Filter chips wrap when the available width or text size requires it. Pinned chats have their own section.
+- Message and chat actions use the shared menu, with a reaction picker and keyboard and screen-reader actions. The conversation menu opens local search and shared media.
+- The voice composer holds the recording gesture while its controls replace the text field. Locked recordings can be paused, stopped, played back, discarded or sent. Voice messages show a waveform, playback position, speed and played state.
+- The account profile link uses a local QR code and platform sharing. Photo capture and image paste use the attachment confirmation and preparation path.

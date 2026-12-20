@@ -251,7 +251,7 @@ class RemoveDeviceSheet extends StatelessWidget {
     final theme = Theme.of(context);
     final c = context.yap;
     final d = device;
-    return Padding(
+    return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(
         YapSpace.lg,
         YapSpace.xs,
@@ -279,14 +279,15 @@ class RemoveDeviceSheet extends StatelessWidget {
             style: theme.textTheme.bodyMedium,
           ),
           const SizedBox(height: YapSpace.xl),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: YapSpace.sm,
+            runSpacing: YapSpace.sm,
             children: [
               TextButton(
                 onPressed: () => Navigator.pop(context, false),
                 child: const Text(DevicesStrings.cancel),
               ),
-              const SizedBox(width: YapSpace.sm),
               FilledButton(
                 style: FilledButton.styleFrom(
                   backgroundColor: c.danger,

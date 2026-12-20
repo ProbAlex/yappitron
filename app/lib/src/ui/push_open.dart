@@ -27,6 +27,8 @@ class _PushOpenHandlerState extends State<PushOpenHandler> {
     super.initState();
     widget.app.push.pendingOpen.addListener(_check);
     widget.app.addListener(_check);
+    // An app opened by a notification may have received its pending chat before this widget mounted.
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _check(); });
   }
 
   @override
@@ -49,6 +51,7 @@ class _PushOpenHandlerState extends State<PushOpenHandler> {
     _giveUp = null;
     app.push.pendingOpen.value = null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || app.phase != Phase.signedIn) return;
       yapNavigatorKey.currentState?.push(MaterialPageRoute<void>(
         builder: (_) => ChatScreen(app: app, conversationId: id),
       ));

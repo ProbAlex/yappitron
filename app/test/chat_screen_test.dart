@@ -23,6 +23,7 @@ import 'package:yappitron/src/ui/strings/menu.dart';
 import 'package:yappitron/src/ui/theme/bubble_cluster.dart';
 import 'package:yappitron/src/ui/theme/ghost_bubble.dart';
 import 'package:yappitron/src/ui/theme/widgets.dart';
+import 'package:yappitron/src/ui/theme/theme.dart';
 
 import 'ui_test_harness.dart';
 
@@ -96,9 +97,10 @@ Future<SemanticsHandle> _show(
   Widget home, {
   Brightness brightness = Brightness.light,
   ThemeMode mode = ThemeMode.light,
+  double textScale = largeText,
 }) async {
   final semantics = tester.ensureSemantics();
-  await pumpAt(tester, size, home, brightness: brightness, mode: mode);
+  await pumpAt(tester, size, home, brightness: brightness, mode: mode, textScale: textScale);
   await tester.pump(const Duration(seconds: 2));
   return semantics;
 }
@@ -420,6 +422,14 @@ void main() {
     },
   );
 
+  testWidgets('my message text uses the readable on-bubble colour', (tester) async {
+    final c = _chat(messages: [_msg(1, mine: true, text: 'readable message')]);
+    final sem = await _show(tester, phone, ChatScreen(app: _appWith(c), conversationId: c.id));
+    final text = find.text('readable message');
+    expect(tester.widget<Text>(text).style?.color, tester.element(text).yap.onBubbleMine);
+    sem.dispose();
+  });
+
   testWidgets('long press on a message opens its actions and Reply quotes the message', (tester) async {
     final c = _chat(messages: [_msg(1, text: 'meet for lunch?')]);
     final sem = await _show(tester, phone, ChatScreen(app: _appWith(c), conversationId: c.id));
@@ -640,6 +650,7 @@ void main() {
           ),
           brightness: Brightness.dark,
           mode: ThemeMode.dark,
+          textScale: 2.0,
         );
         expect(tester.takeException(), isNull);
         sem.dispose();

@@ -4,7 +4,7 @@ A push tells a device that something arrived in a chat. It never carries the mes
 text, or the group's name. The default banner says "New message", and a call says "Incoming call".
 Tapping the banner opens the app, which fetches and decrypts the message as usual.
 
-Pushes go only to a device that has no open connection to the server, has not muted the chat, and
+Pushes go only to a device that has no open connection to the server, has not muted the chat, has not blocked the sender, and
 has a subscription. The sender's own devices never get one. A device gets at most one push per chat
 every 3 seconds, so a burst of messages is one banner. What each party learns is written down in
 [THREAT_MODEL.md](THREAT_MODEL.md#push-notifications).

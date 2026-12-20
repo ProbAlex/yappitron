@@ -87,8 +87,9 @@ class _LinkTextState extends State<LinkText> {
   Widget build(BuildContext context) {
     _disposeRecognizers();
     final parts = splitLinks(widget.text);
+    final bodyStyle = Theme.of(context).textTheme.bodyLarge?.copyWith(color: widget.onAccent ? context.yap.onBubbleMine : context.yap.text);
     if (parts.every((p) => !p.isLink)) {
-      return widget.selectable ? SelectableText(widget.text) : Text(widget.text);
+      return widget.selectable ? SelectableText(widget.text, style: bodyStyle) : Text(widget.text, style: bodyStyle);
     }
     final linkColor = widget.onAccent ? context.yap.onBubbleMine : Theme.of(context).colorScheme.primary;
     final linkStyle = TextStyle(color: linkColor, decoration: TextDecoration.underline, decorationColor: linkColor);
@@ -98,7 +99,7 @@ class _LinkTextState extends State<LinkText> {
             if (p.url == null) TextSpan(text: p.text) else _linkSpan(p, linkStyle),
         ],
     );
-    return widget.selectable ? SelectableText.rich(span) : Text.rich(span);
+    return widget.selectable ? SelectableText.rich(span, style: bodyStyle) : Text.rich(span, style: bodyStyle);
   }
 
   TextSpan _linkSpan(TextPart p, TextStyle style) {

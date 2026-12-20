@@ -101,7 +101,7 @@ test.describe('phone width', () => {
     await shot(bob.page, 'phone-bob-list.png');
 
     // Bob opens the chat: Alice's latest message turns Read.
-    await bob.page.getByText(alice.name).first().click();
+    await bob.page.getByRole('button', { name: new RegExp(alice.name) }).first().click();
     await expect(bob.page.getByLabel('They said: are you around?')).toBeVisible();
     await expect(tick(alice.page, 'Read')).toBeVisible({ timeout: 20_000 });
     await shot(bob.page, 'phone-bob-chat.png');

@@ -214,6 +214,7 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
     final viewBottom = MediaQuery.viewInsetsOf(context).bottom;
     final people = model.people;
     final isGroup = model.isGroup;
+    final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.6;
     final locked = model.locked;
     final visible = _visibleTo.trim();
     final suggestions = suggestionsFor(
@@ -250,6 +251,7 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
               onCancel: () => Navigator.of(context).pop(),
             ),
             Flexible(
+              fit: largeText ? FlexFit.tight : FlexFit.loose,
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(
                   YapSpace.lg,
@@ -359,7 +361,7 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
                 ),
               ),
             ),
-            Expanded(
+            if (!largeText) Expanded(
               child: Center(
                 child: YapEmptyState(
                   scene: YapScene.quiet,

@@ -741,7 +741,7 @@ void main() {
         ),
         mode: ThemeMode.dark,
         brightness: Brightness.dark,
-        textScale: largeText,
+        textScale: 2.0,
       );
       await tester.tap(find.text('open'));
       await tester.pump();

@@ -38,7 +38,7 @@ test('profile invite, local search, pasted photo and shared media', async ({ bro
       transfer.items.add(new File([bytes], 'pasted.png', { type: 'image/png' }));
       document.activeElement?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }));
     }, photo);
-    await expect(a.getByRole('heading', { name: `Send to ${bob}` })).toBeVisible();
+    await expect(a.getByRole('alertdialog').getByText(`Send to ${bob}`, { exact: true })).toBeVisible();
     await button(a, 'Send').click();
     await expect(b.getByLabel(/pasted\.png/).first()).toBeVisible();
     await button(a, 'Chat menu').click();

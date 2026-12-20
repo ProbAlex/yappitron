@@ -78,9 +78,7 @@ class MessageRow extends StatelessWidget {
             child: entry.showAvatar
                 ? Padding(
                     padding: const EdgeInsets.only(right: YapSpace.sm),
-                    child: ExcludeSemantics(
-                      child: YapAvatar(name: m.sender, size: YapAvatar.small),
-                    ),
+                    child: YapAvatar(name: m.sender, size: YapAvatar.small),
                   )
                 : null,
           ),
@@ -194,6 +192,8 @@ class MessageRow extends StatelessWidget {
             child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: maxBubble),
               child: Semantics(
+                container: true,
+                explicitChildNodes: true,
                 label: mine
                     ? ChatStrings.saidByMe(m.text)
                     : ChatStrings.saidByThem(m.text),
@@ -534,18 +534,19 @@ class _Meta extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.yap;
-    final ink = onBubble ? c.onBubbleMine.withValues(alpha: 0.75) : c.textMuted;
+    final ink = onBubble && message.mine ? c.onBubbleMine.withValues(alpha: 0.85) : c.textMuted;
     final style = Theme.of(context).textTheme.labelSmall?.copyWith(
       color: ink,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     return Padding(
       padding: const EdgeInsets.only(top: YapSpace.xxs),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        alignment: WrapAlignment.end,
+        spacing: YapSpace.xs,
         children: [
           if (message.edited) Text(ChatStrings.edited, style: style),
-          if (message.edited) const SizedBox(width: YapSpace.xs),
           Text(shortTime(message.time), style: style),
           ReceiptTicks(
             conversation: conversation,

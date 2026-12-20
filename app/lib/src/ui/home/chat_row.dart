@@ -92,10 +92,12 @@ class _ChatRowState extends State<ChatRow> {
     final text = Theme.of(context).textTheme;
     final unreadRow = widget.unread > 0;
     final wide = ScreenClass.of(context) == ScreenClass.expanded;
+    final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.6;
+    final showTime = widget.time != null && !(largeText && (unreadRow || widget.markedUnread));
     final reduced = YapMotion.reduced(context);
 
     final row = SizedBox(
-      height: chatRowHeight,
+      height: (chatRowHeight + (MediaQuery.textScalerOf(context).scale(1) - 1.3) * 54).clamp(chatRowHeight, 160.0),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: YapSpace.sm),
         child: ListTile(
@@ -166,7 +168,7 @@ class _ChatRowState extends State<ChatRow> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (widget.time != null)
+                    if (showTime)
                       Text(
                         widget.time!,
                         style: text.labelSmall?.copyWith(
@@ -177,12 +179,12 @@ class _ChatRowState extends State<ChatRow> {
                         ),
                       ),
                     if (unreadRow) ...[
-                      const SizedBox(height: YapSpace.xs),
+                      if (showTime) const SizedBox(height: YapSpace.xs),
                       PillBadge(
                         label: widget.unread > 99 ? '99+' : '${widget.unread}',
                       ),
                     ] else if (widget.markedUnread) ...[
-                      const SizedBox(height: YapSpace.xs + 2),
+                      if (showTime) const SizedBox(height: YapSpace.xs + 2),
                       _GlowDot(
                         color: c.accent,
                         label: HomeStrings.markedUnreadLabel,

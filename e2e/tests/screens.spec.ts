@@ -28,7 +28,7 @@ for (const size of sizes) {
   test.describe(`${size.label} ${size.viewport.width}x${size.viewport.height}`, () => {
     test.use({ viewport: size.viewport });
     // The whole flow (sign-up, a second device, approval) takes several minutes.
-    test.setTimeout(300_000);
+    test.setTimeout(240_000);
 
     test('auth, recovery key, link waiting and devices', async ({ browser }: { browser: Browser }) => {
       const origin = process.env.E2E_URL ?? 'http://127.0.0.1:18165';
@@ -104,7 +104,7 @@ for (const size of sizes) {
 
     test('a conversation between two accounts, light and dark', async ({ browser }: { browser: Browser }) => {
       // Two accounts sign up per scheme: allow for both.
-      test.setTimeout(900_000);
+      test.setTimeout(240_000);
       for (const scheme of ['light', 'dark'] as const) {
         const suffix = scheme === 'dark' ? '-dark' : '';
         const shotAs = async (page: Page, name: string) => {
@@ -138,8 +138,7 @@ for (const size of sizes) {
         await expect(b.getByLabel(/good, just trying the new screen/)).toBeVisible();
 
         // Alice types without sending: Bob sees the ghost bubble.
-        await a.getByRole('textbox', { name: `Message ${nameB}` }).click();
-        await a.keyboard.type('are you the', { delay: 60 });
+        await fill(a, `Message ${nameB}`, 'are you the');
         await expect(b.getByLabel(/is typing: are you the/)).toBeVisible();
         await shotAs(b, 'chat-typing');
         await a.keyboard.type('re?', { delay: 60 });
@@ -148,6 +147,11 @@ for (const size of sizes) {
 
         await shotAs(a, 'chat-alice');
         await shotAs(b, 'chat-bob');
+        if (size.label === 'phone') {
+          await a.setViewportSize({ width: 360, height: 800 });
+          await a.emulateMedia({ reducedMotion: 'reduce' });
+          await shotAs(a, 'chat-360-reduced-motion');
+        }
         await ctxA.close();
         await ctxB.close();
       }
@@ -158,7 +162,7 @@ for (const size of sizes) {
 // The chat list with chats in it: Alice starts three chats, and Eve writes first, so she has a
 // message request. One page, resized from phone to desktop, so the people sign up only once.
 test.describe('chat list with chats', () => {
-  test.setTimeout(900_000);
+  test.setTimeout(240_000);
 
   test('four or more chats, phone then desktop', async ({ browser }: { browser: Browser }) => {
     const origin = process.env.E2E_URL ?? 'http://127.0.0.1:18165';
