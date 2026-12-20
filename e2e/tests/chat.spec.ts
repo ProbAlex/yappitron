@@ -55,8 +55,8 @@ test('two people chat end to end, with live typing', async ({ browser }) => {
   await alice.page.keyboard.press('Enter');
   await expect(alice.page.getByLabel('You said: hello bob, it is alice')).toBeVisible();
   await expect(bob.page.getByText('Message requests')).toBeVisible();
-  await expect(bob.page.getByRole('button', { name: new RegExp(`${alice.name} wants to chat with you`) })).toBeVisible();
-  await expect(bob.page.getByRole('button', { name: /hello bob, it is alice/ })).toBeVisible();
+  await expect(bob.page.getByRole('button', { name: new RegExp(`${alice.name}.*hello bob, it is alice`) })).toBeVisible();
+  await expect(button(bob.page, `Accept ${alice.name}`)).toBeVisible();
 
   // Bob opens the request and accepts.
   await bob.page.getByRole('button', { name: /hello bob, it is alice/ }).first().click();
@@ -88,8 +88,9 @@ test('two people chat end to end, with live typing', async ({ browser }) => {
 
   // Alice reloads the page: she is still logged in and her history is still there.
   await alice.page.reload();
-  await expect(alice.page.getByText(bob.name).first()).toBeVisible();
-  await alice.page.getByText(bob.name).first().click();
+  const row = alice.page.getByRole('button', { name: new RegExp(bob.name) }).first();
+  await expect(row).toBeVisible();
+  await row.click();
   await expect(alice.page.getByLabel('You said: are you there?')).toBeVisible();
   await expect(alice.page.getByLabel('They said: yes, loud and clear')).toBeVisible();
 
