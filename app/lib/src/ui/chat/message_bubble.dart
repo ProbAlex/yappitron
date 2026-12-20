@@ -21,6 +21,7 @@ import '../theme/theme.dart';
 import '../theme/widgets.dart';
 import 'chat_controller.dart';
 import 'chat_timeline.dart';
+import 'voice_note.dart';
 
 /// The widest a text bubble gets, on wide screens.
 const double kMaxBubbleWidth = 560;
@@ -162,14 +163,18 @@ class MessageRow extends StatelessWidget {
           : CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (m.attachments.isNotEmpty)
+        for (final voice in m.attachments.where((a) => a.isVoice))
+          Align(alignment: align, child: VoiceNote(
+            key: ValueKey(voice.id), app: app, conversationId: conversation.id, message: m, attachment: voice, width: media,
+          )),
+        if (m.attachments.any((a) => !a.isVoice))
           Align(
             alignment: align,
             child: Padding(
               padding: const EdgeInsets.only(bottom: YapSpace.xxs),
               child: AttachmentGroup(
                 host: host,
-                attachments: m.attachments,
+                attachments: m.attachments.where((a) => !a.isVoice).toList(),
                 width: media,
                 mine: mine,
               ),
