@@ -4,6 +4,7 @@
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api_client.dart';
@@ -29,7 +30,7 @@ const _measureImageBytes = 10 * 1024 * 1024;
 // ---------------------------------------------------------------- picking
 
 /// What the attach menu offers: photos and videos (the photo library), or any other file.
-enum AttachKind { photo, file }
+enum AttachKind { photo, camera, file }
 
 /// What the browser's photo dialog accepts. HEIC and HEIF are listed by name, so iPhone Safari
 /// offers the photo library with them. (The conversion to JPEG happens at send time.)
@@ -41,8 +42,16 @@ const photoAccept = 'image/*,image/heic,image/heif,.heic,.heif,video/*';
 /// file dialog during that gesture, so nothing may be awaited before the dialog opens.
 Future<List<OutgoingFile>> pickOutgoingFiles(AttachKind kind) async {
   final out = <OutgoingFile>[];
-  if (kind == AttachKind.photo && browserPickSupported) {
-    for (final p in await pickPhotosInBrowser(accept: photoAccept)) {
+  if (kind == AttachKind.camera && !browserPickSupported) {
+    final photo = await ImagePicker().pickImage(source: ImageSource.camera);
+    if (photo == null) return out;
+    if (await photo.length() > maxAttachmentBytes) throw ApiException(0, ChatStrings.pastedImageTooLarge);
+    out.add(await prepareOutgoingFile(photo.name, await photo.readAsBytes()));
+    return out;
+  }
+  if (kind != AttachKind.file && browserPickSupported) {
+    final camera = kind == AttachKind.camera;
+    for (final p in await pickPhotosInBrowser(accept: camera ? 'image/*' : photoAccept, camera: camera)) {
       out.add(await prepareOutgoingFile(p.name, p.bytes));
     }
     return out;

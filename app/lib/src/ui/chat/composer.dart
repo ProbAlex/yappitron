@@ -3,6 +3,7 @@
 // send. Sending runs here: replies carry the message they answer, edits go to the 15 minute window,
 // and a sent message can be taken back for a few seconds (the Sent / Undo pill is the screen's).
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -333,36 +334,38 @@ class _Field extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.yap;
     final pill = BorderRadius.circular(YapRadius.pill);
-    return TextField(
-      controller: controller,
-      focusNode: focus,
-      enabled: enabled,
-      minLines: 1,
-      // Grows to six lines, then scrolls.
-      maxLines: 6,
-      keyboardType: TextInputType.multiline,
-      textCapitalization: TextCapitalization.sentences,
-      onChanged: onChanged,
-      decoration: InputDecoration(
-        labelText: hint,
-        floatingLabelBehavior: FloatingLabelBehavior.never,
-        filled: true,
-        fillColor: c.surfaceRaised,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 18,
-          vertical: 12,
-        ),
-        border: OutlineInputBorder(
-          borderRadius: pill,
-          borderSide: BorderSide(color: c.border.withValues(alpha: 0.4)),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: pill,
-          borderSide: BorderSide(color: c.border.withValues(alpha: 0.4)),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: pill,
-          borderSide: BorderSide(color: c.accent, width: 2),
+    return Semantics(
+      label: hint,
+      child: ListenableBuilder(
+        listenable: controller,
+        builder: (context, _) => Stack(
+          alignment: Alignment.centerLeft,
+          children: [
+            TextField(
+              controller: controller,
+              focusNode: focus,
+              enabled: enabled,
+              minLines: 1,
+              maxLines: 6,
+              keyboardType: TextInputType.multiline,
+              textCapitalization: TextCapitalization.sentences,
+              onChanged: onChanged,
+              decoration: InputDecoration(
+                filled: true,
+                fillColor: c.surfaceRaised,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                border: OutlineInputBorder(borderRadius: pill, borderSide: BorderSide(color: c.border.withValues(alpha: 0.4))),
+                enabledBorder: OutlineInputBorder(borderRadius: pill, borderSide: BorderSide(color: c.border.withValues(alpha: 0.4))),
+                focusedBorder: OutlineInputBorder(borderRadius: pill, borderSide: BorderSide(color: c.accent, width: 2)),
+              ),
+            ),
+            if (controller.text.isEmpty)
+              Positioned(
+                left: YapSpace.lg,
+                right: YapSpace.lg,
+                child: IgnorePointer(child: ExcludeSemantics(child: Text(hint, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: c.textMuted)))),
+              ),
+          ],
         ),
       ),
     );
@@ -381,16 +384,17 @@ class _PlusButton extends StatelessWidget {
       tooltip: ChatStrings.attachTooltip,
       enabled: enabled,
       onSelected: onSelected,
-      itemBuilder: (context) => const [
-        PopupMenuItem(
+      itemBuilder: (context) => [
+        const PopupMenuItem(
           value: AttachKind.photo,
           child: Text(MediaStrings.attachPhotoOrVideo),
         ),
-        PopupMenuItem(
+        if (isTouchPlatform || (kIsWeb && ScreenClass.of(context) != ScreenClass.expanded))
+          const PopupMenuItem(value: AttachKind.camera, child: Text(MediaStrings.attachCamera)),
+        const PopupMenuItem(
           value: AttachKind.file,
           child: Text(MediaStrings.attachFile),
         ),
-        // TODO(camera): a camera choice needs a capture picker in attachments.dart (not in this change).
       ],
       child: Container(
         width: YapSpace.tapTarget,

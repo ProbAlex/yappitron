@@ -73,6 +73,7 @@ abstract final class MediaStrings {
   // Attaching
   static const attachPhotoOrVideo = 'Photo or video';
   static const attachFile = 'File';
+  static const attachCamera = 'Camera';
   static const removeAttachment = 'Remove';
   static const chooseAtLeastOne = 'Choose at least one file to send.';
 

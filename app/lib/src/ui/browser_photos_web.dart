@@ -17,12 +17,13 @@ bool get browserPickSupported => true;
 
 /// Opens the browser's file dialog for [accept] (for example "image/*,image/heic"). Returns what
 /// was chosen, or nothing if the person cancels.
-Future<List<BrowserPick>> pickPhotosInBrowser({required String accept}) async {
+Future<List<BrowserPick>> pickPhotosInBrowser({required String accept, bool camera = false}) async {
   final input = web.document.createElement('input') as web.HTMLInputElement;
   input
     ..type = 'file'
-    ..multiple = true
+    ..multiple = !camera
     ..accept = accept;
+  if (camera) input.setAttribute('capture', 'environment');
   input.style.display = 'none';
   web.document.body?.appendChild(input);
   final chosen = Completer<List<web.File>>();
