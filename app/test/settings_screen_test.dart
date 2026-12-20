@@ -184,7 +184,9 @@ void main() {
     final app = makeApp();
     await pumpApp(tester, Scaffold(body: sectionBody(app, settingsSectionById('media')!)));
     expect(app.settings.photoQuality, PhotoQuality.standard);
-        await tester.tap(find.byType(ChoiceTile<PhotoQuality>));
+    final quality = find.byType(ChoiceTile<PhotoQuality>);
+    await tester.ensureVisible(quality);
+    await tester.tap(find.text(SettingsStrings.photoQualityTitle));
     await tester.pumpAndSettle();
     await tester.tap(find.text(SettingsStrings.photoOriginal));
     await tester.pumpAndSettle();

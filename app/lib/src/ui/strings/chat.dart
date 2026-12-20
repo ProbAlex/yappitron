@@ -22,6 +22,8 @@ abstract final class ChatStrings {
       '$peer wants to chat. They cannot see when you read this, and live typing stays off until you accept.';
   static const decline = 'Decline';
   static const accept = 'Accept';
+  static const tooManyPastedImages = 'Paste up to 10 photos at once.';
+  static const pastedImageTooLarge = 'That photo is too large (100 MB maximum).';
   static const couldNotSendFile = 'Could not send the file';
   static const chatMenuTooltip = 'Chat menu';
 

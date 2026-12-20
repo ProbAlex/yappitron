@@ -18,6 +18,7 @@ import '../theme/glow_send_button.dart';
 import '../theme/theme.dart';
 import 'chat_timeline.dart';
 import 'voice_composer.dart';
+import 'paste_images.dart';
 
 /// The mic slot on the right of an empty field. Null for now; a later task puts the mic here.
 typedef MicSlotBuilder = Widget Function(BuildContext context);
@@ -74,6 +75,8 @@ class _ChatComposerState extends State<ChatComposer> {
   /// Files on their way out, by name, while a send is in progress.
   List<String> _sending = const [];
   String? _error;
+  bool _attaching = false;
+  late final VoidCallback _stopPasteListener;
 
   YapApp get app => widget.app;
 
@@ -130,9 +133,15 @@ class _ChatComposerState extends State<ChatComposer> {
   /// Opens the file dialog straight from the tap (the browser allows it only then), then asks for a
   /// caption as before and sends.
   Future<void> _attach(AttachKind kind) async {
+    if (!_attaching) await _attachFiles(pickOutgoingFiles(kind));
+  }
+
+  Future<void> _attachFiles(Future<List<OutgoingFile>> pending) async {
+    if (_attaching) return;
+    _attaching = true;
     final c = widget.conversation;
     try {
-      final files = await pickOutgoingFiles(kind);
+      final files = await pending;
       if (files.isEmpty || !mounted) return;
       final caption = await confirmSend(
         context,
@@ -154,6 +163,7 @@ class _ChatComposerState extends State<ChatComposer> {
     } catch (_) {
       if (mounted) setState(() => _error = ChatStrings.couldNotSendFile);
     } finally {
+      _attaching = false;
       if (mounted) setState(() => _sending = const []);
     }
   }
@@ -164,11 +174,16 @@ class _ChatComposerState extends State<ChatComposer> {
     // Enter is read before the text field sees it (a hardware handler runs ahead of focus handling,
     // which on the web does not reliably see Enter in a multi-line field).
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
+    _stopPasteListener = listenForImagePaste(
+      () => mounted && widget.enabled && widget.editing == null && !_attaching && widget.focus.hasFocus && (ModalRoute.of(context)?.isCurrent ?? true),
+      _attachFiles,
+    );
   }
 
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
+    _stopPasteListener();
     super.dispose();
   }
 

@@ -466,10 +466,10 @@ void main() {
       phone,
       Scaffold(body: _ComposerHarness(controller: controller)),
     );
-    expect(find.byTooltip(ChatStrings.sendTooltip), findsNothing);
+    expect(find.bySemanticsLabel(ChatStrings.sendTooltip), findsNothing);
     controller.text = 'hi';
     await tester.pump();
-    expect(find.byTooltip(ChatStrings.sendTooltip), findsOneWidget);
+    expect(find.bySemanticsLabel(ChatStrings.sendTooltip), findsOneWidget);
     sem.dispose();
   });
 

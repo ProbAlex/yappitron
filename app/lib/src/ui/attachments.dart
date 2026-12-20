@@ -43,7 +43,7 @@ Future<List<OutgoingFile>> pickOutgoingFiles(AttachKind kind) async {
   final out = <OutgoingFile>[];
   if (kind == AttachKind.photo && browserPickSupported) {
     for (final p in await pickPhotosInBrowser(accept: photoAccept)) {
-      out.add(await _outgoing(p.name, p.bytes));
+      out.add(await prepareOutgoingFile(p.name, p.bytes));
     }
     return out;
   }
@@ -53,16 +53,16 @@ Future<List<OutgoingFile>> pickOutgoingFiles(AttachKind kind) async {
     if (length > maxAttachmentBytes) {
       throw ApiException(0, '"${f.name}" is too large (the limit is ${maxAttachmentBytes ~/ (1024 * 1024)} MB).');
     }
-    out.add(await _outgoing(f.name, await f.readAsBytes()));
+    out.add(await prepareOutgoingFile(f.name, await f.readAsBytes()));
   }
   return out;
 }
 
-Future<OutgoingFile> _outgoing(String name, Uint8List bytes) async {
+Future<OutgoingFile> prepareOutgoingFile(String name, Uint8List bytes, {String? mime}) async {
   if (bytes.length > maxAttachmentBytes) {
     throw ApiException(0, '"$name" is too large (the limit is ${maxAttachmentBytes ~/ (1024 * 1024)} MB).');
   }
-  final mime = mimeForName(name);
+  mime ??= mimeForName(name);
   int? w, h;
   if (mime.startsWith('image/') && mime != 'image/svg+xml' && bytes.length <= _measureImageBytes) {
     final size = await imageSize(bytes);

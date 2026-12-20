@@ -353,9 +353,9 @@ Widget requestButtons(BuildContext context, YapApp app, Conversation c) {
         icon: const Icon(Icons.close),
         onPressed: () => runRequestAction(context, () => app.decline(c)),
       ),
-      IconButton.filled(
+      IconButton.filledTonal(
         tooltip: HomeStrings.acceptTooltip(c.title),
-        style: IconButton.styleFrom(backgroundColor: colors.accent, foregroundColor: colors.onAccent),
+        style: IconButton.styleFrom(backgroundColor: colors.accentSoft, foregroundColor: colors.onAccentSoft),
         icon: const Icon(Icons.check),
         onPressed: () => runRequestAction(context, () => app.accept(c)),
       ),

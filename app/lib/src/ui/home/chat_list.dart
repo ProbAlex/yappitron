@@ -97,7 +97,7 @@ class _ChatListState extends State<ChatList> {
     final keyIndex = <Key, int>{};
     void add(Key key, Widget w) {
       keyIndex[key] = items.length;
-      items.add(w);
+      items.add(KeyedSubtree(key: key, child: w));
     }
 
     for (final l in app.pendingLinks) {
@@ -119,7 +119,20 @@ class _ChatListState extends State<ChatList> {
         add(ValueKey('req-${c.id}'), _entrance(items.length, row));
       }
     }
+    final hasPins = chats.any((c) => app.settings.prefOf(c.id).isPinned);
+    var showedPinned = false;
+    var showedRecent = false;
     for (final c in chats) {
+      if (hasPins) {
+        final pinned = app.settings.prefOf(c.id).isPinned;
+        if (pinned && !showedPinned) {
+          add(const ValueKey('pinned-header'), const YapSectionHeader(title: HomeStrings.pinnedChats));
+          showedPinned = true;
+        } else if (!pinned && !showedRecent) {
+          add(const ValueKey('recent-header'), const YapSectionHeader(title: HomeStrings.recentChats));
+          showedRecent = true;
+        }
+      }
       final row = c.isGroup
           ? GroupChatTile(
               app: app,
@@ -164,7 +177,7 @@ class _ChatListState extends State<ChatList> {
         slivers: [
           SliverAppBar(
             pinned: true,
-            expandedHeight: 104,
+            toolbarHeight: (MediaQuery.textScalerOf(context).scale(28) + YapSpace.xl).clamp(56.0, 104.0),
             backgroundColor: colors.canvas,
             surfaceTintColor: Colors.transparent,
             elevation: 0,
@@ -173,10 +186,8 @@ class _ChatListState extends State<ChatList> {
             centerTitle: false,
             leading: _AccountButton(app: app),
             actions: [ComposeButton(app: app, onOpened: widget.onOpen)],
-            flexibleSpace: const FlexibleSpaceBar(
-              title: Text(HomeStrings.title),
-              titlePadding: EdgeInsetsDirectional.only(start: 16, bottom: 14),
-            ),
+            titleSpacing: YapSpace.xs,
+            title: Text(HomeStrings.title, style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700)),
           ),
           SliverToBoxAdapter(child: _toolbar(context)),
           body,
@@ -288,31 +299,28 @@ class _ChatListState extends State<ChatList> {
             ),
           ),
           const SizedBox(height: YapSpace.sm),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final (filter, label, count) in filters)
-                  Padding(
-                    padding: const EdgeInsets.only(right: YapSpace.sm),
-                    child: ChoiceChip(
-                      label: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(label),
-                          if (count > 0) ...[
-                            const SizedBox(width: YapSpace.xs),
-                            PillBadge(label: '$count'),
-                          ],
-                        ],
-                      ),
-                      selected: _filter == filter,
-                      showCheckmark: false,
-                      onSelected: (_) => setState(() => _filter = filter),
-                    ),
+          Wrap(
+            spacing: YapSpace.xs,
+            runSpacing: YapSpace.xs,
+            children: [
+              for (final (filter, label, count) in filters)
+                ChoiceChip(
+                  labelPadding: const EdgeInsets.symmetric(horizontal: YapSpace.xs),
+                  label: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(label),
+                      if (count > 0) ...[
+                        const SizedBox(width: YapSpace.xs),
+                        PillBadge(label: '$count'),
+                      ],
+                    ],
                   ),
-              ],
-            ),
+                  selected: _filter == filter,
+                  showCheckmark: false,
+                  onSelected: (_) => setState(() => _filter = filter),
+                ),
+            ],
           ),
         ],
       ),
