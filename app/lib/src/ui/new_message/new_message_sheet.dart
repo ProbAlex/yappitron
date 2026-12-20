@@ -85,12 +85,26 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
   String _previousTo = _sentinel;
   String _typingToken = '';
 
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_onHardwareKey);
+  }
+
+  bool _onHardwareKey(KeyEvent event) {
+    if (!mounted || !_bodyFocus.hasFocus || event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.enter) return false;
+    if (HardwareKeyboard.instance.isShiftPressed) return false;
+    _send();
+    return true;
+  }
+
   void _changed() {
     if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     model.removeListener(_changed);
     model.dispose();
     _to.dispose();
@@ -703,7 +717,9 @@ class _Composer extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: TextField(
+            child: Semantics(
+              label: label,
+              child: TextField(
               controller: controller,
               focusNode: focusNode,
               maxLines: 1,
@@ -726,6 +742,7 @@ class _Composer extends StatelessWidget {
                   borderSide: BorderSide.none,
                 ),
               ),
+            ),
             ),
           ),
           const SizedBox(width: YapSpace.xs),
