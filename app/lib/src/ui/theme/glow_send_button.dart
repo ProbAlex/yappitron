@@ -75,6 +75,7 @@ class _GlowSendButtonState extends State<GlowSendButton>
       builder: (context, child) =>
           Transform.scale(scale: _press.value, child: child),
       child: GestureDetector(
+        excludeFromSemantics: true,
         behavior: HitTestBehavior.opaque,
         onTapDown: enabled ? _down : null,
         onTapUp: enabled ? (_) => _up() : null,
@@ -101,6 +102,7 @@ class _GlowSendButtonState extends State<GlowSendButton>
       button: true,
       enabled: enabled,
       label: widget.semanticLabel ?? widget.tooltip,
+      onTap: enabled ? _tap : null,
       child: SizedBox(
         width: widget.size,
         height: widget.size,
@@ -108,8 +110,12 @@ class _GlowSendButtonState extends State<GlowSendButton>
       ),
     );
     if (widget.tooltip != null) {
-      button = Tooltip(message: widget.tooltip!, child: button);
+      button = Tooltip(message: widget.tooltip!, excludeFromSemantics: true, child: button);
     }
-    return button;
+    return FocusableActionDetector(
+      enabled: enabled,
+      actions: {ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) { _tap(); return null; })},
+      child: button,
+    );
   }
 }
