@@ -168,7 +168,18 @@ Future<void> showYapActionMenu(
   // Focus goes back to whatever had it, once the menu is gone.
   final before = FocusManager.instance.primaryFocus;
   final completer = Completer<VoidCallback?>();
+  var closed = false;
   late final OverlayEntry entry;
+  void onClosed(VoidCallback? chosen) {
+    if (closed) return;
+    closed = true;
+    try {
+      entry.remove();
+    } finally {
+      entry.dispose();
+      if (!completer.isCompleted) completer.complete(chosen);
+    }
+  }
   entry = OverlayEntry(
     builder: (_) => _MenuHost(
       entries: entries,
@@ -176,10 +187,7 @@ Future<void> showYapActionMenu(
       position: position,
       lifted: lifted,
       reduced: reduced,
-      onClosed: (chosen) {
-        if (entry.mounted) entry.remove();
-        if (!completer.isCompleted) completer.complete(chosen);
-      },
+      onClosed: onClosed,
     ),
   );
   overlay.insert(entry);
@@ -332,12 +340,15 @@ class _YapMenuTargetState extends State<YapMenuTarget> {
           AnimatedOpacity(
             opacity: visible ? 1 : 0,
             duration: YapMotion.duration(context, YapMotion.fast),
-            child: Focus(
-              onFocusChange: (f) => setState(() => _moreFocused = f),
-              child: IconButton(
-                tooltip: widget.moreLabel ?? MenuStrings.moreActions,
-                icon: Icon(Icons.more_horiz, color: c.textMuted),
-                onPressed: actions.isEmpty ? null : () => _open(),
+            child: IgnorePointer(
+              ignoring: !visible,
+              child: Focus(
+                onFocusChange: (f) => setState(() => _moreFocused = f),
+                child: IconButton(
+                  tooltip: widget.moreLabel ?? MenuStrings.moreActions,
+                  icon: Icon(Icons.more_horiz, color: c.textMuted),
+                  onPressed: actions.isEmpty ? null : () => _open(),
+                ),
               ),
             ),
           ),
@@ -408,6 +419,7 @@ class _MenuHostState extends State<_MenuHost> with SingleTickerProviderStateMixi
   late final AnimationController _animation;
   late final FocusScopeNode _scopeNode;
   bool _closing = false;
+  bool _notified = false;
 
   @override
   void initState() {
@@ -426,6 +438,13 @@ class _MenuHostState extends State<_MenuHost> with SingleTickerProviderStateMixi
     WidgetsBinding.instance.removeObserver(this);
     _animation.dispose();
     _scopeNode.dispose();
+    if (!_notified) {
+      _notified = true;
+      final onClosed = widget.onClosed;
+      // The overlay can go away (for example, the whole app is torn down) while the menu is open.
+      // Let the owner remove and dispose the entry once the disposal is over.
+      scheduleMicrotask(() => onClosed(null));
+    }
     super.dispose();
   }
 
@@ -440,7 +459,10 @@ class _MenuHostState extends State<_MenuHost> with SingleTickerProviderStateMixi
     if (_closing) return;
     _closing = true;
     _animation.reverse().whenComplete(() {
-      if (mounted) widget.onClosed(action);
+      if (mounted && !_notified) {
+        _notified = true;
+        widget.onClosed(action);
+      }
     });
   }
 
@@ -537,14 +559,7 @@ class _MenuOverlay extends StatelessWidget {
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(YapRadius.md),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(0xFF000000).withValues(alpha: 0.28),
-                              blurRadius: 24,
-                              spreadRadius: -2,
-                              offset: const Offset(0, 10),
-                            ),
-                          ],
+                          boxShadow: YapElevation.layered(c.brightness),
                         ),
                         child: IgnorePointer(
                           child: ExcludeSemantics(
@@ -676,6 +691,7 @@ class _MenuPanel extends StatefulWidget {
 class _MenuPanelState extends State<_MenuPanel> {
   /// The submenu on screen, and its title. Null: the top list.
   YapMenuSubmenu? _submenu;
+  final ScrollController _scroll = ScrollController();
 
   @override
   void initState() {
@@ -694,6 +710,7 @@ class _MenuPanelState extends State<_MenuPanel> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -781,9 +798,14 @@ class _MenuPanelState extends State<_MenuPanel> {
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      // A quick swipe down or out to either side closes the menu.
+      // A quick swipe down closes the menu at rest; once the menu has scrolled, a drag belongs
+      // to the list. A quick swipe out to either side always closes it.
       onVerticalDragEnd: (d) {
-        if (d.primaryVelocity != null && d.primaryVelocity! > 300) widget.onDismiss();
+        if (d.primaryVelocity != null &&
+            d.primaryVelocity! > 300 &&
+            (!_scroll.hasClients || _scroll.offset <= 0)) {
+          widget.onDismiss();
+        }
       },
       onHorizontalDragEnd: (d) {
         if (d.primaryVelocity != null && d.primaryVelocity!.abs() > 300) widget.onDismiss();
@@ -812,6 +834,7 @@ class _MenuPanelState extends State<_MenuPanel> {
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: SingleChildScrollView(
+                  controller: _scroll,
                   padding: const EdgeInsets.symmetric(vertical: YapSpace.xs),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -828,7 +851,8 @@ class _MenuPanelState extends State<_MenuPanel> {
   }
 }
 
-/// One row: 44 dp high, a 20 dp icon, a 15 sp label. Focusable when it can be chosen.
+/// One row: at least 44 dp high, a 20 dp icon, a label that wraps to two lines. Focusable when it
+/// can be chosen.
 class _Row extends StatelessWidget {
   const _Row({
     required this.label,
@@ -858,6 +882,7 @@ class _Row extends StatelessWidget {
       button: true,
       enabled: enabled,
       label: semanticsLabel ?? label,
+      onTap: enabled ? onTap : null,
       excludeSemantics: true,
       child: InkWell(
         autofocus: autofocus,
@@ -866,7 +891,7 @@ class _Row extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 44),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: YapSpace.lg),
+            padding: const EdgeInsets.symmetric(horizontal: YapSpace.lg, vertical: YapSpace.xs),
             child: Row(
               children: [
                 Icon(icon, size: 20, color: ink),
@@ -874,9 +899,9 @@ class _Row extends StatelessWidget {
                 Expanded(
                   child: Text(
                     label,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(fontSize: 15, color: ink),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: ink),
                   ),
                 ),
                 if (trailingIcon != null) Icon(trailingIcon, size: 20, color: c.textMuted),
