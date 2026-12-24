@@ -32,6 +32,9 @@ test('hold to record, send, and play a voice note', async ({ browser }) => {
     await alice.page.mouse.up();
     await expect(button(bob.page, 'Play voice message')).toBeVisible({ timeout: 30_000 });
     await button(bob.page, 'Play voice message').click();
+    // Move the pointer off the button: while hovered its tooltip is part of the
+    // button's accessible name on Flutter web, so an exact-name match would miss it.
+    await bob.page.mouse.move(0, 0);
     await expect(button(bob.page, 'Pause voice message')).toBeVisible();
     await expect(button(bob.page, 'Play voice message')).toBeVisible({ timeout: 15_000 });
   } finally {
