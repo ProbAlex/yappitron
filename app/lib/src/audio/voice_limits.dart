@@ -1,4 +1,4 @@
-// The limits of a voice message (docs/V3_PLAN.md 10.2). Pure constants, shared by the state, the
+// The limits of a voice message (docs/CORE_API.md). Pure constants, shared by the state, the
 // recorders and the models.
 
 /// The shortest recording that is sent. Shorter ones are discarded.

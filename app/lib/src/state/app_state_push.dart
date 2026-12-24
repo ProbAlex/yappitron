@@ -1,7 +1,7 @@
 part of 'app_state.dart';
 
 // Push notifications for this device: registration with the server, the mute map, and the
-// tap that opens a chat. The server side and the rules are in docs/PUSH.md and docs/V3_PLAN.md
+// tap that opens a chat. The server side and the rules are in docs/PUSH.md and docs/API.md
 // 10.4 and 10.5. Nothing here reads a message.
 //
 // Flow: the settings switch calls enablePush (a tap, so the browser may ask for permission). After

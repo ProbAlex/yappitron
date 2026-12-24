@@ -1,5 +1,5 @@
 // What the person does to a message: delete it (and undo a send), react, edit, reply and copy.
-// The controls travel as encrypted control messages (docs/V3_PLAN.md section 10.1); the handling on
+// The controls travel as encrypted control messages (docs/CORE_API.md); the handling on
 // every device is in message_controls.dart. Part of [YapApp] (see app_state.dart).
 
 part of 'app_state.dart';

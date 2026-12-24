@@ -1,0 +1,199 @@
+# Yappitron changelog and history
+
+This is the record of what was built in each round, the decisions made on the owner's behalf, and
+the production deployments. The living engineering docs are [API.md](API.md),
+[CORE_API.md](CORE_API.md), [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md), [MEDIA.md](MEDIA.md),
+[CALLS.md](CALLS.md), [PUSH.md](PUSH.md), [THREAT_MODEL.md](THREAT_MODEL.md) and
+[CI.md](CI.md). Earlier planning documents and their full text are in git history.
+
+## V1 (initial build)
+
+Yappitron is a self-hosted, end-to-end encrypted messenger meant to replace IMO HD. One Flutter
+codebase covers web, Windows, macOS, Linux, Android and iOS; a Rust gateway runs in Docker.
+
+Goals: mandatory end-to-end encryption (the server only ever sees ciphertext), live typing (the
+recipient sees a draft as it is typed, batched every 200 ms), no metadata logs, one codebase plus a
+browser client, and stateless gateways that can scale.
+
+Shipped in V1: signup with email verification, password reset, 1:1 text chat by exact username,
+message requests, live typing, multi-device approval with a recovery key, history archive,
+photos/videos/files with link previews, self-hosted web fonts. Architecture decisions: MLS
+(OpenMLS) in `yap-core`, OPAQUE password login, a byte-level core API (`crates/yap-ffi`,
+`crates/yap-wasm`), and a Postgres schema that stores only ciphertext per `(conversation, seq)`.
+See [CORE_API.md](CORE_API.md), [API.md](API.md) and [THREAT_MODEL.md](THREAT_MODEL.md).
+
+Milestones reached in V1: M0 (MLS + OPAQUE on native and WASM), M1 (server auth), M2 (message
+requests, 1:1 messaging, log catch-up), M3 (live typing), M4 (multi-device approval, archive,
+recovery key), M4b (encrypted attachments and link previews), M5 (platform builds, backups,
+no-log audit).
+
+## V2 (2026: groups, receipts, media, calls, settings, CI, redesign v1)
+
+Shipped and deployed on 2026-12-17:
+
+- Groups of up to 10 accounts, with create, invite, accept, leave, remove and rename.
+- Delivered and read receipts, "seen by" in groups, and per-chat receipt switches.
+- Rich media: photos, video, Markdown/text previews, link cards, download/save.
+- Voice and video calls (1:1 and groups), E2EE through a self-hosted LiveKit SFU, with screen
+  sharing; calls were switched on the same day.
+- Settings, privacy flags, blocks, synced sealed settings, account deletion, disappearing
+  messages, auto-download rules, photo metadata stripping, app lock PIN.
+- GitHub Actions CI running `scripts/check.sh` stages, and the V2 design system.
+
+Key decisions: groups are capped at 10 members; typing off and receipt off are sender-only;
+media is processed on the home server's SFU; copy is plain and lives in
+`app/lib/src/ui/strings/`; platform builds other than web and Linux are written but not verified on
+the dev machine.
+
+Production deployment (2026-12-17, from `main` `c7dbf86`, then calls enabled):
+
+- Before the change: database dump, copies of the compose and env files, the old gateway image
+  tagged `pre-v2`, and a copy of the web directory; a second dump just before cutover.
+- Migration `0005_v2.sql` was rehearsed on a throwaway restore (all five migrations applied, row
+  counts matched), then ran on gateway start in production with identical row counts.
+- Order: gateway first, then web files. Only the gateway container was recreated.
+- Verified: served files byte-identical to the build, app boots with no third-party requests and no
+  console errors, `/api/v1/calls/config` returns 401 unauthenticated. No sign-up smoke test on
+  production (it needs a real email code).
+- Rollback: retag `pre-v2`, restore compose/env/web copies. Migration 0005 only adds columns and
+  tables, so the old gateway runs on the new schema.
+- Stale browsers: after the update a browser kept showing the old app because app files had no
+  `Cache-Control`. The gateway now sends `Cache-Control: no-cache` with app files
+  (`crates/yap-server/tests/web_cache.rs`), deployed the same day.
+- Calls: SFU and a dedicated frp client run on the home server; media port 27020 tcp/udp through
+  the VPS tunnel. The VPS frp server logs client IPs at its default log level; raising it to `warn`
+  restarts the owner's game tunnels, so it was left for the owner.
+
+## V3 (2026-12-23: design refresh and the owner's ten requests)
+
+The owner asked for:
+
+1. Photos load on iPhone instead of "could not load this photo".
+2. Videos download on iPhone instead of silently doing nothing.
+3. A modern look instead of the old UI.
+4. Voice messages: hold the voice icon to record and send.
+5. Delete chats from the main chat list.
+6. Long-press options on messages and chats (copy, delete, mute, block, and so on).
+7. A real Block button in the app.
+8. New chat and group buttons in the Chats area instead of a floating button.
+9. An iMessage-style New message flow instead of one input field.
+10. A polish pass so it does not look like a preproduction MVP.
+
+The owner also approved desktop Web Push (no push on phone browsers in web-only mode; native apps
+get FCM/APNs), and the extras: reactions, replies, undo send, pinned chats, search in chat, shared
+media gallery, edit a sent message, invite links `/@name` with local QR codes, local send/receive
+sounds, camera capture and image paste.
+
+Shipped in V3 (the `feature/polish` integration branch):
+
+- iPhone media fix: HEIC and large photos redrawn in the browser before sending (also removes
+  location data), clear error states, Diagnostics screen, WebKit test lane; video progress, limits
+  and Save fallback.
+- V3 design system ("glow means live"): shared tokens, Figtree font, six palettes with Tidepool
+  default, light and dark, boot screen, glass bars, ghost typing bubble, grouped bubbles, sheets,
+  skeletons, motion and reduced motion.
+- New chat screen: day chips, grouped bubbles, new-message divider, jump button, morphing composer,
+  reply/edit modes, reaction chips, edit marker, ghost bubble, five-second Undo pill.
+- New message sheet: To: chips, Recent, From your groups, exact-name lookup, one person = direct
+  chat, two or more = group (up to 10), chat created when the first message is sent.
+- `YapActionMenu`: shared long-press/right-click/keyboard/screen-reader menu for chat rows, message
+  requests, group members and messages, plus the chat header menu; Pin/Mute/delete with undo/Block
+  entry points.
+- Voice messages: browser `MediaRecorder` / native `record` recorder layers, voice attachment
+  fields (`kd`, `du`, `pk`), send/load/played state, auto-download default on; the UI (hold to
+  record, slide to cancel or lock, waveform, speed, unplayed dot, auto-play next) on
+  `feature/polish`.
+- Search in chat, shared media gallery, invite links `/@name` with local QR, camera capture and
+  image paste.
+- Desktop Web Push (service worker without any `fetch` handler, VAPID key generated and sealed
+  under `YAP_SERVER_SECRET`) and a deferred native FCM client. Native push waits for the owner's
+  Firebase project, APNs key and `YAP_FCM_*` settings ([PUSH.md](PUSH.md)).
+
+Decisions made for the owner (they were asleep): no design checkpoint; delete for everyone is
+allowed with an honest caveat; photos default to Standard (2560 px, JPEG 85) with an Original
+option; voice uses the browser's recorder rather than a hand-built WASM Opus codec; Tidepool is the
+default palette; notifications are desktop-browser only in web mode; finished milestones go straight
+to production after a backup; a plain Block keeps the chat in the list while "Block and delete"
+hides it (unconfirmed by the owner).
+
+Verification on 2026-12-23: `scripts/check.sh lint rust app` (731 Dart tests), `server wasm`
+(32 core tests in WASM), `web e2e` (20 browser specs in Chromium plus the native e2e files),
+`webkit` (2 iPhone 14 profile WebKit tests), `calls` (5 tests against a real LiveKit SFU, 1
+spec-skipped test), plus screenshot runs in light and dark. Real iPhone, real microphones, native
+builds and native push remain unverified here.
+
+Production deployment (2026-12-23):
+
+- Backups in `/home/adial/office`: `backup-pre-v3-20261223-235353.sql`, a second
+  `backup-pre-v3-cutover-20261223-235353.sql`, compose/env copies, `web.pre-v3-20261223-235353`,
+  and the previous image tagged `yappitron-gateway:pre-v3` (`db8f859e1b4c`).
+- Migration `0006_push.sql` was rehearsed on a throwaway restore (all six migrations applied,
+  row counts matched, health check passed, push and calls config routes returned 401). Production
+  applied migration 6 on gateway start.
+- Source `main` (`e244e20`) transferred by git bundle and fast-forwarded in
+  `/home/adial/office/yappitron-src`; image built with `docker compose build yappitron-gateway`
+  (`sha256:78ef9847...`). Only `yappitron-gateway` was recreated.
+- Web files synced in place (785 files); served `sw.js` and `main.dart.js` SHA-256 matched the
+  build.
+- Verified after deploy: migrations 1-6 `success`, row counts unchanged (accounts 3, devices 6,
+  conversations 3, members 6, messages 109, blobs 15, archive 166, push_subscriptions 0),
+  `server_config` has `opaque_setup_v1` and `vapid_key_v1`, `GET /` sends `Cache-Control: no-cache`
+  and the strict CSP, `/api/v1/push/config` and `/api/v1/calls/config` return 401 without a session,
+  `sw.js` has no `fetch` handler, and a headless Chromium load made 19 requests all to our host
+  with no console or page errors.
+- Not verified in production: authenticated push config response, a live call, and a real push
+  delivery. Rollback: retag `yappitron-gateway:pre-v3` as `local`, restore the web copy, recreate
+  only the gateway (migration 0006 is additive).
+
+## V3.1 (2026-12-24: fixes after real-device use)
+
+### What the owner asked for
+
+- Pin messages in chats.
+- Fix deleting chats from the main Chats screen by swipe-left + Delete; make all row actions work.
+- On desktop, right-click instead of the mobile swipe UI.
+- Make everything render properly on mobile and PC.
+- Make the UI not feel laggy on mobile.
+- Use Google's Stitch design skill (`google-labs-code/stitch-skills`) so the UI does not look sloppy.
+- Fix cameras flickering in calls.
+- Let people rejoin a call while someone else is still in it, instead of starting a new out-of-sync call.
+- Sending must not flicker or reset the mobile keyboard.
+- The caret in "Message" was in the middle of the M; it must sit at the start.
+- The voice microphone must be hold-to-record with swipe to lock or cancel, not click-to-open.
+- Clean up and consolidate completed markdown files.
+- Attach photos/videos on the message bar instead of the old submenu/dialog.
+- Paste images, GIFs and any other files.
+- Make links in message text clickable (not only links in embed cards).
+- Stop the website going entirely black when swiping out of a menu.
+- Use swarms of DeepSeek V4.1 Flash 1214 agents for the implementation, with code review and app
+  review at launch.
+
+### What shipped
+
+- **Pinned messages.** A new encrypted control message `ctl: 'pin'`, `cd: {t: seq, on: bool}` (highest sequence number wins, idempotent, order-independent, never unread, never a push). Any joined member of a direct chat or group can pin or unpin any ordinary message. Pins are kept in `TargetControls` (`"p": {"s": seq, "on": bool}`), survive reload and archive replay, and are cleared by a retract or expiry. The message menu has Pin message / Unpin message, the bubble shows a pin mark, and a 44 dp bar under the chat header shows the newest pinned message. Tapping it jumps to the message; with more than one pin a count button opens a "Pinned messages" sheet where each row can jump to or unpin its message.
+- **Clickable links in message text.** `LinkText` inside bubbles now renders each link as an inline interactive widget with a real semantics node (`link: true`, the URL as its label, a tap action and a pointer cursor) instead of relying on a canvas `TapGestureRecognizer` hidden under the bubble's semantics group. Tapping a link follows the "Ask before opening links" setting and its confirmation dialog. Selectable text in document readers keeps the old span recognizer.
+- **Swipe actions fixed and desktop right-click.** `SwipeRow` now shares a gesture arena team with the row's long-press menu target, so a horizontal swipe past the touch slop wins immediately and cancels the long press. It uses one `AnimationController` and `Transform.translate` (transform-only animation) instead of rebuilding the row per pixel. Swipe-left reveals Mute and Delete (or Leave), with the confirm sheet, "Chat deleted." toast and Undo; swipe-right reveals Pin and Mark read/unread. Row action errors are shown in a SnackBar, and `onDeleted` clears the wide-layout detail pane immediately. Swipe is enabled only on touch platforms and non-wide layouts: on desktop, right-click opens the compact menu at the cursor (tested at 1280 and 780 widths) and the hover "..." button works; browser context-menu disabling is reference-counted across hovered targets.
+- **Menu overlay rewrite (black screen).** The action menu no longer pushes a `PageRouteBuilder`; it is hosted in the root `Overlay` by `YapMenuTarget`/`showYapActionMenu`, with a fixed-radius backdrop blur (desktop only) and opacity-only animation. System/browser back, Escape, outside tap, vertical swipe and horizontal swipe all close it without leaving a black frame or popping the screen below. `CallsOverlay` now listens to the app directly so ring and call layers repaint reliably (this was the cause of the callee not seeing the incoming-call banner after the root rebuild scoping).
+- **Message bar attachments, paste, caret and send focus.**
+  - Chosen or pasted photos, GIFs, videos and files stage as chips above the text field (image thumbnails, file badges, remove buttons, upload progress). Caption is typed in the main message field; one Send sends files and caption. Files and text are cleared only after success and kept on failure. The old "Send to <peer>" dialog is gone from the send flow.
+  - Paste reads every `clipboardData.items` file (and falls back to `clipboardData.files`), sniffs GIF/PNG/JPEG/WebP/PDF from the bytes when MIME or name is missing, and stages them: images, animated GIFs (kept as GIF), videos and any other files.
+  - The caret/hint misalignment is fixed: the field uses an `InputDecoration` hint at the same padding as the caret, so the typing bar starts at the start of "Message". Border width no longer changes on focus.
+  - Sending keeps focus in the field: focus is requested synchronously before clearing, the field stays mounted, the busy indicator is in a fixed 4 px slot and the Undo pill floats in the message stack instead of shifting the composer. Typing during a slow send is preserved (the controller clears only if it still holds the sent text; attaching/pasting is paused while sending).
+  - Attaching files now also shows the Undo pill.
+- **Voice microphone gesture.** Hold the mic for 250 ms to start recording (a plain tap does nothing). While held, slide left for a pending-cancel state ("Release to cancel"); releasing cancels, sliding back right resumes. Slide up to lock hands-free with Delete/Pause/Stop/Send/listen-back. Release sends, under 1 s is discarded, 5 minutes/8 MB caps remain. Enter/Space and screen readers still toggle hands-free. Tests cover a tap, short hold, slide-left, slide-back, slide-up lock, 200% text, dark mode and reduced motion.
+- **Mobile performance.** `YapRoot` now listens only to a `rootChanges` notifier (phase, theme, accent, text scale, reduce motion, haptics) instead of the whole app, so typing and message notifications no longer rebuild `MaterialApp` and every route. Incoming typing notifications are coalesced with a 90 ms trailing throttle (the final preview text is always delivered). `GlassBar` uses a solid surface on Android and iOS (desktop and desktop web keep the frosted blur). `LiveGlow` keeps static shadow geometry and animates only opacity. `ChatMessageList` replaced the per-row `GlobalKey` map with row contexts, adds `RepaintBoundary` around rows, and avoids duplicate header measurements. `GhostBubble` builds settled text statically.
+- **Stitch taste-design polish.** Applied the offline `taste-design` skill from `google-labs-code/stitch-skills` (Stitch MCP itself is not configured here): transform/opacity-only motion, clean spatial separation, real input hints, 44 px targets, skeletons/empty/error states, no slop. The New message sheet's To: field is now one clean wrapped input with the "Their username" prompt aligned with the caret and the exact accessible name kept; chips, group-name field, counters and error/notice blocks are restyled. Shared widgets gained `YapPressable` (transform-only press scale), cleaner tiles, headers, cards, avatars and empty states. Chat banners, group info/chrome and image/video/file cards were tightened for 360/390/768/1280 widths, light/dark, 100%/200% text; group info dialogs use `TextFormField` to avoid a disposed-controller crash.
+- **Calls: camera flicker and rejoin.**
+  - `CallScreen` is now one persistent keyed `Stack` of positioned tiles; tiles change geometry only, never their tree position. `VideoTrackRenderer` keys no longer include the changing `mediaStreamTrack.id`, video renderers are in `RepaintBoundary`, video tiles use an opacity-only speaking ring instead of the shadow animation, and media notifications are coalesced and deduplicated by a signature.
+  - New server route `GET /api/v1/conversations/{id}/call/active` (join token tags the LiveKit room metadata with an opaque HMAC conversation tag plus the random call id; the route calls `RoomService/ListRooms` with a 60 s `roomList`-only token; 401/403/404/429/502 as documented in API.md; no DB migration).
+  - Joining tags: `OngoingCall` per chat, `refreshActiveCall` with a short cache, header polling while a chat is open and not in a call, and a `Join call` button in the chat header. Starting a call while one is ongoing joins that call; a failed lookup refuses to start a second room instead of splitting people. Leaving while others remain sends `leave` and keeps the room; only the last participant sends `end`. The real-LiveKit spec now leaves a call, sees Join call, rejoins the same room and has media flowing again.
+- **Wide-layout / integration fixes.** Opening an unread chat on the wide layout no longer calls `markRead` during build (moved to a post-frame callback, with a regression test); the menu backdrop blur test explicitly runs on a desktop platform; the voice scrubber test uses the semantics owner API.
+- **Docs consolidation.** Completed planning and hand-off documents were merged into this changelog and the living docs: V3 contracts (message envelope, controls including `pin`, voice fields, synced chat state, push routes, active-call route, room metadata) moved into `CORE_API.md` and `API.md`, design and platform notes kept in `DESIGN_SYSTEM.md`/`CALLS.md`/`PUSH.md`/`THREAT_MODEL.md`, and `DESIGN.md`, `V2_PLAN.md`, `V3_PLAN.md`, `HANDOFF_V3.md`, `V3_AGENT_RULES.md` and `spikes/calls.md` removed. Code comments were updated to point at the living docs. (The applied migration `0005_v2.sql` still has its original comment naming `V2_PLAN.md`; a migration file must not change because sqlx checks its checksum.)
+
+### Verification (2026-12-24)
+
+(To be updated after the final release check and reviews.)
+
+### Production deployment (2026-12-24)
+
+(To be updated after deployment.)

@@ -175,7 +175,7 @@ class PendingPreview {
 const maxMessageChars = 4000;
 
 /// How long after sending a message its author may edit it (the sender's clock, see
-/// docs/V3_PLAN.md section 10.1).
+/// docs/CORE_API.md).
 const editWindow = Duration(seconds: 900);
 
 class ChatMessage {
@@ -231,7 +231,7 @@ class ChatMessage {
 
   /// Set on control messages: `rcpt` (receipt watermarks), `meta` (group name), `timer`
   /// (disappearing messages), `sys` (a line like "ana added bo"; the only kind that is shown).
-  /// See docs/V2_PLAN.md. Null for ordinary messages.
+  /// See docs/CORE_API.md. Null for ordinary messages.
   final String? ctl;
 
   /// Payload of a control message.

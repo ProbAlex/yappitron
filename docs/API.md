@@ -127,7 +127,7 @@ other devices), builds the MLS group and a single Welcome, and posts it. Everyon
 | `POST /api/v1/conversations/{id}/leave` | `204`; see "Groups" |
 | `POST /api/v1/conversations/{id}/members` `{username, commit, welcome, recipients, base_seq}` | `{seq}`; see "Groups" |
 | `POST /api/v1/conversations/{id}/members/{username}/remove` `{commit, base_seq}` | `{seq}`; see "Groups" |
-| `POST /api/v1/conversations/{id}/messages` `{kind, data}` | `{seq}` (`kind`: 0 commit, 1 message) |
+| `POST /api/v1/conversations/{id}/messages` `{kind, data, notify?}` | `{seq}` (`kind`: 0 commit, 1 message; `notify: true` allows a push for an ordinary message, default false) |
 | `GET /api/v1/conversations/{id}/messages?after=&limit=` | `{messages:[{seq,kind,data}]}` |
 | `POST /api/v1/conversations/{id}/ack` `{seq}` | `204` |
 | `POST /api/v1/conversations/{id}/prune` `{upto_seq}` | `204`; disappearing messages, see below |
@@ -135,6 +135,11 @@ other devices), builds the MLS group and a single Welcome, and posts it. Everyon
 | `DELETE /api/v1/welcomes/{id}` | `204` (after joining locally) |
 
 Create (both shapes):
+
+- Only ordinary messages may set `notify: true`; control messages never do. The server pushes only
+  when the recipient has no live connection, has not muted the chat and has a subscription (see
+  [PUSH.md](PUSH.md)).
+
 
 - `member` (direct chat) or `members` (group, 2 to 9 other usernames, each once; yourself or an
   unknown username is refused). Send exactly one of the two: `400` otherwise.
@@ -253,25 +258,48 @@ See [MEDIA.md](MEDIA.md) for the design.
 - `POST /api/v1/link-preview` `{url}` -> `{url, title, description, site, image?: {mime, data}}`
   (`data` base64url). 400 with a plain reason if the page cannot be previewed; 404 if disabled.
 
+## Push notifications
+
+Rules and payloads are in [PUSH.md](PUSH.md); what the push service learns is in
+[THREAT_MODEL.md](THREAT_MODEL.md#push-notifications). Every route needs a session
+(`401` without one).
+
+| Request | Response |
+|---|---|
+| `GET /api/v1/push/config` | `{web: {vapid_public}, fcm: bool}` (the VAPID key is generated on first start and sealed in the database under `YAP_SERVER_SECRET`) |
+| `PUT /api/v1/push/subscription` `{kind:"web", endpoint, p256dh, auth, show_sender, muted}` | `204`; one subscription per device (upsert) |
+| `PUT /api/v1/push/subscription` `{kind:"fcm", token, platform:"ios"\|"android", show_sender, muted}` | `204` (requires `YAP_FCM_PROJECT_ID` and `YAP_FCM_SERVICE_ACCOUNT_FILE` on the gateway) |
+| `DELETE /api/v1/push/subscription` | `204` |
+| `PUT /api/v1/push/muted` `{muted:{conversationId: expiryMs}}` | `204`; `-1` means until turned off, at most 500 entries |
+
+Web Push endpoints must be `https` and public (unless the development-only
+`YAP_DEV_PUSH_ALLOW_HTTP=1` is set). A `404` or `410` from a browser push service, or
+`UNREGISTERED` from FCM, removes the subscription. The VAPID key pair is lost if
+`YAP_SERVER_SECRET` is lost, and every browser then has to subscribe again.
+
 ## Calls (LiveKit SFU, only when `YAP_CALLS=on`)
 
 Group calls use a self-hosted LiveKit SFU that forwards media the clients have encrypted with keys
 from their MLS group. The gateway mints the join tokens and proxies the SFU's signalling on its own
 origin, so the web app's `connect-src 'self'` holds. Media goes straight to the SFU's UDP and TCP
 ports. Operator setup: [deploy/home/README.md](../deploy/home/README.md). The verified LiveKit
-behaviour: [spikes/calls.md](spikes/calls.md).
+behaviour: [CALLS.md](CALLS.md) ("Spike results").
 
 - `GET /api/v1/calls/config` -> `{enabled, max_participants: 10}` (needs a session).
 - `POST /api/v1/conversations/{id}/call` with `{call_id}` -> `{token, room, identity, url}`.
   - `call_id` is 16 to 32 random bytes, base64url. The caller picks it and the members share it
-    inside the encrypted conversation: the server never sees it in plaintext.
+    inside the encrypted conversation. The gateway sees the random id in this token request, but
+    it is never stored in the database.
   - `room` = base64url(HMAC-SHA256(a key derived from the server secret, conversation id || call_id)).
     Every member who uses the same `call_id` gets the same room. The SFU never sees a conversation
     id, and a room name cannot be linked to a conversation without the server secret.
   - `identity` = the caller's device id. `token` is an HS256 LiveKit access token: `iss` is
     `YAP_LIVEKIT_KEY`, `sub` is the identity, `nbf` now minus 10 s, `exp` now plus 10 min, and the
     grant is `video: {room, roomJoin: true, canPublish: true, canSubscribe: true,
-    canPublishData: false}`. There is no name and no metadata.
+    canPublishData: false}`. The token also carries `roomConfig: {name: room, metadata:
+    "v1:<conversation tag>:<call_id>"}`, where the conversation tag is an HMAC of the conversation
+    id under the LiveKit secret, so the SFU can store opaque room metadata without seeing the
+    conversation id. No participant name or personal metadata is sent.
   - `url` is `"/"`, the origin root. The LiveKit SDK appends `/rtc/v1` (or `/rtc`) itself, so
     `"/rtc"` would make it request `/rtc/rtc/v1`.
   - 404 when calls are off. 401 without a session. 403 for a pending (unapproved) device, for a
@@ -285,7 +313,16 @@ behaviour: [spikes/calls.md](spikes/calls.md).
   native clients as `Authorization: Bearer <token>`, and both are forwarded unchanged. A rejected upgrade or validation keeps the SFU's status and
   body (for example 401 or 403). Messages and frames are capped at 1 MiB. 404 when calls are off.
   `/rtc/v1` is the path the v1 SDK tries first.
-- Nothing about calls is persisted. The token counters are in memory.
+- `GET /api/v1/conversations/{id}/call/active` -> `{call_id: "<id>"}` when a LiveKit room tagged
+  for this conversation currently has participants, `{call_id: null}` when the SFU answered and none
+  is active. It lets a device that left or missed the ring rejoin the same call instead of starting
+  a second room. Needs a session and joined membership (`401` without one, `404` when calls are off,
+  `403` for a non-member or unjoined device, `429` after 120 lookups per account per hour, `502`
+  when the SFU cannot be reached; a `502` is never reported as "no active call"). The gateway
+  queries LiveKit's `RoomService/ListRooms` with a 60-second token granted only `roomList`.
+- Nothing about calls is persisted in the database. The token counters and mute/ring rate limits are
+  in memory; active rooms are discovered from the SFU's room list (which keeps a room for the
+  configured departure timeout after the last participant leaves, but empty rooms are ignored).
 
 ## Other
 

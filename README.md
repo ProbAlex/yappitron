@@ -18,7 +18,7 @@ A self-hosted, end-to-end encrypted messenger with **live typing**: see what the
 
 > **Status: pre-release.** The crypto core, accounts, the messaging server and the Flutter app work end to end and are covered by automated tests on the web and on Linux. Calls are verified in the browser against a real SFU. Android, iOS, macOS, Windows and Wayland screen sharing are written but have not been built or run, so treat them as unverified. Not audited. Do not use for high-risk communication.
 
-See [docs/DESIGN.md](docs/DESIGN.md) for the design, [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) for how the app looks, [docs/MEDIA.md](docs/MEDIA.md) for photos, video and files, [docs/CI.md](docs/CI.md) for the test suites, [docs/CALLS.md](docs/CALLS.md) for calls, [docs/API.md](docs/API.md) for the server API, [docs/CORE_API.md](docs/CORE_API.md) for the client crypto boundary, and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for what the server can and cannot see.
+See [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) for how the app looks, [docs/MEDIA.md](docs/MEDIA.md) for photos, video and files, [docs/PUSH.md](docs/PUSH.md) for push notifications, [docs/CI.md](docs/CI.md) for the test suites, [docs/CALLS.md](docs/CALLS.md) for calls, [docs/API.md](docs/API.md) for the server API, [docs/CORE_API.md](docs/CORE_API.md) for the client crypto boundary, [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for what the server can and cannot see, and [docs/CHANGELOG.md](docs/CHANGELOG.md) for the project history and past releases.
 
 ## Layout
 

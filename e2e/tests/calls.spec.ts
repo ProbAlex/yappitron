@@ -253,6 +253,6 @@ test.describe('calls', () => {
   });
 
   test('a participant with the wrong key does not render video', async () => {
-    test.skip(true, 'needs a test hook that installs a wrong key on one side; the spike verified this (docs/spikes/calls.md)');
+    test.skip(true, 'needs a test hook that installs a wrong key on one side; the spike verified this (docs/CALLS.md)');
   });
 });

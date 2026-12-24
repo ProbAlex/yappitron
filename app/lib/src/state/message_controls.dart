@@ -1,4 +1,4 @@
-// Message-level controls: `retract`, `edit`, `react` and `pin` (docs/V3_PLAN.md section 10.1). Pure logic,
+// Message-level controls: `retract`, `edit`, `react` and `pin` (docs/CORE_API.md). Pure logic,
 // with no server and no core: the handler checks what a peer sent, records it on the conversation
 // and shows it on the target. A peer's message is untrusted input, so anything malformed is ignored.
 //
