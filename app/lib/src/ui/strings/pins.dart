@@ -23,5 +23,9 @@ abstract final class PinStrings {
   static String rowLabel(String sender, String preview, String time) =>
       '$sender, $preview, $time';
 
+  /// Tooltip and accessible name of one row's unpin button.
+  static String unpinFrom(String sender, String preview) =>
+      'Unpin message from $sender: $preview';
+
   static const pinnedEmpty = 'No pinned messages';
 }

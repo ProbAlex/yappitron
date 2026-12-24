@@ -19,6 +19,12 @@ extension YapAppControl on YapApp {
   /// [live]: the message arrived while this device is connected (not while it catches up); only
   /// live call rings are shown (see app_state_calls.dart).
   void _applyControl(Conversation c, ChatMessage m, {bool live = false}) {
+    if (m.ctl != null) {
+      if (m.seq > 0) c.controlSeqs.add(m.seq);
+      // Pin or other state that arrived earlier for this sequence number is now known to target
+      // a control message, never an ordinary one: drop it.
+      c.targetControls.remove(m.seq);
+    }
     final d = m.data ?? const <String, dynamic>{};
     switch (m.ctl) {
       case 'rcpt':
