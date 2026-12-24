@@ -1,7 +1,7 @@
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb;
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
@@ -11,8 +11,10 @@ import 'theme.dart';
 ///
 /// The blur is skipped, and a solid surface is used instead, when [blurEnabled] is false, when
 /// the platform asks for more contrast (`MediaQuery.highContrast`, the closest signal Flutter gives
-/// for "reduce transparency"), or on touch-first platforms (phones and the web), where the blur
-/// costs more than it adds. The solid colour is the same surface colour at full strength.
+/// for "reduce transparency"), or on Android and iOS (including their browsers), where the blur
+/// costs more than it adds. Desktop and desktop web keep the frosted blur; Flutter web's
+/// `defaultTargetPlatform` follows the browser's operating system, so a mobile browser is treated
+/// as touch-first. The solid colour is the same surface colour at full strength.
 class GlassBar extends StatelessWidget {
   const GlassBar({
     super.key,
@@ -30,9 +32,8 @@ class GlassBar extends StatelessWidget {
   static bool blurAllowed(BuildContext context) =>
       blurEnabled &&
       !MediaQuery.highContrastOf(context) &&
-      !(kIsWeb ||
-          defaultTargetPlatform == TargetPlatform.android ||
-          defaultTargetPlatform == TargetPlatform.iOS);
+      defaultTargetPlatform != TargetPlatform.android &&
+      defaultTargetPlatform != TargetPlatform.iOS;
 
   final Widget child;
 

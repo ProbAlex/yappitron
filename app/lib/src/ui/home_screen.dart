@@ -64,6 +64,12 @@ class _HomeScreenState extends State<HomeScreen> {
           app: app,
           selectedId: wide ? _selected : null,
           onOpen: (c) => _open(c, wide),
+          onDeleted: () {
+            final deleted = app.pendingDelete?.conversationId;
+            if (mounted && deleted != null && _selected == deleted) {
+              setState(() => _selected = null);
+            }
+          },
         );
         if (!wide) return list;
         // A chat waiting out its undo window is hidden from the list, so its pane is cleared too.

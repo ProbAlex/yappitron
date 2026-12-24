@@ -59,8 +59,14 @@ class _GhostBubbleState extends State<GhostBubble>
     final text = widget.text;
     final before = oldWidget.text;
     if (text.length > before.length && text.startsWith(before)) {
-      _settled = before.length;
-      _ease.forward(from: 0);
+      if (YapMotion.reduced(context)) {
+        // No motion: jump the new letters to settled without starting the controller.
+        _settled = before.length;
+        _ease.value = 1;
+      } else {
+        _settled = before.length;
+        _ease.forward(from: 0);
+      }
     } else {
       _settled = text.length;
       _ease.value = 1;

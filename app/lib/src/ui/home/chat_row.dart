@@ -248,6 +248,7 @@ class _ChatRowState extends State<ChatRow> {
               enabled: !wide && isTouchSwipePlatform,
               startActions: widget.swipeStart,
               endActions: widget.swipeEnd,
+              onDragStart: () => _setPressed(false),
               child: body,
             ),
           ),

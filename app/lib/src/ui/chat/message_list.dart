@@ -31,6 +31,7 @@ class ChatMessageList extends StatefulWidget {
     required this.crossfadeSeqs,
     required this.replyTarget,
     required this.onRetry,
+    this.bottomPadding = 0,
   });
 
   final YapApp app;
@@ -51,6 +52,9 @@ class ChatMessageList extends StatefulWidget {
   final Set<int> crossfadeSeqs;
   final ChatMessage? Function(int seq) replyTarget;
   final void Function(FailedEntry entry) onRetry;
+
+  /// Extra room under the newest row, for an overlay such as the Sent / Undo pill.
+  final double bottomPadding;
 
   @override
   State<ChatMessageList> createState() => ChatMessageListState();
@@ -109,6 +113,11 @@ class ChatMessageListState extends State<ChatMessageList> {
   @override
   Widget build(BuildContext context) {
     final entries = widget.entries;
+    // Keys map to their index in the reversed list, so inserting a message keeps existing rows
+    // (and their state) instead of rebuilding every visible row.
+    final indexByKey = <String, int>{
+      for (var i = 0; i < entries.length; i++) keyOf(entries[i]): entries.length - 1 - i,
+    };
     return LayoutBuilder(
       builder: (context, constraints) => ListView.builder(
         controller: widget.controller,
@@ -117,9 +126,13 @@ class ChatMessageListState extends State<ChatMessageList> {
           YapSpace.md,
           widget.topPadding + YapSpace.sm,
           YapSpace.md,
-          YapSpace.md,
+          YapSpace.md + widget.bottomPadding,
         ),
         itemCount: entries.length,
+        findChildIndexCallback: (key) {
+          if (key is! ValueKey<String>) return null;
+          return indexByKey[key.value];
+        },
         itemBuilder: (context, i) {
           final e = entries[entries.length - 1 - i];
           final k = keyOf(e);
