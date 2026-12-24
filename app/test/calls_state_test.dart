@@ -225,4 +225,57 @@ void main() {
       expect(app.callNameFor('bad', 'x'), isNull);
     });
   });
+
+  group('ongoing call', () {
+    final id = encodeCallId(Uint8List.fromList(List.generate(16, (i) => 50 + i)));
+
+    Conversation chat() =>
+        Conversation(id: 'chat-1', peer: 'bea', state: ConversationState.joined);
+
+    ChatMessage control(String e, {String sender = 'bea', bool mine = false, Map<String, dynamic>? extra}) =>
+        ChatMessage(
+          seq: 9,
+          mine: mine,
+          time: DateTime.now(),
+          text: '',
+          sender: sender,
+          ctl: 'call',
+          data: {'id': id, 'e': e, ...?extra},
+        );
+
+    test('start marks an ongoing call even while this device is in a call; end clears it', () {
+      final app = appFor(1);
+      final c = chat();
+      app.calls.session = CallSession(
+        conversationId: 'other',
+        callId: 'x',
+        callIdBytes: Uint8List(16),
+        groupId: Uint8List(16),
+        startedByMe: false,
+        media: FakeCallMedia(),
+      );
+      app.callsOnControl(c, control('start'), live: true);
+      expect(app.ongoingCallFor(c.id)?.callId, id);
+      expect(c.incomingCall, isNull, reason: 'busy in another call, so no ring');
+
+      // A stranger cannot end it; the starter can.
+      app.callsOnControl(c, control('end', sender: 'mallory'), live: true);
+      expect(app.ongoingCallFor(c.id)?.callId, id);
+      app.callsOnControl(c, control('end'), live: true);
+      expect(app.ongoingCallFor(c.id), isNull);
+    });
+
+    test('a device leaving keeps the ongoing call and only removes that device name', () {
+      final app = appFor(1);
+      final c = chat();
+      app.callsOnControl(c, control('start'), live: true);
+      app.callsOnControl(c, control('hello', extra: {'dev': 'dev-bob'}), live: true);
+      expect(app.callNameFor(id, 'dev-bob'), 'bea');
+
+      app.callsOnControl(c, control('leave', extra: {'dev': 'dev-bob'}), live: true);
+      expect(app.ongoingCallFor(c.id)?.callId, id, reason: 'others may still be in the room');
+      expect(app.callNameFor(id, 'dev-bob'), isNull);
+      expect(app.calls.namesByCall[id], isNotNull);
+    });
+  });
 }

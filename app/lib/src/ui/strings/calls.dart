@@ -51,6 +51,7 @@ abstract final class CallText {
   static const incomingFrom = 'Incoming call from';
   static const accept = 'Accept';
   static const join = 'Join';
+  static const joinCall = 'Join call';
   static const decline = 'Decline';
   static const videoAnswer = 'Join with video';
 
@@ -76,6 +77,7 @@ abstract final class CallText {
       'Allow the camera for Yappitron in your browser or system settings, then try again.';
   static const errBrokenLink = 'This call link is damaged.';
   static const errNoScreen = 'There is no screen to share.';
+  static const errCheckCall = "Couldn't check for an active call. Try again.";
 
   /// Android: the notification shown while the screen is shared (required by the system).
   static const androidShareTitle = 'Screen sharing';

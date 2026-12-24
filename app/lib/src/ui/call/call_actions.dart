@@ -22,6 +22,23 @@ Future<void> startCallFromUi(
   }
 }
 
+Future<void> joinOngoingCallFromUi(
+  BuildContext context,
+  YapApp app,
+  Conversation c, {
+  String? callId,
+}) async {
+  final id = callId ?? app.ongoingCallFor(c.id)?.callId;
+  if (id == null) return;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  try {
+    await app.joinCall(c, id, video: false);
+    app.setCallScreenOpen(true);
+  } on ApiException catch (e) {
+    messenger?.showSnackBar(SnackBar(content: Text(e.message)));
+  }
+}
+
 Future<void> joinRingingCallFromUi(
   BuildContext context,
   YapApp app,
