@@ -93,10 +93,16 @@ class _ImageTileState extends State<ImageTile> {
       content = MediaFrame(
         radius: 0,
         child: Center(
-          child: TextButton.icon(
-            onPressed: _retry,
-            icon: const Icon(Icons.download_outlined),
-            label: Text(MediaStrings.tapToDownload(formatBytes(a.size))),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(YapSpace.sm),
+            child: TextButton.icon(
+              onPressed: _retry,
+              icon: const Icon(Icons.download_outlined),
+              label: Text(
+                MediaStrings.tapToDownload(formatBytes(a.size)),
+                textAlign: TextAlign.center,
+              ),
+            ),
           ),
         ),
       );
@@ -150,17 +156,17 @@ Widget _failure(BuildContext context, String message, VoidCallback onRetry) {
     child: Center(
       // Scrolls rather than overflowing when the frame is a small thumbnail.
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(8),
+        padding: const EdgeInsets.all(YapSpace.sm),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 36,
-              height: 36,
+              width: YapSpace.xxl + YapSpace.xs,
+              height: YapSpace.xxl + YapSpace.xs,
               decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle),
               child: Icon(Icons.broken_image_outlined, size: 20, color: c.textMuted),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: YapSpace.xs),
             Text(
               message,
               textAlign: TextAlign.center,
@@ -321,13 +327,19 @@ class ImageGroup extends StatelessWidget {
                       : ColoredBox(
                           color: c.scrim.withValues(alpha: 0.5),
                           child: Center(
-                            child: Text(
-                              '+${t.overflow}',
-                              style: TextStyle(
-                                color: YapColors.dark.text,
-                                fontSize: 24,
-                                fontWeight: FontWeight.w600,
-                                shadows: [Shadow(blurRadius: 8, color: Color(0x66000000))],
+                            child: Padding(
+                              padding: const EdgeInsets.all(YapSpace.xs),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  '+${t.overflow}',
+                                  style: TextStyle(
+                                    color: YapColors.dark.text,
+                                    fontSize: 24,
+                                    fontWeight: FontWeight.w600,
+                                    shadows: [Shadow(blurRadius: 8, color: YapColors.dark.scrim)],
+                                  ),
+                                ),
                               ),
                             ),
                           ),

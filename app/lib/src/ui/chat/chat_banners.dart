@@ -90,6 +90,8 @@ class RequestBar extends StatelessWidget {
         children: [
           Text(
             ChatStrings.requestSummary(conversation.peer),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
             style: theme.textTheme.titleSmall,
           ),
           const SizedBox(height: YapSpace.xxs),
@@ -102,7 +104,9 @@ class RequestBar extends StatelessWidget {
           const SizedBox(height: YapSpace.sm),
           Wrap(
             alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
             spacing: YapSpace.xs,
+            runSpacing: YapSpace.xs,
             children: [
               TextButton(
                 onPressed: () => _run(context, () => app.decline(conversation)),
@@ -139,20 +143,22 @@ class StaleBar extends StatelessWidget {
         children: [
           Text(ChatStrings.staleBanner(conversation.peer)),
           const SizedBox(height: YapSpace.sm),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton(
-              onPressed: () async {
-                try {
-                  await app.startConversation(conversation.peer);
-                } on ApiException catch (e) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+          Wrap(
+            alignment: WrapAlignment.end,
+            children: [
+              FilledButton(
+                onPressed: () async {
+                  try {
+                    await app.startConversation(conversation.peer);
+                  } on ApiException catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+                    }
                   }
-                }
-              },
-              child: const Text(ChatStrings.startNewChat),
-            ),
+                },
+                child: const Text(ChatStrings.startNewChat),
+              ),
+            ],
           ),
         ],
       ),
@@ -166,7 +172,12 @@ class NoticeBar extends StatelessWidget {
   final String text;
 
   @override
-  Widget build(BuildContext context) => _Strip(child: Text(text));
+  Widget build(BuildContext context) => _Strip(
+        child: Semantics(
+          liveRegion: true,
+          child: Text(text),
+        ),
+      );
 }
 
 /// Placeholder rows while the history comes in.

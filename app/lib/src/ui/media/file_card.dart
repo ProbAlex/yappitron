@@ -9,6 +9,7 @@ import '../../state/models.dart';
 import '../../state/mime.dart';
 import '../strings/media.dart';
 import '../theme/theme.dart';
+import '../theme/widgets.dart';
 import 'chrome.dart';
 import 'layout.dart';
 import 'media_host.dart';
@@ -85,64 +86,73 @@ class _FileCardState extends State<FileCard> {
       detail = size;
     }
     final radius = BorderRadius.circular(kCardRadius);
-    return Semantics(
-      button: true,
-      label: MediaStrings.fileLabel(a.name, size),
-      child: SizedBox(
-        width: widget.width,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: c.surface,
+    return SizedBox(
+      width: widget.width,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: c.surface,
+          borderRadius: radius,
+          border: Border.all(color: c.divider),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: radius,
+          clipBehavior: Clip.antiAlias,
+          child: YapPressable(
+            onTap: _needsTap ? _tapDownload : () => widget.host.save(context, a),
             borderRadius: radius,
-            border: Border.all(color: c.divider),
-          ),
-          child: Material(
-            color: Colors.transparent,
-            borderRadius: radius,
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: _needsTap ? _tapDownload : () => widget.host.save(context, a),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                child: Row(
-                  children: [
-                    FileKindBadge(name: a.name, mime: a.mime),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
-                          final style =
-                              textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600) ?? const TextStyle();
-                          final scaler = MediaQuery.textScalerOf(context);
-                          final shown = middleEllipsize(a.name, (s) {
-                            final tp = TextPainter(
-                              text: TextSpan(text: s, style: style),
-                              maxLines: 1,
-                              textDirection: Directionality.of(context),
-                              textScaler: scaler,
-                            )..layout();
-                            return tp.width <= constraints.maxWidth;
-                          });
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(shown, maxLines: 1, style: style),
-                              const SizedBox(height: 2),
-                              Text(detail, style: textTheme.bodySmall?.copyWith(color: c.textMuted)),
-                            ],
-                          );
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    if (_busy)
-                      SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent))
-                    else
-                      Icon(Icons.download_rounded, size: 22, color: c.textMuted),
-                  ],
+            padding: const EdgeInsets.symmetric(
+              horizontal: YapSpace.md,
+              vertical: YapSpace.sm,
+            ),
+            semanticLabel: MediaStrings.fileLabel(a.name, size),
+            child: Row(
+              children: [
+                FileKindBadge(name: a.name, mime: a.mime),
+                const SizedBox(width: YapSpace.md),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final style =
+                          textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600, color: c.text) ??
+                              TextStyle(color: c.text, fontWeight: FontWeight.w600);
+                      final scaler = MediaQuery.textScalerOf(context);
+                      final shown = middleEllipsize(a.name, (s) {
+                        final tp = TextPainter(
+                          text: TextSpan(text: s, style: style),
+                          maxLines: 1,
+                          textDirection: Directionality.of(context),
+                          textScaler: scaler,
+                        )..layout();
+                        return tp.width <= constraints.maxWidth;
+                      });
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(shown, maxLines: 1, style: style),
+                          const SizedBox(height: YapSpace.xxs),
+                          Text(
+                            detail,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.bodySmall?.copyWith(color: c.textMuted),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
-              ),
+                const SizedBox(width: YapSpace.sm),
+                if (_busy)
+                  SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: c.accent),
+                  )
+                else
+                  Icon(Icons.download_rounded, size: 22, color: c.textMuted),
+              ],
             ),
           ),
         ),

@@ -61,53 +61,79 @@ class _GroupInfoBody extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.only(bottom: YapSpace.xxl),
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: YapSpace.xl),
-            child: Center(
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: YapLayout.maxContentWidth),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  GroupAvatar(names: [for (final m in shown) m.username], size: YapAvatar.large),
-                  const SizedBox(height: YapSpace.sm),
-                  Semantics(
-                    header: true,
-                    child: Text(c.title, style: Theme.of(context).textTheme.titleLarge),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: YapSpace.lg,
+                      vertical: YapSpace.xl,
+                    ),
+                    child: Column(
+                      children: [
+                        GroupAvatar(
+                          names: [for (final m in shown) m.username],
+                          size: YapAvatar.large,
+                        ),
+                        const SizedBox(height: YapSpace.sm),
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            c.title,
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                        ),
+                        const SizedBox(height: YapSpace.xxs),
+                        Text(
+                          GroupStrings.membersCount(active),
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
                   ),
-                  Text(GroupStrings.membersCount(active), style: Theme.of(context).textTheme.bodySmall),
+                  YapSettingsTile(
+                    title: GroupStrings.name,
+                    subtitle: c.name ?? c.title,
+                    icon: Icons.edit_outlined,
+                    onTap: _canChange ? () => _rename(context) : null,
+                  ),
+                  const YapSectionHeader(title: GroupStrings.members),
+                  for (final m in c.members.where((m) => m.state != 'removed' || m.username == me))
+                    _memberRow(context, m, me),
+                  if (_canChange)
+                    ListTile(
+                      leading: const Icon(Icons.person_add_alt_outlined),
+                      title: const Text(GroupStrings.addMember),
+                      onTap: () => _add(context),
+                    ),
+                  const YapSectionHeader(title: 'Chat'),
+                  YapSwitchTile(
+                    title: GroupStrings.shareTyping,
+                    subtitle: GroupStrings.shareTypingHelp,
+                    icon: Icons.keyboard_alt_outlined,
+                    value: sharing,
+                    onChanged: (on) => app.setTypingMode(c, on ? TypingMode.preview : TypingMode.indicator),
+                  ),
+                  if (onChatSettings != null)
+                    YapSettingsTile(title: GroupStrings.chatSettings, icon: Icons.tune, onTap: onChatSettings),
+                  if (c.state == ConversationState.joined)
+                    ListTile(
+                      leading: Icon(Icons.logout, color: context.yap.danger),
+                      title: Text(GroupStrings.leaveGroup, style: TextStyle(color: context.yap.danger)),
+                      onTap: () => _leave(context),
+                    ),
                 ],
               ),
             ),
           ),
-          YapSettingsTile(
-            title: GroupStrings.name,
-            subtitle: c.name ?? c.title,
-            icon: Icons.edit_outlined,
-            onTap: _canChange ? () => _rename(context) : null,
-          ),
-          const YapSectionHeader(title: GroupStrings.members),
-          for (final m in c.members.where((m) => m.state != 'removed' || m.username == me))
-            _memberRow(context, m, me),
-          if (_canChange)
-            ListTile(
-              leading: const Icon(Icons.person_add_alt_outlined),
-              title: const Text(GroupStrings.addMember),
-              onTap: () => _add(context),
-            ),
-          const YapSectionHeader(title: 'Chat'),
-          YapSwitchTile(
-            title: GroupStrings.shareTyping,
-            subtitle: GroupStrings.shareTypingHelp,
-            icon: Icons.keyboard_alt_outlined,
-            value: sharing,
-            onChanged: (on) => app.setTypingMode(c, on ? TypingMode.preview : TypingMode.indicator),
-          ),
-          if (onChatSettings != null)
-            YapSettingsTile(title: GroupStrings.chatSettings, icon: Icons.tune, onTap: onChatSettings),
-          if (c.state == ConversationState.joined)
-            ListTile(
-              leading: Icon(Icons.logout, color: Theme.of(context).colorScheme.error),
-              title: Text(GroupStrings.leaveGroup, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-              onTap: () => _leave(context),
-            ),
         ],
       ),
     );
@@ -153,9 +179,14 @@ class _GroupInfoBody extends StatelessWidget {
       entries: entries,
       child: ListTile(
         leading: YapAvatar(name: m.username, size: YapAvatar.small),
-        title: Text(isMe ? '$me ${GroupStrings.youSuffix}' : m.username),
+        title: Text(
+          isMe ? '$me ${GroupStrings.youSuffix}' : m.username,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         subtitle: Wrap(
           spacing: YapSpace.xs,
+          runSpacing: YapSpace.xs,
           children: [
             PillBadge(label: _stateLabel(m.state), background: _stateColor(context, m.state), foreground: _stateText(context, m.state)),
             if (m.username == conversation.creator) PillBadge(label: GroupStrings.creator),
@@ -210,25 +241,26 @@ class _GroupInfoBody extends StatelessWidget {
   }
 
   Future<void> _rename(BuildContext context) async {
-    final controller = TextEditingController(text: conversation.name ?? '');
+    var value = conversation.name ?? '';
     final name = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: const Text(GroupStrings.renameGroup),
-        content: TextField(
-          controller: controller,
+        content: TextFormField(
+          initialValue: value,
           autofocus: true,
           maxLength: 64,
           decoration: const InputDecoration(labelText: GroupStrings.groupNameField),
-          onSubmitted: (v) => Navigator.pop(context, v),
+          onChanged: (v) => value = v,
+          onFieldSubmitted: (v) => Navigator.pop(context, v),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text(GroupStrings.cancel)),
-          FilledButton(onPressed: () => Navigator.pop(context, controller.text), child: const Text(GroupStrings.save)),
+          FilledButton(onPressed: () => Navigator.pop(context, value), child: const Text(GroupStrings.save)),
         ],
       ),
     );
-    controller.dispose();
     if (name == null || !context.mounted) return;
     try {
       await app.renameGroup(conversation, name);
@@ -238,25 +270,25 @@ class _GroupInfoBody extends StatelessWidget {
   }
 
   Future<void> _add(BuildContext context) async {
-    final controller = TextEditingController();
+    var value = '';
     final who = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: const Text(GroupStrings.addMemberTitle),
-        content: TextField(
-          controller: controller,
+        content: TextFormField(
           autofocus: true,
           autocorrect: false,
           decoration: const InputDecoration(labelText: GroupStrings.addMemberField),
-          onSubmitted: (v) => Navigator.pop(context, v),
+          onChanged: (v) => value = v,
+          onFieldSubmitted: (v) => Navigator.pop(context, v),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text(GroupStrings.cancel)),
-          FilledButton(onPressed: () => Navigator.pop(context, controller.text), child: const Text(GroupStrings.add)),
+          FilledButton(onPressed: () => Navigator.pop(context, value), child: const Text(GroupStrings.add)),
         ],
       ),
     );
-    controller.dispose();
     if (who == null || who.trim().isEmpty || !context.mounted) return;
     try {
       await app.addMember(conversation, who);
@@ -269,6 +301,7 @@ class _GroupInfoBody extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(GroupStrings.removeMemberTitle(who)),
         content: const Text(GroupStrings.removeMemberBody),
         actions: [
@@ -289,6 +322,7 @@ class _GroupInfoBody extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: const Text(GroupStrings.leaveGroupTitle),
         content: const Text(GroupStrings.leaveGroupBody),
         actions: [
