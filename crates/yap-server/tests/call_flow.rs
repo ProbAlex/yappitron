@@ -104,9 +104,25 @@ async fn echo(mut socket: WebSocket) {
     }
 }
 
+/// The fixed domain prefix `calls.rs` hashes with the conversation id for room metadata tags.
+const ROOM_TAG_DOMAIN: &[u8] = b"yappitron call room tag v1";
+
 /// A valid 16-byte call id, base64url.
 fn call_id(byte: u8) -> String {
     B64.encode([byte; 16])
+}
+
+/// First 128 bits of HMAC-SHA256(LiveKit secret, domain || conversation), as 32 hex chars.
+fn conversation_tag(conv: &Uuid) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(SECRET.as_bytes()).unwrap();
+    mac.update(ROOM_TAG_DOMAIN);
+    mac.update(conv.as_bytes());
+    let digest = mac.finalize().into_bytes();
+    let mut out = String::new();
+    for b in &digest[..16] {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
 }
 
 async fn start(h: &Harness, c: &Client, conv: Uuid, call: &str) -> (StatusCode, Value) {
@@ -167,6 +183,19 @@ async fn calls_are_off_by_default() {
     let conv = Uuid::new_v4();
     let (s, _) = start(&h, &alice, conv, &call_id(1)).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = h
+        .call(
+            Method::GET,
+            &format!("/api/v1/conversations/{conv}/call/active"),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(
+        s,
+        StatusCode::NOT_FOUND,
+        "the active call route is absent when calls are off"
+    );
 
     for path in ["/rtc", "/rtc/validate", "/rtc/v1", "/rtc/v1/validate"] {
         let (s, _) = h.call(Method::GET, path, None, None).await;
@@ -262,12 +291,28 @@ async fn token_is_a_valid_livekit_grant_for_the_room() {
             "canPublishData": false,
         })
     );
+    let tag = conversation_tag(&conv);
+    assert_eq!(tag.len(), 32);
+    assert!(tag.chars().all(|c| c.is_ascii_hexdigit()));
+    let metadata = format!("v1:{tag}:{}", call_id(7));
+    assert_eq!(
+        claims["roomConfig"],
+        json!({"name": room, "metadata": metadata})
+    );
+    // The metadata tag is a keyed hash, never the conversation id itself.
+    assert!(!metadata.contains(&conv.to_string()));
+    assert!(!metadata.contains(&B64.encode(conv.as_bytes())));
+    assert!(!metadata.contains(&conv.simple().to_string()));
 
-    // Same call, same room for every member; another call id, another room.
+    // Same call, same room and metadata for every member; another call id, another room.
     let (_, bob_v) = start(&h, &bob, conv, &call_id(7)).await;
     assert_eq!(bob_v["room"], room);
+    let (_, bob_claims) = verify_jwt(bob_v["token"].as_str().unwrap());
+    assert_eq!(bob_claims["roomConfig"]["metadata"], metadata);
     let (_, other_call) = start(&h, &alice, conv, &call_id(8)).await;
     assert_ne!(other_call["room"], room);
+    let (_, other_claims) = verify_jwt(other_call["token"].as_str().unwrap());
+    assert_ne!(other_claims["roomConfig"]["metadata"], metadata);
 
     // The room name never contains the conversation id, in any encoding.
     let conv_bytes = conv.as_bytes();
