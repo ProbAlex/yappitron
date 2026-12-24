@@ -9,6 +9,7 @@
 //   retract {t}           the author deletes message t (message_controls.dart, docs/V3_PLAN.md 10.1)
 //   react   {t, e, on}    a reaction to message t (one per person)
 //   edit    {t, b}        the author's new text for message t
+//   pin     {t, on}      any member pins or unpins message t (highest sequence number wins)
 
 part of 'app_state.dart';
 
@@ -34,7 +35,7 @@ extension YapAppControl on YapApp {
         applyTimerControl(c, m.seq, d);
       case 'sys':
         break;
-      case 'retract' || 'react' || 'edit':
+      case 'retract' || 'react' || 'edit' || 'pin':
         // Attachments a retraction removed: their cached bytes go too.
         for (final id in applyMessageControl(c, m)) {
           _forgetCachedBlob(id);

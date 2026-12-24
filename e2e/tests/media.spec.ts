@@ -127,14 +127,17 @@ async function chooseKind(page: Page, mimeType: string): Promise<FileChooser> {
   return chooser;
 }
 
-async function attach(page: Page, name: string, mimeType: string, buffer: Buffer, caption: string) {
+async function attach(page: Page, peer: string, name: string, mimeType: string, buffer: Buffer, caption: string) {
   const chooser = await chooseKind(page, mimeType);
   await chooser.setFiles({ name, mimeType, buffer });
-  await expect(page.getByText('Send to').first()).toBeVisible();
-  await fill(page, 'Caption (optional)', caption);
+  // The chosen file stages on the message bar; the caption goes in the main message field.
+  const chip = page.getByRole('button', { name: `Remove ${name}` });
+  await expect(chip).toBeVisible();
+  await expect(page.getByText('Send to')).toHaveCount(0);
+  await fill(page, `Message ${peer}`, caption);
   await button(page, 'Send').click();
-  // The send dialog closes once the file is sent (a failed send keeps it open and fails here).
-  await expect(page.getByText('Send to').first()).toHaveCount(0, { timeout: 30_000 });
+  // A failed send keeps the chip staged (and fails here); a sent file takes it away.
+  await expect(chip).toHaveCount(0, { timeout: 30_000 });
 }
 
 test('photo, video, Markdown, text and a link card arrive and look right on a phone and a desktop', async ({ browser }) => {
@@ -163,7 +166,7 @@ test('photo, video, Markdown, text and a link card arrive and look right on a ph
     await expect(button(alice.page, 'Turn on')).toHaveCount(0);
 
     // Photo.
-    await attach(alice.page, 'photo.png', 'image/png', photo, 'from the trail');
+    await attach(alice.page, bob.name, 'photo.png', 'image/png', photo, 'from the trail');
     await expect(bob.page.getByLabel('They said: from the trail')).toBeVisible();
     // Opaque PNGs are sent as JPEG (see photo_plan.dart), so the name changes with them.
     await expect(bob.page.getByLabel('Photo photo.jpg')).toBeVisible();
@@ -172,10 +175,11 @@ test('photo, video, Markdown, text and a link card arrive and look right on a ph
     const grid = ['grid-1.png', 'grid-2.png', 'grid-3.png'];
     const chooser = await chooseKind(alice.page, 'image/png');
     await chooser.setFiles(grid.map((name) => ({ name, mimeType: 'image/png', buffer: photo })));
-    await expect(alice.page.getByText('Send to').first()).toBeVisible();
-    await fill(alice.page, 'Caption (optional)', 'three from the walk');
+    for (const name of grid) await expect(alice.page.getByRole('button', { name: `Remove ${name}` })).toBeVisible();
+    await expect(alice.page.getByText('Send to')).toHaveCount(0);
+    await fill(alice.page, `Message ${bob.name}`, 'three from the walk');
     await button(alice.page, 'Send').click();
-    await expect(alice.page.getByText('Send to')).toHaveCount(0, { timeout: 30_000 });
+    for (const name of grid) await expect(alice.page.getByRole('button', { name: `Remove ${name}` })).toHaveCount(0, { timeout: 30_000 });
     for (const name of grid) await expect(bob.page.getByLabel(`Photo ${name.replace(/\.png$/, '.jpg')}`)).toBeVisible();
 
     // The viewer on the grid's first picture, while the grid is on screen: light, then dark (the
@@ -199,7 +203,7 @@ test('photo, video, Markdown, text and a link card arrive and look right on a ph
 
     // Video: by default it waits for a tap to download (the device rule is off), nothing plays by
     // itself, and once downloaded it plays when asked.
-    await attach(alice.page, 'clip.webm', 'video/webm', clip, 'a short clip');
+    await attach(alice.page, bob.name, 'clip.webm', 'video/webm', clip, 'a short clip');
     await expect(bob.page.getByLabel('Video clip.webm')).toBeVisible();
     await expect(bob.page.getByRole('button', { name: 'Pause' })).toHaveCount(0);
     await bob.page.getByRole('button', { name: /^Tap to download/ }).click();
@@ -208,7 +212,7 @@ test('photo, video, Markdown, text and a link card arrive and look right on a ph
     await expect(bob.page.getByRole('button', { name: 'Pause' }).first()).toBeVisible({ timeout: 20_000 });
 
     // Markdown: rendered, with its code, table and task list; the picture is not fetched.
-    await attach(alice.page, 'field-guide.md', 'text/markdown', Buffer.from(MARKDOWN), 'the guide');
+    await attach(alice.page, bob.name, 'field-guide.md', 'text/markdown', Buffer.from(MARKDOWN), 'the guide');
     await expect(bob.page.getByLabel('Markdown document field-guide.md')).toBeVisible();
     await expect(bob.page.getByText('Field guide', { exact: true })).toBeVisible();
     await expect(bob.page.getByText('Packing', { exact: true })).toBeVisible();
@@ -217,12 +221,12 @@ test('photo, video, Markdown, text and a link card arrive and look right on a ph
     await expect(bob.page.getByText('Picture from tracker.example.org')).toBeVisible();
 
     // Text file: a monospace preview with the file's own text.
-    await attach(alice.page, 'notes.txt', 'text/plain', Buffer.from(NOTE), 'and the notes');
+    await attach(alice.page, bob.name, 'notes.txt', 'text/plain', Buffer.from(NOTE), 'and the notes');
     await expect(bob.page.getByLabel('Text file notes.txt')).toBeVisible();
     await expect(bob.page.getByText('the bridge is closed on sunday')).toBeVisible();
 
     // A file that is neither a picture, a video nor text: its own card, with its kind's icon.
-    await attach(alice.page, 'report.pdf', 'application/pdf', Buffer.from('%PDF-1.4\n% fixture\n'), 'the report');
+    await attach(alice.page, bob.name, 'report.pdf', 'application/pdf', Buffer.from('%PDF-1.4\n% fixture\n'), 'the report');
     await expect(bob.page.getByRole('button', { name: /^File report\.pdf,/ })).toBeVisible();
 
     // A message with a link: its text, then a card with the preview the sender built.

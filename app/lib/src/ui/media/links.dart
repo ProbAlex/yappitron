@@ -93,13 +93,35 @@ class _LinkTextState extends State<LinkText> {
     }
     final linkColor = widget.onAccent ? context.yap.onBubbleMine : Theme.of(context).colorScheme.primary;
     final linkStyle = TextStyle(color: linkColor, decoration: TextDecoration.underline, decorationColor: linkColor);
+    if (widget.selectable) {
+      final span = TextSpan(
+          children: [
+            for (final p in parts)
+              if (p.url == null) TextSpan(text: p.text) else _linkSpan(p, linkStyle),
+          ],
+      );
+      return SelectableText.rich(span, style: bodyStyle);
+    }
     final span = TextSpan(
-        children: [
-          for (final p in parts)
-            if (p.url == null) TextSpan(text: p.text) else _linkSpan(p, linkStyle),
-        ],
+      style: bodyStyle,
+      children: [
+        for (final p in parts)
+          if (p.url == null)
+            TextSpan(text: p.text)
+          else
+            WidgetSpan(
+              alignment: PlaceholderAlignment.baseline,
+              baseline: TextBaseline.alphabetic,
+              child: _LinkTap(
+                url: p.url!,
+                text: p.text,
+                style: (bodyStyle ?? const TextStyle()).merge(linkStyle),
+                confirmLinks: widget.confirmLinks,
+              ),
+            ),
+      ],
     );
-    return widget.selectable ? SelectableText.rich(span, style: bodyStyle) : Text.rich(span, style: bodyStyle);
+    return Text.rich(span, style: bodyStyle);
   }
 
   TextSpan _linkSpan(TextPart p, TextStyle style) {
@@ -122,6 +144,98 @@ class _LinkTextState extends State<LinkText> {
         ),
         if (end < p.text.length) TextSpan(text: p.text.substring(end)),
       ],
+    );
+  }
+}
+
+/// One link inside message text, as a real interactive widget: it has its own semantics node
+/// with a link role and tap action, a pointer cursor and a pressed/focus affordance. That is what
+/// keeps links clickable on the web with semantics enabled, where plain TextSpan recognizers are
+/// covered by the semantics DOM.
+class _LinkTap extends StatefulWidget {
+  const _LinkTap({
+    required this.url,
+    required this.text,
+    required this.style,
+    required this.confirmLinks,
+  });
+  final Uri url;
+  final String text;
+  final TextStyle style;
+  final bool confirmLinks;
+
+  @override
+  State<_LinkTap> createState() => _LinkTapState();
+}
+
+class _LinkTapState extends State<_LinkTap> {
+  bool _hovered = false;
+  bool _focused = false;
+  bool _pressed = false;
+
+  void _open() => openLink(context, widget.url, confirm: widget.confirmLinks);
+
+  List<TextSpan> _spans() {
+    final text = widget.text;
+    final at = text.toLowerCase().indexOf(widget.url.host.toLowerCase());
+    if (at < 0) return [TextSpan(text: text)];
+    final end = at + widget.url.host.length;
+    return [
+      if (at > 0) TextSpan(text: text.substring(0, at)),
+      TextSpan(
+        text: text.substring(at, end),
+        style: const TextStyle(fontWeight: FontWeight.w700),
+      ),
+      if (end < text.length) TextSpan(text: text.substring(end)),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final link = widget.style.color ?? Theme.of(context).colorScheme.primary;
+    final active = _hovered || _focused || _pressed;
+    final style = widget.style.copyWith(
+      color: _pressed ? link.withValues(alpha: 0.72) : link,
+      decorationColor: link,
+      decorationThickness: active ? 2 : 1,
+      backgroundColor: _focused
+          ? link.withValues(alpha: 0.16)
+          : (_hovered || _pressed ? link.withValues(alpha: 0.08) : null),
+    );
+    return Semantics(
+      container: true,
+      link: true,
+      label: widget.url.toString(),
+      onTap: _open,
+      excludeSemantics: true,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapCancel: () => setState(() => _pressed = false),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTap: _open,
+          child: FocusableActionDetector(
+            onShowFocusHighlight: (v) => setState(() => _focused = v),
+            onShowHoverHighlight: (v) => setState(() => _hovered = v),
+            actions: <Type, Action<Intent>>{
+              ActivateIntent: CallbackAction<ActivateIntent>(
+                onInvoke: (_) {
+                  _open();
+                  return null;
+                },
+              ),
+            },
+            child: Text.rich(
+              TextSpan(style: style, children: _spans()),
+              style: style,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

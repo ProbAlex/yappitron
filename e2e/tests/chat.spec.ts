@@ -174,11 +174,13 @@ test('a photo and a file are sent through the browser, shown inline / downloadab
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('menuitem', { name: /^(image|video)\//.test(mimeType) ? 'Photo or video' : 'File' }).click();
     await (await chooser).setFiles({ name, mimeType, buffer });
-    await expect(page.getByText(`Send to`).first()).toBeVisible();
-    await expect(page.getByText(name).first()).toBeVisible();
-    // Typed through the keyboard: Playwright's fill() sets the DOM input directly, and Flutter drops that.
-    await fill(page, 'Caption (optional)', caption);
+    // The chosen file stages on the message bar; the caption goes in the main message field.
+    const chip = page.getByRole('button', { name: `Remove ${name}` });
+    await expect(chip).toBeVisible();
+    await expect(page.getByText('Send to')).toHaveCount(0);
+    await fill(page, `Message ${bob.name}`, caption);
     await button(page, 'Send').click();
+    await expect(chip).toHaveCount(0, { timeout: 30_000 });
   }
 
   await attach(alice.page, 'pixel.png', 'image/png', png, 'look at this');

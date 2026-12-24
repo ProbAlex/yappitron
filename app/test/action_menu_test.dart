@@ -3,8 +3,11 @@
 // back. Also: destructive styling, flipping near the edges, the custom semantics actions, reduce
 // motion, and the widths and text sizes the app uses.
 
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart';
-import 'package:flutter/semantics.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -150,6 +153,104 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Mute'), findsNothing);
       expect(log.taken, isEmpty);
+    });
+
+    testWidgets('a quick sideways swipe out closes the menu', (tester) async {
+      final log = _Log();
+      await pumpAt(tester, phone, _target(log));
+      await _longPress(tester, find.text('Bea'));
+      await tester.fling(find.text('Mute'), const Offset(320, 0), 1200);
+      await tester.pumpAndSettle();
+      expect(find.text('Mute'), findsNothing);
+      expect(log.taken, isEmpty);
+    });
+
+    testWidgets('the menu is an overlay, not a navigator route', (tester) async {
+      final log = _Log();
+      await pumpAt(tester, phone, _target(log));
+      final nav = Navigator.of(tester.element(find.text('Bea')));
+      expect(nav.canPop(), isFalse);
+      await _longPress(tester, find.text('Bea'));
+      expect(find.text('Mute'), findsOneWidget);
+      expect(nav.canPop(), isFalse, reason: 'opening the menu pushes no page route');
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(find.text('Mute'), findsNothing);
+      expect(find.text('Bea'), findsOneWidget);
+    });
+
+    testWidgets('system back closes the menu and leaves the screen below', (tester) async {
+      final log = _Log();
+      await pumpAt(tester, phone, _target(log));
+      await _longPress(tester, find.text('Bea'));
+      expect(find.text('Mute'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Mute'), findsNothing);
+      expect(find.text('Bea'), findsOneWidget);
+      expect(log.taken, isEmpty);
+    });
+
+    testWidgets('the backdrop blur keeps a fixed radius through dismissal', (tester) async {
+      // Blur is a desktop effect; phones use a solid backdrop (see GlassBar.blurAllowed).
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final log = _Log();
+      await pumpAt(tester, phone, _target(log));
+      await _longPress(tester, find.text('Bea'));
+      expect(tester.widget<BackdropFilter>(find.byType(BackdropFilter)).filter, ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10));
+      await tester.fling(find.text('Mute'), const Offset(0, 300), 1200);
+      await tester.pump(const Duration(milliseconds: 25));
+      expect(tester.widget<BackdropFilter>(find.byType(BackdropFilter)).filter, ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10));
+      await tester.pumpAndSettle();
+      expect(find.text('Mute'), findsNothing);
+    });
+
+    testWidgets('dismissal frames are not black', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = phone;
+      addTearDown(tester.view.reset);
+      final log = _Log();
+      final boundaryKey = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundaryKey,
+          child: MaterialApp(
+            theme: yapTheme(Brightness.light),
+            debugShowCheckedModeBanner: false,
+            home: _target(log),
+          ),
+        ),
+      );
+      await tester.pump();
+      await _longPress(tester, find.text('Bea'));
+      final boundary = boundaryKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
+      Future<double> luminance() async {
+        final image = await boundary.toImage(pixelRatio: 1);
+        final bytes = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+        image.dispose();
+        final data = bytes!.buffer.asUint8List();
+        var sum = 0.0;
+        var count = 0;
+        for (var i = 0; i < data.length; i += 4) {
+          sum += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+          count++;
+        }
+        return sum / count;
+      }
+
+      final open = await tester.runAsync(luminance);
+      expect(open, greaterThan(60), reason: 'the open menu is not black');
+      await tester.tap(find.text('Mute'));
+      await tester.pump();
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 25));
+        final frame = await tester.runAsync(luminance);
+        expect(frame, greaterThan(60), reason: 'dismissal frame $i is not black');
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('Mute'), findsNothing);
+      expect(log.taken, ['mute']);
     });
   });
 

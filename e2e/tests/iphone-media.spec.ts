@@ -57,13 +57,16 @@ async function chooseKind(page: Page, mimeType: string): Promise<FileChooser> {
   return chooser;
 }
 
-async function attach(page: Page, name: string, mimeType: string, buffer: Buffer, caption: string) {
+async function attach(page: Page, peer: string, name: string, mimeType: string, buffer: Buffer, caption: string) {
   const chooser = await chooseKind(page, mimeType);
   await chooser.setFiles({ name, mimeType, buffer });
-  await expect(page.getByText('Send to').first()).toBeVisible();
-  await fill(page, 'Caption (optional)', caption);
+  // The chosen file stages on the message bar; the caption goes in the main message field.
+  const chip = page.getByRole('button', { name: `Remove ${name}` });
+  await expect(chip).toBeVisible();
+  await expect(page.getByText('Send to')).toHaveCount(0);
+  await fill(page, `Message ${peer}`, caption);
   await button(page, 'Send').click();
-  await expect(page.getByText('Send to')).toHaveCount(0, { timeout: 30_000 });
+  await expect(chip).toHaveCount(0, { timeout: 30_000 });
 }
 
 /** Saves the photo or file with the button at [name] and returns the download. */
@@ -94,7 +97,7 @@ test('a JPEG with location data, a large PNG, a WebP and an MP4 arrive, show, an
   });
 
   // A JPEG with a GPS position and a camera name: the copy that arrives has neither.
-  await attach(alice.page, 'field.jpg', 'image/jpeg', jpeg, 'the field');
+  await attach(alice.page, bob.name, 'field.jpg', 'image/jpeg', jpeg, 'the field');
   await expect(bob.page.getByLabel('Photo field.jpg')).toBeVisible();
   await expect(bob.page.getByText(PHOTO_FAILED)).toHaveCount(0);
   await bob.page.getByLabel('Photo field.jpg').click();
@@ -106,7 +109,7 @@ test('a JPEG with location data, a large PNG, a WebP and an MP4 arrive, show, an
   await button(bob.page, 'Close').click();
 
   // A large PNG is scaled down: the long edge is at most 2560 px, and it is a JPEG now.
-  await attach(alice.page, 'big.png', 'image/png', big, 'the big one');
+  await attach(alice.page, bob.name, 'big.png', 'image/png', big, 'the big one');
   await expect(bob.page.getByLabel('Photo big.jpg')).toBeVisible();
   await expect(bob.page.getByText(PHOTO_FAILED)).toHaveCount(0);
   await bob.page.getByLabel('Photo big.jpg').click();
@@ -118,7 +121,7 @@ test('a JPEG with location data, a large PNG, a WebP and an MP4 arrive, show, an
   await button(bob.page, 'Close').click();
 
   // A WebP is re-encoded as a JPEG.
-  await attach(alice.page, 'pic.webp', 'image/webp', webp, 'and a webp');
+  await attach(alice.page, bob.name, 'pic.webp', 'image/webp', webp, 'and a webp');
   await expect(bob.page.getByLabel('Photo pic.jpg')).toBeVisible();
   await bob.page.getByLabel('Photo pic.jpg').click();
   const webpDownload = await saveFrom(bob.page, 'Save');
@@ -127,7 +130,7 @@ test('a JPEG with location data, a large PNG, a WebP and an MP4 arrive, show, an
   await button(bob.page, 'Close').click();
 
   // An MP4 waits for a tap, is downloaded as it was sent, and either plays or says why it cannot.
-  await attach(alice.page, 'clip.mp4', 'video/mp4', mp4, 'a clip');
+  await attach(alice.page, bob.name, 'clip.mp4', 'video/mp4', mp4, 'a clip');
   await expect(bob.page.getByLabel('Video clip.mp4')).toBeVisible();
   await bob.page.getByRole('button', { name: /^Tap to download/ }).click();
   await expect(bob.page.getByRole('button', { name: 'Play' }).last()).toBeVisible({ timeout: 20_000 });
@@ -148,10 +151,17 @@ test('a HEIC photo whose bytes cannot be read is refused on the device and never
     if (r.method() === 'PUT' && /\/blobs/.test(r.url())) uploads++;
   });
 
-  await attach(alice.page, 'photo.heic', 'image/heic', heic, 'from my phone');
+  // The photo stages on the message bar, then Send refuses it on the device and keeps it staged.
+  const chooser = await chooseKind(alice.page, 'image/heic');
+  await chooser.setFiles({ name: 'photo.heic', mimeType: 'image/heic', buffer: heic });
+  await expect(alice.page.getByRole('button', { name: 'Remove photo.heic' })).toBeVisible();
+  await expect(alice.page.getByText('Send to')).toHaveCount(0);
+  await fill(alice.page, `Message ${bob.name}`, 'from my phone');
+  await button(alice.page, 'Send').click();
 
   // The message is also read out by the live region, so the first match is the visible one.
   await expect(alice.page.getByText(HEIC_REFUSED).first()).toBeVisible();
+  await expect(alice.page.getByRole('button', { name: 'Remove photo.heic' })).toBeVisible();
   await alice.page.waitForTimeout(1500);
   expect(uploads).toBe(0);
   await expect(bob.page.getByLabel(/^Photo /)).toHaveCount(0);

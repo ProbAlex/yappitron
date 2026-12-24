@@ -24,6 +24,10 @@ abstract final class ChatStrings {
   static const accept = 'Accept';
   static const tooManyPastedImages = 'Paste up to 10 photos at once.';
   static const pastedImageTooLarge = 'That photo is too large (100 MB maximum).';
+  static const tooManyAttachments = 'You can send up to 10 files at once.';
+  static const fileTooLarge = 'That file is too large (100 MB maximum).';
+  static const couldNotAttach = 'Could not add that file.';
+  static const couldNotSend = 'Could not send the message.';
   static const couldNotSendFile = 'Could not send the file';
   static const chatMenuTooltip = 'Chat menu';
 
