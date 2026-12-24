@@ -11,7 +11,7 @@ import 'e2e_support.dart';
 void main() {
   test('a pin reaches the other person, survives a restart, and unpinning reaches both', () async {
     final core = await openCore();
-    final (alice, aliceStore, aliceName) = await signUpApp(core, 'alice');
+    final (alice, aliceStore, _) = await signUpApp(core, 'alice');
     final (bob, _, bobName) = await signUpApp(core, 'bob');
 
     final convId = await alice.startConversation(bobName);
@@ -41,9 +41,7 @@ void main() {
       store: aliceStore,
       serverUrl: server!,
       deviceLabel: 'Test device',
-    )
-      // ignore: avoid_print
-      ..onBackgroundError = (e, st) => print('[$aliceName] background error: $e\n$st');
+    );
     await alice2.boot();
     expect(alice2.phase, Phase.signedIn);
     final restored = alice2.conversation(convId)!;

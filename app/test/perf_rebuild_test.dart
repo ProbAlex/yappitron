@@ -16,6 +16,9 @@ import 'package:yappitron/src/state/ids.dart';
 import 'package:yappitron/src/state/models.dart';
 import 'package:yappitron/src/state/settings.dart';
 import 'package:yappitron/src/ui/app.dart';
+import 'package:yappitron/src/ui/chat/chat_timeline.dart';
+import 'package:yappitron/src/ui/chat/message_bubble.dart';
+import 'package:yappitron/src/ui/chat/message_list.dart';
 import 'package:yappitron/src/ui/theme/glass_bar.dart';
 import 'package:yappitron/src/ui/theme/live_glow.dart';
 import 'package:yappitron/src/ui/theme/theme.dart';
@@ -295,5 +298,86 @@ void main() {
       expect(decoration.color, colors.surface);
       expect(decoration.color!.a, 1);
     });
+  });
+
+  group('ChatMessageList', () {
+    testWidgets(
+      'rows are repaint-isolated and an existing row keeps its element when the list rebuilds',
+      (tester) async {
+        final h = _harness();
+        try {
+          final c = h.app.conversation(h.convId)!;
+          ChatMessage msg(int seq, String text) => ChatMessage(
+            seq: seq,
+            mine: false,
+            time: DateTime(2026, 12, 17, 9, 0, seq),
+            text: text,
+            sender: 'bob',
+          );
+          final m1 = msg(1, 'first');
+          final m2 = msg(2, 'second');
+          final controller = ScrollController();
+          addTearDown(controller.dispose);
+          List<TimelineEntry> entries(List<ChatMessage> ms) => buildTimeline(
+            visible: ms,
+            isGroup: false,
+            firstUnread: null,
+            unread: 0,
+            typers: const [],
+            failed: const [],
+            dayLabel: (_) => 'Today',
+          );
+          Widget list(List<ChatMessage> ms) => ChatMessageList(
+            app: h.app,
+            conversation: c,
+            controller: controller,
+            entries: entries(ms),
+            topPadding: 0,
+            highlightSeq: null,
+            enterSeqs: const {},
+            crossfadeSeqs: const {},
+            replyTarget: (_) => null,
+            onRetry: (_) {},
+          );
+
+          await _pumpWidget(tester, list([m1, m2]));
+          final firstFinder = find.byWidgetPredicate(
+            (w) => w is MessageRow && w.entry.message.seq == 1,
+          );
+          expect(firstFinder, findsOneWidget);
+          final firstElement = tester.element(firstFinder);
+          final rows = find
+              .descendant(
+                of: find.byType(ChatMessageList),
+                matching: find.byType(MessageRow),
+              )
+              .evaluate()
+              .toList();
+          expect(rows, isNotEmpty);
+          for (final element in rows) {
+            var bounded = false;
+            element.visitAncestorElements((ancestor) {
+              if (ancestor.widget is RepaintBoundary) {
+                bounded = true;
+                return false;
+              }
+              return true;
+            });
+            expect(
+              bounded,
+              isTrue,
+              reason: 'each chat row sits in its own RepaintBoundary',
+            );
+          }
+
+          await _pumpWidget(tester, list([msg(1, 'first edited'), m2]));
+          expect(find.text('first edited'), findsOneWidget);
+          expect(tester.element(firstFinder), same(firstElement));
+        } finally {
+          await tester.pumpWidget(const SizedBox());
+          h.dispose();
+        }
+      },
+    );
   });
 }
