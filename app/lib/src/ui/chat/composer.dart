@@ -139,15 +139,22 @@ class _ChatComposerState extends State<ChatComposer> {
       if (staged.isEmpty) {
         await app.sendMessage(c, body, replyToSeq: reply?.seq);
         if (!mounted) return;
-        widget.controller.clear();
+        // A new draft typed while the send was in flight is kept.
+        if (widget.controller.text == text) widget.controller.clear();
         if (reply != null) widget.onCancelReply();
         final sent = _latestOwn(body);
         if (sent != null && app.canUndo(sent)) widget.onSentUndoable(sent.seq);
       } else {
         final seq = await app.sendFiles(c, staged, caption: text);
         if (!mounted) return;
-        widget.controller.clear();
-        setState(() => _staged = const []);
+        if (widget.controller.text == text) widget.controller.clear();
+        setState(() {
+          // Clear only what was sent; anything staged meanwhile stays.
+          _staged = [
+            for (final f in _staged)
+              if (!staged.any((s) => identical(s, f))) f,
+          ];
+        });
         if (reply != null) widget.onCancelReply();
         final sent = seq == null ? null : _ownSeq(seq);
         if (sent != null && app.canUndo(sent)) widget.onSentUndoable(sent.seq);
@@ -169,7 +176,7 @@ class _ChatComposerState extends State<ChatComposer> {
   /// Opens the file dialog straight from the tap (the browser allows it only then), then stages
   /// what was chosen on the message bar.
   Future<void> _attach(AttachKind kind) async {
-    if (_attaching) return;
+    if (_attaching || _sending) return;
     _attaching = true;
     try {
       final files = await widget.pickFiles(kind);
@@ -185,7 +192,7 @@ class _ChatComposerState extends State<ChatComposer> {
   }
 
   void _stageFiles(List<OutgoingFile> files) {
-    if (!mounted || files.isEmpty) return;
+    if (!mounted || files.isEmpty || _sending) return;
     if (_staged.length + files.length > maxAttachmentsPerMessage) {
       setState(() => _error = ChatStrings.tooManyAttachments);
       return;
@@ -225,7 +232,13 @@ class _ChatComposerState extends State<ChatComposer> {
     // which on the web does not reliably see Enter in a multi-line field).
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
     _stopPasteListener = listenForImagePaste(
-      () => mounted && widget.enabled && widget.editing == null && !_attaching && (ModalRoute.of(context)?.isCurrent ?? true),
+      () =>
+          mounted &&
+          widget.enabled &&
+          widget.editing == null &&
+          !_attaching &&
+          !_sending &&
+          (ModalRoute.of(context)?.isCurrent ?? true),
       (pending) {
         _receivePasted(pending);
       },
@@ -313,7 +326,7 @@ class _ChatComposerState extends State<ChatComposer> {
                 builder: (context, microphone) => Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    _PlusButton(enabled: enabled, onSelected: _attach),
+                    _PlusButton(enabled: enabled && !_sending, onSelected: _attach),
                     const SizedBox(width: YapSpace.xs),
                     Expanded(
                       child: _Field(

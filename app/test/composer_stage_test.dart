@@ -1,6 +1,7 @@
 // The composer's attachment staging: picked files wait on the message bar, a caption is typed in
 // the main field, one Send sends them together and only clears on success. Also checks focus after
 // sending, the mic/send swap, the hint/caret geometry and the largest text size.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -30,6 +31,8 @@ class _FakeApi implements ApiClient {
   final posts = <({String conv, Uint8List data, bool notify})>[];
   bool failUploads = false;
   bool failPosts = false;
+  Completer<void>? postStarted;
+  Completer<void>? postGate;
 
   @override
   Future<String> uploadBlob(String conversationId, Uint8List sealed) async {
@@ -41,6 +44,10 @@ class _FakeApi implements ApiClient {
   @override
   Future<int> postMessage(String id, int kind, Uint8List data, {bool notify = false}) async {
     if (failPosts) throw ApiException(500, 'Send failed');
+    final started = postStarted;
+    if (started != null && !started.isCompleted) started.complete();
+    final gate = postGate;
+    if (gate != null) await gate.future;
     posts.add((conv: id, data: data, notify: notify));
     return ++_seq;
   }
@@ -145,6 +152,13 @@ void main() {
     for (var i = 0; i < 8; i++) {
       await tester.pump(const Duration(milliseconds: 20));
     }
+  }
+
+  Future<void> pumpUntil(WidgetTester tester, bool Function() done) async {
+    for (var i = 0; i < 100 && !done(); i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    expect(done(), isTrue);
   }
 
   group('staging attachments on the message bar', () {
@@ -276,6 +290,66 @@ void main() {
       expect(find.byType(AttachmentChip), findsNothing);
       expect(h.controller.text, isEmpty);
       expect(conv.last!.attachments, hasLength(1));
+    });
+
+    testWidgets('a draft typed during a slow text send is kept after it completes', (tester) async {
+      await setUpChat();
+      api.postStarted = Completer<void>();
+      api.postGate = Completer<void>();
+      final h = await pumpComposer(tester);
+      await tester.enterText(find.byType(TextField), 'first');
+      await tester.pump();
+      await tester.tap(find.byType(GlowSendButton));
+      await pumpUntil(tester, () => api.postStarted!.isCompleted);
+
+      // Still in flight: the field stays editable and keeps the new draft.
+      await tester.enterText(find.byType(TextField), 'second');
+      await tester.pump();
+      expect(h.focus.hasFocus, isTrue);
+      expect(h.controller.text, 'second');
+      expect(tester.widget<PopupMenuButton<AttachKind>>(find.byType(PopupMenuButton<AttachKind>)).enabled, isFalse);
+
+      api.postGate!.complete();
+      await settleSend(tester);
+
+      expect(api.posts, hasLength(1));
+      expect(readByBob(api.posts.single.data)['body'], 'first');
+      expect(h.controller.text, 'second');
+      expect(h.focus.hasFocus, isTrue);
+      expect(find.byType(GlowSendButton), findsOneWidget);
+    });
+
+    testWidgets('a draft typed during a slow file send is kept and the sent staged files clear', (tester) async {
+      await setUpChat();
+      api.postStarted = Completer<void>();
+      api.postGate = Completer<void>();
+      final pdf = OutgoingFile(name: 'report.pdf', mime: 'application/pdf', bytes: _pdf);
+      final h = await pumpComposer(tester, pick: (_) async => [pdf]);
+      await pickFromMenu(tester);
+      await tester.enterText(find.byType(TextField), 'caption');
+      await tester.pump();
+      expect(tester.widget<PopupMenuButton<AttachKind>>(find.byType(PopupMenuButton<AttachKind>)).enabled, isTrue);
+
+      await tester.tap(find.byType(GlowSendButton));
+      await pumpUntil(tester, () => api.postStarted!.isCompleted);
+
+      // While the files upload/post, staging is blocked but the main field still takes a new draft.
+      await tester.enterText(find.byType(TextField), 'next draft');
+      await tester.pump();
+      expect(h.focus.hasFocus, isTrue);
+      expect(tester.widget<PopupMenuButton<AttachKind>>(find.byType(PopupMenuButton<AttachKind>)).enabled, isFalse);
+
+      api.postGate!.complete();
+      await settleSend(tester);
+
+      expect(api.posts, hasLength(1));
+      final payload = readByBob(api.posts.single.data);
+      expect(payload['body'], 'caption');
+      expect(payload['att'], hasLength(1));
+      expect(h.controller.text, 'next draft');
+      expect(find.byType(AttachmentChip), findsNothing);
+      expect(h.focus.hasFocus, isTrue);
+      expect(tester.widget<PopupMenuButton<AttachKind>>(find.byType(PopupMenuButton<AttachKind>)).enabled, isTrue);
     });
 
     testWidgets('the hint sits at the same left edge as the caret, and names the field', (tester) async {
