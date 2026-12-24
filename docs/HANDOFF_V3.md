@@ -1,5 +1,7 @@
 # V3 hand-off
 
+> **Historical record.** V3 was completed and deployed on 2026-12-23. The final status, verification and deployment record are in [V3_PLAN.md](V3_PLAN.md) section 11. The remaining-work list below describes the state on 2026-12-17 and is kept for history.
+
 Written for an engineering agent that takes over the V3 build with no earlier context. Everything you need
 to continue is in this file and the files it points to. Read sections 1 to 5 completely before you touch
 anything, then work through section 9 in order.
