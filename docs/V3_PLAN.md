@@ -477,6 +477,19 @@ Run on the V3 integration branch (`feature/polish`, the tree merged into `prepro
 - The four browser failures recorded on 2026-12-20 were fixed: the typing preview is now a semantically named group on Flutter web (ARIA label), the pasted photo spec expects the redrawn JPEG name, and the voice note's waveform scrub handle no longer uses a Material `Slider` (its value-indicator overlay semantics node covered the play button on web). A widget test covers the scrub handle's slider role, value and actions.
 - Contract and privacy review: `app/web/sw.js` handles only `push` and `notificationclick` (no `fetch`); the push setting is hidden on phone and tablet browsers; FCM is loaded only behind the deferred `dart:io` registrar; push and gateway code log no endpoints, tokens, usernames or conversation ids; migration `0006_push.sql` only adds `push_subscriptions` and its index.
 
+### Production deployment (2026-12-23)
+
+Deployed to `yap.leafyserver.tech` on the home server from `main` after the full release check passed on `preproduction`.
+
+- **Backups taken first** in `/home/adial/office`: `backup-pre-v3-20261223-235353.sql`, a second `backup-pre-v3-cutover-20261223-235353.sql` right before cutover, copies of `docker-compose.yml` and `yappitron.env`, a copy of the web directory at `web.pre-v3-20261223-235353`, and the previous image tagged `yappitron-gateway:pre-v3` (`db8f859e1b4c`).
+- **Migration rehearsal:** the dump was restored into a throwaway Postgres on a private Docker network and the new gateway image was started against it. All six migrations applied, the row counts matched (accounts 3, devices 6, conversations 3, members 6, messages 109, blobs 15, archive 166), the health check answered and `/api/v1/push/config` and `/api/v1/calls/config` returned 401 without a session. The throwaway containers were removed.
+- **Source and build:** the new `main` (`e244e20`) was copied as a git bundle and fast-forwarded in `/home/adial/office/yappitron-src`; the image was built there with `docker compose build yappitron-gateway` (`sha256:78ef9847...`).
+- **Cutover:** only `yappitron-gateway` was recreated with `docker compose up -d --no-deps --no-build yappitron-gateway`; the database, LiveKit, frpc and the unrelated `office-*` containers were not touched.
+- **Web files:** synced in place into `/home/adial/office/yappitron/web` (785 files). The served `sw.js` and `main.dart.js` are byte-identical to the build (SHA-256 compared).
+- **Verified after deploy:** migrations 1 to 6 all `success` (migration 6 `push`); row counts unchanged (accounts 3, devices 6, conversations 3, members 6, messages 109, blobs 15, archive 166, `push_subscriptions` 0); `server_config` has `opaque_setup_v1` and the new `vapid_key_v1`; `GET /` sends `Cache-Control: no-cache` and the strict CSP; `GET /api/v1/push/config` and `GET /api/v1/calls/config` return 401 (routes exist, session required); `GET /sw.js` matches the build and has no `fetch` handler; a headless Chromium load of `https://yap.leafyserver.tech/` made 19 requests, all to our host, with no console or page errors, and showed the Log in screen. Gateway logs had no lines.
+- **Rollback:** retag `yappitron-gateway:pre-v3` as `yappitron-gateway:local`, restore the web copy, and recreate only the gateway. Migration `0006` only adds tables, so the old gateway runs on the new schema.
+- **Not verified in production:** an authenticated `/api/v1/push/config` response (it is covered by server tests; no account was created or used on production), a live call, and a real push delivery.
+
 ### What was not verified
 
 - Real iPhone and iOS Safari, real microphones and speakers, the native recorder and player, the Wake Lock, WebM durations in Chrome, native push, and the iOS, Android, macOS and Windows builds. These are written but cannot be tested on this Linux machine. The owner's phone is the final check for photos, videos, voice and the feel of the design.
