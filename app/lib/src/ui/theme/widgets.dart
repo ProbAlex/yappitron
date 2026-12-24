@@ -4,6 +4,87 @@ import 'bubble_cluster.dart';
 import 'live_glow.dart';
 import 'theme.dart';
 
+/// A tappable surface with a short press scale. Only the transform animates (through
+/// [AnimatedScale]), so pressing never reflows the layout; reduced motion jumps straight there.
+/// The child keeps at least [minHeight] (48 dp by default) and the ink sits on the nearest
+/// [Material], so the splash stays visible.
+class YapPressable extends StatefulWidget {
+  const YapPressable({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.onLongPress,
+    this.borderRadius,
+    this.decoration,
+    this.padding = EdgeInsets.zero,
+    this.minHeight = YapSpace.tapTarget,
+    this.semanticLabel,
+  });
+
+  final Widget child;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final BorderRadius? borderRadius;
+
+  /// Painted on the nearest [Material] under the ink. When set, [borderRadius] defaults to the
+  /// decoration's radius.
+  final BoxDecoration? decoration;
+  final EdgeInsetsGeometry padding;
+  final double minHeight;
+
+  /// When set, the control is one labelled button and the child is left out of semantics.
+  final String? semanticLabel;
+
+  @override
+  State<YapPressable> createState() => _YapPressableState();
+}
+
+class _YapPressableState extends State<YapPressable> {
+  bool _pressed = false;
+
+  void _setPressed(bool value) {
+    if (_pressed != value && mounted) setState(() => _pressed = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null || widget.onLongPress != null;
+    final radius =
+        widget.borderRadius ??
+        (widget.decoration?.borderRadius as BorderRadius?);
+    Widget content = ConstrainedBox(
+      constraints: BoxConstraints(minHeight: widget.minHeight),
+      child: Padding(padding: widget.padding, child: widget.child),
+    );
+    if (widget.decoration != null) {
+      content = Ink(decoration: widget.decoration, child: content);
+    }
+    final tappable = InkWell(
+      onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
+      borderRadius: radius,
+      onHighlightChanged: enabled ? _setPressed : null,
+      child: content,
+    );
+    Widget result = AnimatedScale(
+      scale: enabled && _pressed ? 0.97 : 1,
+      duration: YapMotion.duration(context, YapMotion.fast),
+      curve: YapMotion.standard,
+      child: tappable,
+    );
+    if (widget.semanticLabel != null) {
+      result = Semantics(
+        button: true,
+        enabled: enabled,
+        label: widget.semanticLabel,
+        onTap: enabled ? widget.onTap : null,
+        child: ExcludeSemantics(child: result),
+      );
+    }
+    return result;
+  }
+}
+
 /// Round monogram avatar: the first letter of a name on a gradient that belongs to that name.
 /// The colour is deterministic (see [memberColorFor]), so a person keeps their colour on every
 /// device and in every chat. With [live] set, a glow rings it, for someone who is typing or
@@ -77,17 +158,19 @@ class YapAvatar extends StatelessWidget {
       ),
     );
     final Widget body = live
-        ? LiveGlow(
-            active: true,
-            child: Container(
-              width: size,
-              height: size,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: colors.glow, width: _ringWidth),
+        ? RepaintBoundary(
+            child: LiveGlow(
+              active: true,
+              child: Container(
+                width: size,
+                height: size,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: colors.glow, width: _ringWidth),
+                ),
+                child: circle,
               ),
-              child: circle,
             ),
           )
         : circle;
@@ -132,8 +215,9 @@ class YapSectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.yap;
     final style = Theme.of(context).textTheme.labelMedium
-        ?.copyWith(fontWeight: FontWeight.w600);
+        ?.copyWith(fontWeight: FontWeight.w600, color: c.textMuted);
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         YapSpace.lg,
@@ -172,12 +256,31 @@ class YapSettingsTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.yap;
+    final theme = Theme.of(context);
     return ListTile(
-      leading: icon == null ? null : Icon(icon),
-      title: Text(title),
-      subtitle: subtitle == null ? null : Text(subtitle!),
-      trailing:
-          trailing ?? (onTap == null ? null : const Icon(Icons.chevron_right)),
+      minTileHeight: 56,
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: YapSpace.lg,
+        vertical: YapSpace.xs,
+      ),
+      leading: icon == null
+          ? null
+          : Icon(icon, size: 22, color: c.textMuted),
+      title: Text(
+        title,
+        style: theme.textTheme.bodyLarge?.copyWith(color: c.text),
+      ),
+      subtitle: subtitle == null
+          ? null
+          : Text(
+              subtitle!,
+              style: theme.textTheme.bodySmall?.copyWith(color: c.textMuted),
+            ),
+      trailing: trailing ??
+          (onTap == null
+              ? null
+              : Icon(Icons.chevron_right, size: 22, color: c.textMuted)),
       onTap: onTap,
     );
   }
@@ -202,10 +305,27 @@ class YapSwitchTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.yap;
+    final theme = Theme.of(context);
     return SwitchListTile(
-      secondary: icon == null ? null : Icon(icon),
-      title: Text(title),
-      subtitle: subtitle == null ? null : Text(subtitle!),
+      minTileHeight: 56,
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: YapSpace.lg,
+        vertical: YapSpace.xs,
+      ),
+      secondary: icon == null
+          ? null
+          : Icon(icon, size: 22, color: c.textMuted),
+      title: Text(
+        title,
+        style: theme.textTheme.bodyLarge?.copyWith(color: c.text),
+      ),
+      subtitle: subtitle == null
+          ? null
+          : Text(
+              subtitle!,
+              style: theme.textTheme.bodySmall?.copyWith(color: c.textMuted),
+            ),
       value: value,
       onChanged: onChanged,
     );
@@ -259,9 +379,13 @@ class YapEmptyState extends StatelessWidget {
                 SizedBox(
                   width: 132,
                   height: 96,
-                  child: CustomPaint(
-                    painter: _ScenePainter(scene!, c),
-                    isComplex: false,
+                  child: RepaintBoundary(
+                    child: ExcludeSemantics(
+                      child: CustomPaint(
+                        painter: _ScenePainter(scene!, c),
+                        isComplex: false,
+                      ),
+                    ),
                   ),
                 )
               else
@@ -375,9 +499,22 @@ class YapCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.yap;
     final content = Padding(padding: padding, child: child);
     return Card(
-      child: onTap == null ? content : InkWell(onTap: onTap, child: content),
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: YapRadius.cardRadius,
+        side: BorderSide(color: c.divider),
+      ),
+      child: onTap == null
+          ? content
+          : YapPressable(
+              onTap: onTap,
+              borderRadius: YapRadius.cardRadius,
+              minHeight: 0,
+              child: content,
+            ),
     );
   }
 }
@@ -448,6 +585,7 @@ class PillBadge extends StatelessWidget {
       ),
       child: Text(
         label,
+        textAlign: TextAlign.center,
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
           color: foreground ?? colors.onAccent,
           fontWeight: FontWeight.w600,
