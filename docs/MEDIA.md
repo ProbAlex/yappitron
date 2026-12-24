@@ -46,6 +46,7 @@ only for images, video and `text/*`. Everything is checked against its bytes bef
 | Video (mp4, m4v, webm, mov, mkv, avi, ogv) | Inline player with a poster frame. Plays only when asked. |
 | Markdown (`.md`, `.markdown`) | A preview card with a scrolling pane, and a full-screen reader. |
 | Text (txt, log, json, csv, code and config names) | Monospace preview in the same kind of card. |
+| Voice message (audio attachment with `kd: "voice"`, `du` and `pk`) | A voice bubble: play/pause, waveform scrubbing, 1x/1.5x/2x speed, an unplayed dot, and auto-play of the next unplayed voice message. |
 | Anything else (including SVG, PDF, audio, archives) | A file card: icon, name, size. Tap saves it. |
 
 **What loads by itself** is a device setting (not synced; see `DeviceSettings` in
@@ -179,8 +180,13 @@ desktop build was not run. Android, iOS, macOS and Windows are written but not b
 
 ## Not built yet
 
-Inline audio playback, image thumbnails in the message (the full photo is downloaded and then
-decoded at the displayed size), streaming upload/download for very large files (the file format
-already supports it), drag and drop and paste, voice messages, caption editing, deleting a sent
-file from the chat, cleanup of files whose message failed to send after a crash, and deleting
-files when an account is removed.
+Inline playback for ordinary audio files, image thumbnails in the message (the full photo is
+downloaded and then decoded at the displayed size), streaming upload/download for very large
+files (the file format already supports it), drag and drop, caption editing after sending,
+deleting a single sent file from a multi-file message, cleanup of files whose message failed to
+send after a crash, and deleting files when an account is removed.
+
+Chosen and pasted files stage on the message bar before sending (paste is web-only). On the web,
+pasting images, GIFs, videos and arbitrary files works through the browser clipboard; the file's
+MIME type and bytes decide its kind and safe name when the clipboard gives none. Native camera
+capture and gallery/file pickers are wired for the platforms described in the table above.
