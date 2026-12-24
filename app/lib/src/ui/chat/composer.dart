@@ -21,7 +21,7 @@ import 'chat_timeline.dart';
 import 'voice_composer.dart';
 import 'paste_images.dart';
 
-/// The mic slot on the right of an empty field. Null for now; a later task puts the mic here.
+/// The mic slot on the right of an empty field, filled by the voice composer.
 typedef MicSlotBuilder = Widget Function(BuildContext context);
 
 class ChatComposer extends StatefulWidget {
@@ -98,6 +98,13 @@ class _ChatComposerState extends State<ChatComposer> {
     return null;
   }
 
+  ChatMessage? _ownSeq(int seq) {
+    for (final m in widget.conversation.messages.reversed) {
+      if (m.seq == seq) return m;
+    }
+    return null;
+  }
+
   Future<void> _send() async {
     final c = widget.conversation;
     final text = widget.controller.text;
@@ -158,7 +165,10 @@ class _ChatComposerState extends State<ChatComposer> {
         _sending = [for (final f in files) f.name];
         _error = null;
       });
-      await app.sendFiles(c, files, caption: caption);
+      final seq = await app.sendFiles(c, files, caption: caption);
+      if (!mounted) return;
+      final sent = seq == null ? null : _ownSeq(seq);
+      if (sent != null && app.canUndo(sent)) widget.onSentUndoable(sent.seq);
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (_) {

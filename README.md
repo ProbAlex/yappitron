@@ -9,6 +9,10 @@ A self-hosted, end-to-end encrypted messenger with **live typing**: see what the
 - Typing can be a live preview, just a "typing" indicator, or off, for all chats or one at a time. Turning it off only changes what you send.
 - Delivered and read receipts with the same switches
 - Photos, video, Markdown and text files shown inside the chat, plus link cards built by the sender so the recipient never contacts the site
+- Voice messages: hold to record, slide to cancel, slide up to lock, with a waveform, speed control and automatic playback of the next unplayed note
+- Long-press and right-click menus on chats and messages: pin, mute, mark unread, delete (with undo), block, reactions, replies, edit and delete for everyone
+- iMessage-style New message sheet for direct chats and groups, chat search, a shared media gallery, and invite links (`/@name`) with a locally drawn QR code
+- Desktop browser push notifications, and a native FCM client for the iOS and Android apps (see [docs/PUSH.md](docs/PUSH.md))
 - Disappearing messages, an app lock with a PIN, hiding the app in the switcher, and a settings screen that says what the server can and cannot see
 - Voice and video calls, 1:1 and groups of up to 10, with screen sharing. Media is end to end encrypted with keys from the chat's MLS group, through a self-hosted LiveKit SFU (see [docs/CALLS.md](docs/CALLS.md))
 

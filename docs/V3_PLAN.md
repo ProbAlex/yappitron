@@ -173,6 +173,7 @@ but cannot replace your phone. Fixtures: JPEG, PNG, WebP, HEIC, a 12 MP photo, M
 - *Not in this milestone:* the composer gesture, the recorder strip and the player widget (Phase B).
 - *Verified by tests:* peaks (short, long, silence, rounding), attachment JSON round trip and old-shape tolerance, limits, the format order for Safari-like and Chrome-like tables, the played rules, and `sendVoice` through the real core over FFI, including the e2e test against a gateway when it is run.
 - *Unverified:* real microphones and speakers in any browser, iOS Safari recording and playback (the reason Option B needs a check on a phone), the native recorder and player on any device, the Wake Lock effect, and WebM durations in Chrome. None of these ran in this environment.
+- *Phase B (shipped in V3 on `feature/polish`):* the composer's hold-to-record button, the recorder strip with the live waveform, timer, slide-to-cancel and slide-to-lock gestures, pause and listen-back, and the voice bubble player with waveform scrubbing, 1x/1.5x/2x speed, the unplayed dot and automatic playback of the next unplayed note. The "recording a voice message" typing indicator was not built (it needs a new state in the signed typing frames).
 
 ### 4.3 Menus, delete, mute and block
 

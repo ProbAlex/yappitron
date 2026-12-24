@@ -471,7 +471,8 @@ void main() {
         final doc = OutgoingFile(name: 'plan.pdf', mime: 'application/pdf', bytes: docBytes);
         final tiny = OutgoingFile(name: 'note.txt', mime: 'text/plain', bytes: Uint8List.fromList(utf8.encode('hi')));
 
-        await alice.sendFiles(a, [photo, doc, tiny], caption: 'here you go');
+        final sentSeq = await alice.sendFiles(a, [photo, doc, tiny], caption: 'here you go');
+        expect(sentSeq, isNotNull, reason: 'the sent sequence lets the composer offer Undo');
         expect(alice.busy, isEmpty, reason: 'the upload indicator clears');
 
         await eventually(() => bob.conversation(convId)!.messages.isNotEmpty, what: 'Bob to receive the files');

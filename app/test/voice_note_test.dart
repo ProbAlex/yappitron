@@ -13,8 +13,26 @@ import 'package:yappitron/src/data/local_store.dart';
 import 'package:yappitron/src/state/app_state.dart';
 import 'package:yappitron/src/state/models.dart';
 import 'package:yappitron/src/ui/chat/voice_note.dart';
+import 'package:yappitron/src/ui/chat/voice_playback.dart';
 import 'package:yappitron/src/ui/strings/voice.dart';
 import 'package:yappitron/src/ui/theme/theme.dart';
+
+class _RecordingPlayback extends VoicePlayback {
+  _RecordingPlayback(super.app, super.conversationId);
+
+  final plays = <double?>[];
+  final seeks = <double>[];
+
+  @override
+  Future<void> play(ChatMessage message, Attachment voice, {double? seekTo}) async {
+    plays.add(seekTo);
+  }
+
+  @override
+  Future<void> seek(double fraction) async {
+    seeks.add(fraction);
+  }
+}
 
 void main() {
   late YapCore core;
@@ -51,18 +69,22 @@ void main() {
         text: '',
         attachments: [attachment],
       );
+      final playback = _RecordingPlayback(app, 'c1');
       final handle = tester.ensureSemantics();
       await tester.pumpWidget(
         MaterialApp(
           theme: yapTheme(Brightness.light),
           home: Scaffold(
             body: Center(
-              child: VoiceNote(
-                app: app,
-                conversationId: 'c1',
-                message: message,
-                attachment: attachment,
-                width: 320,
+              child: VoicePlaybackScope(
+                playback: playback,
+                child: VoiceNote(
+                  app: app,
+                  conversationId: 'c1',
+                  message: message,
+                  attachment: attachment,
+                  width: 320,
+                ),
               ),
             ),
           ),
@@ -81,6 +103,21 @@ void main() {
       expect(data.hasAction(SemanticsAction.increase), isTrue);
       expect(data.hasAction(SemanticsAction.decrease), isTrue);
       expect(data.flagsCollection.isSlider, isTrue);
+
+      // Tapping the waveform starts playback at that fraction.
+      await tester.tap(find.bySemanticsLabel(VoiceStrings.scrub));
+      await tester.pump();
+      expect(playback.plays, hasLength(1));
+      expect(playback.plays.single, closeTo(0.5, 0.05));
+
+      // The screen reader's increment action moves by one step from the current position.
+      tester.binding.pipelineOwner.semanticsOwner!.performAction(
+        scrub.id,
+        SemanticsAction.increase,
+      );
+      await tester.pump();
+      expect(playback.plays, hasLength(2));
+      expect(playback.plays.last, closeTo(0.05, 0.001));
       handle.dispose();
     },
   );

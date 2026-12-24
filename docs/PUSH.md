@@ -12,7 +12,7 @@ every 3 seconds, so a burst of messages is one banner. What each party learns is
 ## Desktop browsers (Web Push)
 
 Nothing to set up. The server makes its VAPID key pair the first time it starts and keeps it sealed in
-the database under `YAP_SERVER_SECRET`, like the login setup. The public key is available at
+the database under `YAP_SERVER_SECRET`, like the login setup. The public key is available to a signed-in device at
 `GET /api/v1/push/config`. Back up `YAP_SERVER_SECRET` as before: losing it loses the VAPID key too,
 and every browser would need to subscribe again.
 
@@ -101,14 +101,15 @@ the Firebase code does nothing there, but those builds now depend on the Firebas
   phone. The banner should say "New message". If it does not, check that the app has the
   notification permission, that it registered a push token after sign-in, and that the gateway
   was restarted after the service account was mounted.
-- A dead token (an app that was uninstalled) is removed the next time a push to it fails. That is
-  expected and needs no action.
+- A dead subscription or token is removed when a push to it is rejected as gone: a `404` or `410`
+  from a browser push service, or `UNREGISTERED` from FCM. That is expected and needs no action.
 
 ## What the server logs
 
-The push code writes no log lines at all: no endpoints, no tokens, no usernames, no conversation
+The push code writes no log lines of its own: no endpoints, no tokens, no usernames, no conversation
 ids. Its HTTP errors are dropped before they could be printed, because the error text of an HTTP
-client includes the address it was calling.
+client includes the address it was calling. A database failure in a push route surfaces only as the
+gateway's generic internal error kind.
 
 ## Limits
 
