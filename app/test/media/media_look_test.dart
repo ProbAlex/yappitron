@@ -20,7 +20,6 @@ import 'package:yappitron/src/ui/media/links.dart';
 import 'package:yappitron/src/ui/media/media_host.dart';
 import 'package:yappitron/src/ui/media/video_card.dart';
 import 'package:yappitron/src/ui/receipts/receipt_ticks.dart';
-import 'package:yappitron/src/ui/strings/chat.dart';
 import 'package:yappitron/src/ui/strings/media.dart';
 import 'package:yappitron/src/ui/theme/skeleton.dart';
 import 'package:yappitron/src/ui/theme/theme.dart';
@@ -509,7 +508,7 @@ void main() {
   });
 
   group('attaching', () {
-    testWidgets('a chosen file can be taken out before sending, and Send is off with nothing left', (tester) async {
+    testWidgets('a staged file can be taken out before sending', (tester) async {
       final files = [
         OutgoingFile(name: 'a.pdf', mime: 'application/pdf', bytes: Uint8List(10)),
         OutgoingFile(name: 'b.png', mime: 'image/png', bytes: photoBytes, width: 320, height: 240),
@@ -520,26 +519,35 @@ void main() {
         Builder(
           builder: (context) => Scaffold(
             body: Center(
-              child: TextButton(onPressed: () => confirmSend(context, files, 'bo', ''), child: const Text('open send')),
+              child: StatefulBuilder(
+                builder: (context, setState) => Wrap(
+                  spacing: YapSpace.sm,
+                  runSpacing: YapSpace.sm,
+                  children: [
+                    for (final f in files)
+                      AttachmentChip(
+                        file: f,
+                        onRemove: () => setState(() => files.remove(f)),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
       );
-      await tester.tap(find.text('open send'));
       await frames(tester, 4);
       expect(find.byType(AttachmentChip), findsNWidgets(2));
 
-      await tester.tap(find.byTooltip(MediaStrings.removeAttachment).first);
+      await tester.tap(find.byTooltip(MediaStrings.removeAttachmentNamed('a.pdf')));
       await frames(tester, 4);
       expect(files.map((f) => f.name), ['b.png']);
       expect(find.byType(AttachmentChip), findsOneWidget);
 
-      await tester.tap(find.byTooltip(MediaStrings.removeAttachment));
+      await tester.tap(find.byTooltip(MediaStrings.removeAttachmentNamed('b.png')));
       await frames(tester, 4);
       expect(files, isEmpty);
-      final send = tester.widget<FilledButton>(find.widgetWithText(FilledButton, ChatStrings.send));
-      expect(send.onPressed, isNull);
-      expect(find.text(MediaStrings.chooseAtLeastOne), findsOneWidget);
+      expect(find.byType(AttachmentChip), findsNothing);
     });
 
     testWidgets('a chip shows upload progress when it is given', (tester) async {

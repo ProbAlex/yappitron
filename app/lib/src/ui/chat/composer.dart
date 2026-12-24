@@ -1,7 +1,8 @@
 // The composer: a pill field on a frosted footer, with "+" for photos, video and files, a reply or
-// edit bar above it, files on their way, and the send button that glows when there is something to
-// send. Sending runs here: replies carry the message they answer, edits go to the 15 minute window,
-// and a sent message can be taken back for a few seconds (the Sent / Undo pill is the screen's).
+// edit bar above it, chosen files staged in a tray above the field, and the send button that glows
+// when there is something to send. Sending runs here: replies carry the message they answer, edits
+// go to the 15 minute window, and a sent message can be taken back for a few seconds (the Sent /
+// Undo pill is the screen's).
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
@@ -24,6 +25,9 @@ import 'paste_images.dart';
 /// The mic slot on the right of an empty field, filled by the voice composer.
 typedef MicSlotBuilder = Widget Function(BuildContext context);
 
+/// Chooses files of [kind]. Called straight from the tap in the browser so the dialog opens.
+typedef PickFiles = Future<List<OutgoingFile>> Function(AttachKind kind);
+
 class ChatComposer extends StatefulWidget {
   const ChatComposer({
     super.key,
@@ -41,6 +45,7 @@ class ChatComposer extends StatefulWidget {
     required this.onFailed,
     required this.onSentUndoable,
     this.micSlotBuilder,
+    this.pickFiles = pickOutgoingFiles,
   });
 
   final YapApp app;
@@ -68,27 +73,22 @@ class ChatComposer extends StatefulWidget {
   final ValueChanged<int> onSentUndoable;
   final MicSlotBuilder? micSlotBuilder;
 
+  /// How files are chosen for the attach menu. Tests replace it with a stub.
+  final PickFiles pickFiles;
+
   @override
   State<ChatComposer> createState() => _ChatComposerState();
 }
 
 class _ChatComposerState extends State<ChatComposer> {
-  /// Files on their way out, by name, while a send is in progress.
-  List<String> _sending = const [];
+  /// Files chosen and waiting on the message bar, sent with the next Send.
+  List<OutgoingFile> _staged = const [];
+  bool _sending = false;
   String? _error;
   bool _attaching = false;
   late final VoidCallback _stopPasteListener;
 
   YapApp get app => widget.app;
-
-  void _toast(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..removeCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(content: Text(message), duration: const Duration(seconds: 4)),
-      );
-  }
 
   /// The newest message of mine with this text: the one that was just sent.
   ChatMessage? _latestOwn(String text) {
@@ -106,10 +106,14 @@ class _ChatComposerState extends State<ChatComposer> {
   }
 
   Future<void> _send() async {
+    if (_sending) return;
     final c = widget.conversation;
     final text = widget.controller.text;
     final body = text.trim();
     final editing = widget.editing;
+    final staged = List<OutgoingFile>.of(_staged);
+    // Take focus inside the tap before anything clears or rebuilds, so the keyboard stays up.
+    widget.focus.requestFocus();
     if (editing != null) {
       try {
         await app.editMessage(c.id, editing.seq, text);
@@ -117,65 +121,100 @@ class _ChatComposerState extends State<ChatComposer> {
         widget.controller.clear();
         widget.onCancelEdit();
       } on MessageActionException catch (e) {
-        _toast(e.message);
+        if (mounted) setState(() => _error = e.message);
+      } catch (_) {
+        if (mounted) setState(() => _error = ChatStrings.couldNotSend);
+      } finally {
+        if (mounted) widget.focus.requestFocus();
       }
       return;
     }
-    if (body.isEmpty) return;
+    if (body.isEmpty && staged.isEmpty) return;
     final reply = widget.replyTo;
-    widget.controller.clear();
-    setState(() => _error = null);
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
     try {
-      await app.sendMessage(c, body, replyToSeq: reply?.seq);
-      if (!mounted) return;
-      if (reply != null) widget.onCancelReply();
-      final sent = _latestOwn(body);
-      if (sent != null && app.canUndo(sent)) widget.onSentUndoable(sent.seq);
-    } catch (_) {
-      if (!mounted) return;
-      widget.onFailed(body, reply?.seq);
-    }
-    if (mounted) widget.focus.requestFocus();
-  }
-
-  /// Opens the file dialog straight from the tap (the browser allows it only then), then asks for a
-  /// caption as before and sends.
-  Future<void> _attach(AttachKind kind) async {
-    if (!_attaching) await _attachFiles(pickOutgoingFiles(kind));
-  }
-
-  Future<void> _attachFiles(Future<List<OutgoingFile>> pending) async {
-    if (_attaching) return;
-    _attaching = true;
-    final c = widget.conversation;
-    try {
-      final files = await pending;
-      if (files.isEmpty || !mounted) return;
-      final caption = await confirmSend(
-        context,
-        files,
-        c.peer,
-        widget.controller.text,
-      );
-      if (caption == null || !mounted) return;
-      if (caption.trim() == widget.controller.text.trim()) {
+      if (staged.isEmpty) {
+        await app.sendMessage(c, body, replyToSeq: reply?.seq);
+        if (!mounted) return;
         widget.controller.clear();
+        if (reply != null) widget.onCancelReply();
+        final sent = _latestOwn(body);
+        if (sent != null && app.canUndo(sent)) widget.onSentUndoable(sent.seq);
+      } else {
+        final seq = await app.sendFiles(c, staged, caption: text);
+        if (!mounted) return;
+        widget.controller.clear();
+        setState(() => _staged = const []);
+        if (reply != null) widget.onCancelReply();
+        final sent = seq == null ? null : _ownSeq(seq);
+        if (sent != null && app.canUndo(sent)) widget.onSentUndoable(sent.seq);
       }
-      setState(() {
-        _sending = [for (final f in files) f.name];
-        _error = null;
-      });
-      final seq = await app.sendFiles(c, files, caption: caption);
-      if (!mounted) return;
-      final sent = seq == null ? null : _ownSeq(seq);
-      if (sent != null && app.canUndo(sent)) widget.onSentUndoable(sent.seq);
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (_) {
-      if (mounted) setState(() => _error = ChatStrings.couldNotSendFile);
+      if (mounted) {
+        setState(() => _error = staged.isEmpty ? ChatStrings.couldNotSend : ChatStrings.couldNotSendFile);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _sending = false);
+        widget.focus.requestFocus();
+      }
+    }
+  }
+
+  /// Opens the file dialog straight from the tap (the browser allows it only then), then stages
+  /// what was chosen on the message bar.
+  Future<void> _attach(AttachKind kind) async {
+    if (_attaching) return;
+    _attaching = true;
+    try {
+      final files = await widget.pickFiles(kind);
+      if (!mounted) return;
+      _stageFiles(files);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = ChatStrings.couldNotAttach);
     } finally {
       _attaching = false;
-      if (mounted) setState(() => _sending = const []);
+    }
+  }
+
+  void _stageFiles(List<OutgoingFile> files) {
+    if (!mounted || files.isEmpty) return;
+    if (_staged.length + files.length > maxAttachmentsPerMessage) {
+      setState(() => _error = ChatStrings.tooManyAttachments);
+      return;
+    }
+    for (final f in files) {
+      if (f.bytes.length > maxAttachmentBytes) {
+        setState(() => _error = ChatStrings.fileTooLarge);
+        return;
+      }
+    }
+    setState(() {
+      _staged = [..._staged, ...files];
+      _error = null;
+    });
+  }
+
+  void _removeStaged(OutgoingFile file) {
+    if (_sending) return;
+    setState(() => _staged = [for (final f in _staged) if (!identical(f, file)) f]);
+  }
+
+  Future<void> _receivePasted(Future<List<OutgoingFile>> pending) async {
+    try {
+      final files = await pending;
+      if (mounted) _stageFiles(files);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = ChatStrings.couldNotAttach);
     }
   }
 
@@ -186,8 +225,10 @@ class _ChatComposerState extends State<ChatComposer> {
     // which on the web does not reliably see Enter in a multi-line field).
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
     _stopPasteListener = listenForImagePaste(
-      () => mounted && widget.enabled && widget.editing == null && !_attaching && widget.focus.hasFocus && (ModalRoute.of(context)?.isCurrent ?? true),
-      _attachFiles,
+      () => mounted && widget.enabled && widget.editing == null && !_attaching && (ModalRoute.of(context)?.isCurrent ?? true),
+      (pending) {
+        _receivePasted(pending);
+      },
     );
   }
 
@@ -218,6 +259,7 @@ class _ChatComposerState extends State<ChatComposer> {
   Widget build(BuildContext context) {
     final c = context.yap;
     final enabled = widget.enabled;
+    final theme = Theme.of(context);
     return GlassBar(
       bottomHairline: false,
       child: SafeArea(
@@ -235,6 +277,7 @@ class _ChatComposerState extends State<ChatComposer> {
             children: [
               if (widget.editing != null)
                 _Bar(
+                  key: const ValueKey('editing-bar'),
                   label: ChatStrings.editingMessage,
                   line: quoteLine(widget.editing!),
                   closeTooltip: ChatStrings.cancelEdit,
@@ -244,6 +287,7 @@ class _ChatComposerState extends State<ChatComposer> {
                 ),
               if (widget.replyTo != null)
                 _Bar(
+                  key: const ValueKey('reply-bar'),
                   label: widget.replyTo!.mine
                       ? ChatStrings.replyingToYou
                       : ChatStrings.replyingTo(widget.replyTo!.sender),
@@ -251,29 +295,15 @@ class _ChatComposerState extends State<ChatComposer> {
                   closeTooltip: ChatStrings.cancelReply,
                   onClose: widget.onCancelReply,
                 ),
-              if (_sending.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: YapSpace.xs),
-                  child: Wrap(
-                    spacing: YapSpace.xs,
-                    runSpacing: YapSpace.xs,
-                    children: [
-                      for (final name in _sending) _FileChip(name: name),
-                    ],
-                  ),
-                ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(
-                    bottom: YapSpace.xs,
-                    left: YapSpace.xs,
-                  ),
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(_error!, style: TextStyle(color: c.danger)),
-                  ),
+              if (_staged.isNotEmpty)
+                _StagedTray(
+                  key: const ValueKey('staged-tray'),
+                  files: _staged,
+                  sending: _sending,
+                  onRemove: _removeStaged,
                 ),
               VoiceComposer(
+                key: const ValueKey('voice-composer'),
                 enabled: enabled,
                 onSend: (clip) async {
                   await app.sendVoice(widget.conversation, clip);
@@ -281,44 +311,111 @@ class _ChatComposerState extends State<ChatComposer> {
                   if (mounted && messages.isNotEmpty && app.canUndo(messages.last)) widget.onSentUndoable(messages.last.seq);
                 },
                 builder: (context, microphone) => Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  _PlusButton(enabled: enabled, onSelected: _attach),
-                  const SizedBox(width: YapSpace.xs),
-                  Expanded(
-                    child: _Field(
-                      controller: widget.controller,
-                      focus: widget.focus,
-                      enabled: enabled,
-                      hint: widget.hint,
-                      onChanged: (v) {
-                        if (widget.editing == null) widget.onChanged(v);
-                      },
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    _PlusButton(enabled: enabled, onSelected: _attach),
+                    const SizedBox(width: YapSpace.xs),
+                    Expanded(
+                      child: _Field(
+                        controller: widget.controller,
+                        focus: widget.focus,
+                        enabled: enabled,
+                        hint: widget.hint,
+                        onChanged: (v) {
+                          if (widget.editing == null) widget.onChanged(v);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: YapSpace.xs),
+                    SizedBox(
+                      width: YapSpace.tapTarget,
+                      height: YapSpace.tapTarget,
+                      child: ListenableBuilder(
+                        listenable: widget.controller,
+                        builder: (context, _) {
+                          final hasText = widget.controller.text.trim().isNotEmpty || widget.editing != null;
+                          final hasContent = hasText || _staged.isNotEmpty;
+                          if (!hasContent) {
+                            // Reserved for the mic, so the row does not jump when the first letter lands.
+                            return Center(child: widget.micSlotBuilder?.call(context) ?? microphone);
+                          }
+                          return GlowSendButton(
+                            icon: Icons.arrow_upward,
+                            active: enabled && !_sending,
+                            tooltip: ChatStrings.sendTooltip,
+                            onPressed: enabled && !_sending ? _send : null,
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(
+                    top: YapSpace.xs,
+                    left: YapSpace.xs,
+                    right: YapSpace.xs,
+                  ),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _error!,
+                      style: theme.textTheme.bodySmall?.copyWith(color: c.danger),
                     ),
                   ),
-                  const SizedBox(width: YapSpace.xs),
-                  ListenableBuilder(
-                    listenable: widget.controller,
-                    builder: (context, _) {
-                      final hasText =
-                          widget.controller.text.trim().isNotEmpty ||
-                          widget.editing != null;
-                      if (!hasText) {
-                        // Reserved for the mic, so the row does not jump when the first letter lands.
-                        return widget.micSlotBuilder?.call(context) ?? microphone;
-                      }
-                      return GlowSendButton(
-                        icon: Icons.arrow_upward,
-                        active: enabled,
-                        tooltip: ChatStrings.sendTooltip,
-                        onPressed: enabled ? _send : null,
-                      );
-                    },
-                  ),
-                ],
-              ),
-              ),
+                ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The chosen files waiting above the input, in a bounded wrap of preview chips.
+class _StagedTray extends StatelessWidget {
+  const _StagedTray({
+    super.key,
+    required this.files,
+    required this.sending,
+    required this.onRemove,
+  });
+
+  final List<OutgoingFile> files;
+  final bool sending;
+  final ValueChanged<OutgoingFile> onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: YapSpace.sm),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 240),
+        child: SingleChildScrollView(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.maxWidth;
+              final chipWidth = width >= 3 * 220 + 2 * YapSpace.sm
+                  ? 220.0
+                  : ((width - YapSpace.sm) / 2).clamp(150.0, 220.0);
+              return Wrap(
+                spacing: YapSpace.sm,
+                runSpacing: YapSpace.sm,
+                children: [
+                  for (final file in files)
+                    AttachmentChip(
+                      key: ObjectKey(file),
+                      file: file,
+                      width: chipWidth,
+                      uploading: sending,
+                      removeEnabled: !sending,
+                      onRemove: () => onRemove(file),
+                    ),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -343,39 +440,43 @@ class _Field extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.yap;
+    final text = Theme.of(context).textTheme;
     final pill = BorderRadius.circular(YapRadius.pill);
+    final quiet = BorderSide(color: c.border.withValues(alpha: 0.4), width: 1);
     return Semantics(
       label: hint,
-      child: ListenableBuilder(
-        listenable: controller,
-        builder: (context, _) => Stack(
-          alignment: Alignment.centerLeft,
-          children: [
-            TextField(
-              controller: controller,
-              focusNode: focus,
-              enabled: enabled,
-              minLines: 1,
-              maxLines: 6,
-              keyboardType: TextInputType.multiline,
-              textCapitalization: TextCapitalization.sentences,
-              onChanged: onChanged,
-              decoration: InputDecoration(
-                filled: true,
-                fillColor: c.surfaceRaised,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                border: OutlineInputBorder(borderRadius: pill, borderSide: BorderSide(color: c.border.withValues(alpha: 0.4))),
-                enabledBorder: OutlineInputBorder(borderRadius: pill, borderSide: BorderSide(color: c.border.withValues(alpha: 0.4))),
-                focusedBorder: OutlineInputBorder(borderRadius: pill, borderSide: BorderSide(color: c.accent, width: 2)),
-              ),
+      child: TextField(
+        controller: controller,
+        focusNode: focus,
+        enabled: enabled,
+        minLines: 1,
+        maxLines: 6,
+        keyboardType: TextInputType.multiline,
+        textCapitalization: TextCapitalization.sentences,
+        style: text.bodyLarge,
+        onChanged: onChanged,
+        decoration: InputDecoration(
+          filled: true,
+          fillColor: c.surfaceRaised,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: YapSpace.lg,
+            vertical: YapSpace.md,
+          ),
+          hint: ExcludeSemantics(
+            child: Text(
+              hint,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: text.bodyLarge?.copyWith(color: c.textMuted),
             ),
-            if (controller.text.isEmpty)
-              Positioned(
-                left: YapSpace.lg,
-                right: YapSpace.lg,
-                child: IgnorePointer(child: ExcludeSemantics(child: Text(hint, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: c.textMuted)))),
-              ),
-          ],
+          ),
+          border: OutlineInputBorder(borderRadius: pill, borderSide: quiet),
+          enabledBorder: OutlineInputBorder(borderRadius: pill, borderSide: quiet),
+          disabledBorder: OutlineInputBorder(borderRadius: pill, borderSide: quiet),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: pill,
+            borderSide: BorderSide(color: c.accent, width: 1),
+          ),
         ),
       ),
     );
@@ -422,6 +523,7 @@ class _PlusButton extends StatelessWidget {
 
 class _Bar extends StatelessWidget {
   const _Bar({
+    super.key,
     required this.label,
     required this.line,
     required this.closeTooltip,
@@ -487,47 +589,6 @@ class _Bar extends StatelessWidget {
   }
 }
 
-class _FileChip extends StatelessWidget {
-  const _FileChip({required this.name});
-  final String name;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.yap;
-    return Semantics(
-      label: '$name. ${ChatStrings.sending}',
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(
-          YapSpace.sm,
-          YapSpace.xs,
-          YapSpace.md,
-          YapSpace.xs,
-        ),
-        decoration: BoxDecoration(
-          color: c.surfaceRaised,
-          borderRadius: BorderRadius.circular(YapRadius.pill),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.attach_file, size: 16, color: c.textMuted),
-            const SizedBox(width: YapSpace.xs),
-            Flexible(
-              child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-            const SizedBox(width: YapSpace.sm),
-            const SizedBox(
-              width: 14,
-              height: 14,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// "Sent. Undo" for a few seconds after a message goes out. Shown above the composer.
 class UndoPill extends StatelessWidget {
   const UndoPill({super.key, required this.onUndo});
@@ -539,7 +600,7 @@ class UndoPill extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: YapSpace.xs),
       child: Align(
-        alignment: Alignment.centerRight,
+        alignment: Alignment.center,
         child: Container(
           padding: const EdgeInsets.only(
             left: YapSpace.md,

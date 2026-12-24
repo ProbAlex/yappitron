@@ -137,21 +137,38 @@ Future<String?> confirmSend(BuildContext context, List<OutgoingFile> files, Stri
   );
 }
 
-/// A chosen file, shown before it is sent: a thumbnail for a picture, the kind's badge for any
-/// other file, its name and size, and a button to take it out. [progress] (0 to 1) draws an upload
-/// bar along the bottom when it is given.
+/// A chosen file, waiting on the message bar: a thumbnail for a picture, the kind's badge for any
+/// other file, its name and size, and a button to take it out. [progress] (0 to 1) or [uploading]
+/// draws an upload bar along the bottom.
 class AttachmentChip extends StatelessWidget {
-  const AttachmentChip({super.key, required this.file, this.onRemove, this.progress});
+  const AttachmentChip({
+    super.key,
+    required this.file,
+    this.onRemove,
+    this.removeEnabled = true,
+    this.progress,
+    this.uploading = false,
+    this.width = 220,
+  });
 
   final OutgoingFile file;
 
   /// Takes the file out of the send (null: it stays).
   final VoidCallback? onRemove;
 
+  /// False while a send is in progress, so the chip cannot be taken out mid-send.
+  final bool removeEnabled;
+
   /// Upload progress, 0 to 1, or null when nothing is being sent.
   final double? progress;
 
-  static const double _thumb = 40;
+  /// Whether the file is being uploaded now (an indeterminate bar when [progress] is null).
+  final bool uploading;
+
+  /// Width of the chip in the tray.
+  final double width;
+
+  static const double _thumb = 44;
 
   @override
   Widget build(BuildContext context) {
@@ -162,7 +179,7 @@ class AttachmentChip extends StatelessWidget {
     final badge = FileKindBadge(name: file.name, mime: file.mime, size: _thumb);
     final thumb = picture
         ? ClipRRect(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(YapRadius.sm),
             child: Image.memory(
               file.bytes,
               width: _thumb,
@@ -174,10 +191,11 @@ class AttachmentChip extends StatelessWidget {
           )
         : badge;
     final p = progress;
+    final busy = uploading || p != null;
     return Container(
-      width: 220,
-      padding: const EdgeInsets.fromLTRB(6, 6, 2, 6),
-      decoration: BoxDecoration(color: c.surfaceRaised, borderRadius: BorderRadius.circular(14)),
+      width: width,
+      padding: const EdgeInsets.fromLTRB(YapSpace.sm, YapSpace.xs, 0, YapSpace.xs),
+      decoration: BoxDecoration(color: c.surfaceRaised, borderRadius: BorderRadius.circular(YapRadius.md)),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -191,25 +209,32 @@ class AttachmentChip extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.labelLarge),
-                    Text(formatBytes(file.bytes.length), style: text.labelSmall?.copyWith(color: c.textMuted)),
+                    Text(formatBytes(file.bytes.length), maxLines: 1, overflow: TextOverflow.ellipsis, style: text.labelSmall?.copyWith(color: c.textMuted)),
                   ],
                 ),
               ),
               if (onRemove != null)
                 IconButton(
-                  tooltip: MediaStrings.removeAttachment,
-                  visualDensity: VisualDensity.compact,
+                  tooltip: MediaStrings.removeAttachmentNamed(file.name),
+                  constraints: const BoxConstraints(minWidth: YapSpace.tapTarget, minHeight: YapSpace.tapTarget),
+                  padding: EdgeInsets.zero,
                   icon: const Icon(Icons.close, size: 18),
-                  onPressed: onRemove,
-                ),
+                  onPressed: removeEnabled ? onRemove : null,
+                )
+              else
+                const SizedBox(width: YapSpace.sm),
             ],
           ),
-          if (p != null)
+          if (busy)
             Padding(
-              padding: const EdgeInsets.fromLTRB(4, 6, 6, 0),
+              padding: const EdgeInsets.fromLTRB(0, YapSpace.xs, YapSpace.sm, YapSpace.xs),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(3),
-                child: LinearProgressIndicator(value: p.clamp(0, 1), minHeight: 3, color: c.accent),
+                borderRadius: BorderRadius.circular(YapRadius.xs),
+                child: LinearProgressIndicator(
+                  value: uploading ? null : p?.clamp(0, 1),
+                  minHeight: 3,
+                  color: c.accent,
+                ),
               ),
             ),
         ],
