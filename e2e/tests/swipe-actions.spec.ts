@@ -480,12 +480,13 @@ test.describe('chat gestures, desktop menu and menu dismissal', () => {
           await a.waitForTimeout(250);
           await shot(a, 'menu-dismiss-light-message-open');
           const deleteMe = (await button(a, 'Delete for me').boundingBox())!;
+          const deleteMeCentreY = deleteMe.y + deleteMe.height / 2;
           await dismissAndCheck(a, 'menu-dismiss-light-message-horizontal', () =>
             touchSwipe(
               a,
               cdp,
-              { x: deleteMe.x + deleteMe.width / 2, y: deleteMe.y },
-              { x: deleteMe.x - 100, y: deleteMe.y + 100 },
+              { x: deleteMe.x + deleteMe.width / 2, y: deleteMeCentreY },
+              { x: deleteMe.x - 100, y: deleteMeCentreY + 100 },
               { steps: 8, stepDelay: 12 },
             ),
           );
