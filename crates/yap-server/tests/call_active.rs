@@ -1,5 +1,5 @@
 //! Active-call discovery against a fake LiveKit Twirp server: membership, rate limit, matching
-//! rooms by tagged metadata, admin-token grants, and refusing to report "no call" when the SFU
+//! rooms by tagged metadata, list-rooms token grants, and refusing to report "no call" when the SFU
 //! is unreachable.
 
 mod common;
@@ -287,8 +287,8 @@ async fn active_call_returns_the_best_matching_active_room() {
         Some("application/json")
     );
 
-    let auth = seen.authorization.expect("admin Authorization header");
-    let token = auth.strip_prefix("Bearer ").expect("Bearer admin JWT");
+    let auth = seen.authorization.expect("ListRooms Authorization header");
+    let token = auth.strip_prefix("Bearer ").expect("Bearer list-rooms JWT");
     let (header, claims) = verify_jwt(token, SECRET);
     assert_eq!(header, json!({"alg": "HS256", "typ": "JWT"}));
     let now = SystemTime::now()
@@ -301,13 +301,13 @@ async fn active_call_returns_the_best_matching_active_room() {
     let exp = claims["exp"].as_i64().unwrap();
     assert!(
         exp > now && exp - now <= 120,
-        "admin token is short-lived, got {}",
+        "list-rooms token is short-lived, got {}",
         exp - now
     );
     assert_eq!(
         claims["video"],
-        json!({"roomList": true, "roomAdmin": true}),
-        "the admin JWT carries roomList"
+        json!({"roomList": true}),
+        "the ListRooms JWT carries only roomList"
     );
 }
 

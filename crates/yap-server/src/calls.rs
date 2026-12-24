@@ -47,8 +47,8 @@ const TOKENS_PER_HOUR: u32 = 60;
 /// Active-call lookups one account may make per hour.
 const ACTIVE_PER_HOUR: u32 = 120;
 const TOKEN_TTL_SECS: u64 = 600;
-/// Short-lived admin token for the single `ListRooms` call.
-const ADMIN_TOKEN_TTL_SECS: u64 = 60;
+/// Short-lived token granting only room listing for the single `ListRooms` call.
+const LIST_ROOMS_TOKEN_TTL_SECS: u64 = 60;
 const CALL_ID_MIN: usize = 16;
 const CALL_ID_MAX: usize = 32;
 /// Largest WebSocket message or frame relayed in either direction.
@@ -136,17 +136,16 @@ impl Calls {
         }))
     }
 
-    /// A short-lived admin token that may list rooms on the SFU.
-    fn admin_token(&self) -> String {
+    /// A short-lived token that may only list rooms on the SFU.
+    fn list_rooms_token(&self) -> String {
         let now = Self::now_secs();
         self.sign(json!({
             "iss": self.key,
             "sub": "yap-server",
             "nbf": now.saturating_sub(10),
-            "exp": now + ADMIN_TOKEN_TTL_SECS,
+            "exp": now + LIST_ROOMS_TOKEN_TTL_SECS,
             "video": {
                 "roomList": true,
-                "roomAdmin": true,
             },
         }))
     }
@@ -381,7 +380,7 @@ async fn list_active_call(calls: &Calls, tag: &str) -> Result<Option<String>, Ac
         .post(url)
         .header(
             header::AUTHORIZATION,
-            format!("Bearer {}", calls.admin_token()),
+            format!("Bearer {}", calls.list_rooms_token()),
         )
         .header(header::CONTENT_TYPE, "application/json")
         .body("{}")
