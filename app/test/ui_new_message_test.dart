@@ -12,6 +12,7 @@ import 'package:yappitron/src/ui/new_message/new_message_model.dart';
 import 'package:yappitron/src/ui/new_message/new_message_sheet.dart';
 import 'package:yappitron/src/ui/strings/new_message.dart';
 import 'package:yappitron/src/ui/theme/glow_send_button.dart';
+import 'package:yappitron/src/ui/theme/theme.dart';
 
 import 'ui_test_harness.dart';
 
@@ -776,4 +777,166 @@ void main() {
     expect(s.recent, ['bob']);
     expect(s.fromGroups, isEmpty);
   });
+
+  testWidgets(
+    'the prompt lives inside the To field and chips flow on the same row as the input',
+    (tester) async {
+      final actions = FakeActions();
+      await _open(tester, desktop, actions);
+      expect(
+        find.descendant(
+          of: _to,
+          matching: find.text(NewMessageStrings.toLabel),
+        ),
+        findsOneWidget,
+        reason: 'the prompt is the field hint, not a layer drawn over it',
+      );
+      await _add(tester, 'bob');
+      final remove = find.byTooltip(NewMessageStrings.removeChip('bob'));
+      expect(remove, findsOneWidget);
+      final input = tester.getRect(_to);
+      final chip = tester.getRect(remove);
+      expect(
+        (input.center.dy - chip.center.dy).abs(),
+        lessThan(YapSpace.sm),
+        reason: 'with room left, the input stays on the chip row',
+      );
+      expect(input.left, greaterThan(chip.left));
+      expect(find.text(NewMessageStrings.toLabel), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'the composer and group name keep their exact accessible names while holding text',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      final actions = FakeActions();
+      await _open(tester, phone, actions);
+      await _add(tester, 'bob');
+      final composer = _field(NewMessageStrings.messageTo('bob'));
+      expect(
+        tester.getSemantics(composer),
+        isSemantics(
+          isTextField: true,
+          label: NewMessageStrings.messageTo('bob'),
+        ),
+      );
+      await tester.enterText(composer, 'hi there');
+      await _settle(tester);
+      expect(
+        tester.getSemantics(composer),
+        isSemantics(
+          isTextField: true,
+          label: NewMessageStrings.messageTo('bob'),
+        ),
+      );
+
+      await _add(tester, 'carol');
+      final groupName = _field(NewMessageStrings.groupName);
+      expect(
+        tester.getSemantics(groupName),
+        isSemantics(
+          isTextField: true,
+          label: NewMessageStrings.groupName,
+        ),
+      );
+      await tester.enterText(groupName, 'Trio');
+      await _settle(tester);
+      expect(
+        tester.getSemantics(groupName),
+        isSemantics(
+          isTextField: true,
+          label: NewMessageStrings.groupName,
+        ),
+      );
+      semantics.dispose();
+    },
+  );
+
+  for (final brightness in [Brightness.light, Brightness.dark]) {
+    testWidgets(
+      'fits at 360x800 with 200% text in ${brightness.name} mode through empty, error and group',
+      (tester) async {
+        final actions = FakeActions()
+          ..chats = [
+            _dm('dan', at: DateTime(2026, 12, 17)),
+            _dm('erin', at: DateTime(2026, 12, 16)),
+          ];
+        await pumpAt(
+          tester,
+          const Size(360, 800),
+          Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showNewMessageSheet(context, actions),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+          brightness: brightness,
+          mode: brightness == Brightness.dark
+              ? ThemeMode.dark
+              : ThemeMode.light,
+          textScale: 2.0,
+        );
+        await tester.tap(find.text('open'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(tester.takeException(), isNull);
+
+        await _add(tester, 'bob');
+        expect(find.text(NewMessageStrings.requestNote), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await _type(tester, 'nobody999');
+        await _enter(tester);
+        await _settle(tester);
+        expect(find.text(NewMessageStrings.notFound), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await _type(tester, 'carol');
+        await _enter(tester);
+        await _settle(tester);
+        expect(find.text(NewMessageStrings.count(3, 10)), findsOneWidget);
+        await tester.enterText(_field(NewMessageStrings.groupName), 'Trio');
+        await _settle(tester);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final brightness in [Brightness.light, Brightness.dark]) {
+    testWidgets(
+      'fits at 1280x800 with 200% text in ${brightness.name} mode',
+      (tester) async {
+        final actions = FakeActions();
+        await pumpAt(
+          tester,
+          const Size(1280, 800),
+          Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showNewMessageSheet(context, actions),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+          brightness: brightness,
+          mode: brightness == Brightness.dark
+              ? ThemeMode.dark
+              : ThemeMode.light,
+          textScale: 2.0,
+        );
+        await tester.tap(find.text('open'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        await _add(tester, 'bob');
+        await _add(tester, 'carol');
+        await tester.enterText(_field(NewMessageStrings.groupName), 'Trio');
+        await _settle(tester);
+        expect(find.text(NewMessageStrings.groupTitle), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }
