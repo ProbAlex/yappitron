@@ -2,15 +2,16 @@
 
 Voice and video calls (1:1 and groups of up to 10), with screen sharing. Media goes through a
 self-hosted LiveKit SFU, and every frame is encrypted by the clients with a key from the chat's MLS
-group. The SFU forwards ciphertext and never holds a key. The server side and the verified LiveKit
-behaviour are in [spikes/calls.md](spikes/calls.md) and [API.md](API.md#calls-livekit-sfu-only-when-yap_callson).
+group. The SFU forwards ciphertext and never holds a key. The server side is in
+[API.md](API.md#calls-livekit-sfu-only-when-yap_callson); the LiveKit v1.14 behaviour verified in the
+call spike is summarised under "Spike results" below.
 
 ## How a call works
 
 1. **Start.** Someone presses the voice or video button in a chat. The app picks a random call id
    (16 bytes, base64url) and asks the gateway for a join token with it. Everyone who joins with the
-   same id is in the same room. The gateway never sees the id in plain text as a conversation fact;
-   the room name is an HMAC of the conversation and the id, with a server secret.
+   same id is in the same room. The gateway sees the random id in that token request and does not
+   store it; the room name is an HMAC of the conversation and the id, with a server secret.
 2. **Connect.** The app connects to LiveKit on its own origin (`/rtc`, relayed by the gateway) and
    installs the call key before joining (below). The camera and microphone start as set in
    Settings (`callsStartWithCamera`, `callsStartWithMic`); a video call starts with the camera on.
@@ -153,9 +154,24 @@ These cannot be scripted, and were not done on a Mac:
 
 ## Known limits and gaps
 
-- **Groups of three in the browser suite are not run.** The client has no group creation yet
-  (feature/groups); the group grid is covered by widget tests at both sizes.
 - **The wrong-key case is not automated in the browser.** It needs a test hook that installs a wrong
   key on one side. The spike verified it (a wrong key forwards bytes, decodes no frames).
 - A participant who is removed keeps hearing the call until the next epoch change (see above).
 - Calls are not recorded, and nothing about them is persisted on the server.
+
+
+## Spike results (2026-12-17, kept from the calls spike)
+
+The spike proved the stack before the real feature was written:
+
+- **LiveKit v1.14.0 self-hosted**: runs in Docker, signalling on 7880, media on UDP/TCP, tokens
+  signed with an HS256 key pair.
+- **End-to-end encryption on web and Linux**: `livekit_client` 2.15.0 with a shared key provider,
+  one key per MLS epoch; frames decrypt between two clients and fail with a wrong key.
+- **Flutter web camera, microphone and screen share**: verified in Chromium (signalling through
+  the gateway's WebSocket relay, media through the SFU).
+- **Linux desktop**: partial; the app built and the spike ran on X11 with a camera, microphone and
+  native screen-share sender. The app's own Linux screen picker is unverified.
+- **Android, iOS, macOS**: snippets only, not built (see the Platforms table above).
+- **Deployment networking**: the VPS forwards the LiveKit media port over frp to the home server;
+  UDP through frp travels over a TCP tunnel.
