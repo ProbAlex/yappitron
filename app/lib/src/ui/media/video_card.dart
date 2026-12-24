@@ -433,6 +433,8 @@ class _VideoCardState extends State<VideoCard> {
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(YapSpace.md),
         child: Semantics(
+          container: true,
+          explicitChildNodes: true,
           liveRegion: true,
           child: Column(
             mainAxisSize: MainAxisSize.min,

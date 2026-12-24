@@ -20,15 +20,16 @@ call spike is summarised under "Spike results" below.
    with Accept and Decline. A ring is ignored when it is older than 60 s, when it arrives while
    catching up on history, when the chat is muted, when the chat is not accepted yet, or when the
    device is already in a call. The starter also leaves one visible line in the chat ("Alex started
-   a call"). The starter's `end` message clears the ring.
+   a call"). The last participant's `end` message clears the ring.
 4. **Hello.** Each joiner sends `{ctl:'call', cd:{id, e:'hello', dev}}`, where `dev` is the device id
    LiveKit knows it by. MLS authenticates the sender, so the others learn "this LiveKit identity is
    Alex's laptop" and can show a name. Without it, a participant would show as "Participant".
-5. **Leave and rejoin.** A device that leaves while other people remain in the call sends `{ctl:'call', cd:{id, e:'leave', dev}}` and does not end the call; only the last remaining device sends `end`. While the SFU room has participants, the chat header shows **Join call** (and the app can discover the call with `GET /api/v1/conversations/{id}/call/active`, which lists the SFU's tagged rooms). Pressing start while a call is ongoing joins that call's existing room instead of creating a second one. If the lookup fails, the app refuses to start a new call rather than splitting people into two rooms.
+5. **Leave and rejoin.** A device that leaves while other people remain in the call sends `{ctl:'call', cd:{id, e:'leave', dev}}` and does not end the call; only the last remaining device sends `end`. While the SFU room has participants, the chat header shows **Join call** (and the app can discover the call with `GET /api/v1/conversations/{id}/call/active`; the gateway lists the SFU's tagged rooms and returns only `{call_id: <id>|null}`). Pressing start while a call is ongoing joins that call's existing room instead of creating a second one. If the lookup fails, the app refuses to start a new call rather than splitting people into two rooms.
 
 Control messages are never shown as bubbles, never counted as unread, never in the chat list
-preview and never archived (the same rules as receipts). They are normal encrypted messages on the
-server, so the server cannot tell them from chat.
+preview and never archived (the same rules as receipts). They are encrypted and posted without
+`notify`, like other control messages, so the gateway can tell them apart from ordinary chat
+messages but cannot tell one control from another.
 
 ## End-to-end encryption
 
@@ -65,7 +66,7 @@ frame-encryption worker is in use on both sides.
 | Keys | No | No |
 | Who is speaking, when | No | Yes: the audio-level header extension is not encrypted by frame encryption (design reading, not verified in a test) |
 | Room names | HMAC, unlinkable without the server secret | Same |
-| Chat content of a ring or hello | Ciphertext only, like any message | No |
+| Chat content of a ring or hello | Ciphertext only, like any control message | No |
 
 Device ids are stable, so the same device is recognisable across calls. See
 [THREAT_MODEL.md](THREAT_MODEL.md).

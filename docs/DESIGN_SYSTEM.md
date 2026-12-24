@@ -489,6 +489,7 @@ set to Tidepool.
 | New message (light) | New message (dark) | New group (light) | New group (dark) |
 |:---:|:---:|:---:|:---:|
 | ![New message, light](img/design-v3/new-message-empty-light.png) | ![New message, dark](img/design-v3/new-message-empty-dark.png) | ![New group, light](img/design-v3/new-message-group-light.png) | ![New group, dark](img/design-v3/new-message-group-dark.png) |
+
 | Composer staged (light) | Composer staged (dark) | Composer desktop (light) | Composer desktop (dark) |
 |:---:|:---:|:---:|:---:|
 | ![Composer, light](img/design-v3/composer-390-light.png) | ![Composer, dark](img/design-v3/composer-390-dark.png) | ![Composer desktop, light](img/design-v3/composer-1280-light.png) | ![Composer desktop, dark](img/design-v3/composer-1280-dark.png) |
@@ -504,6 +505,10 @@ set to Tidepool.
 | Desktop right-click 1280 | Desktop right-click 780 | Call join (desktop) | Call rejoined (desktop) |
 |:---:|:---:|:---:|:---:|
 | ![Desktop menu 1280](img/design-v3/swipe-desktop-menu-1280.png) | ![Desktop menu 780](img/design-v3/swipe-desktop-menu-780.png) | ![Join call](img/design-v3/call-rejoin-button-desktop-alice.png) | ![Rejoined call](img/design-v3/call-rejoined-desktop-alice.png) |
+
+| Swipe muted (light) | Swipe pinned (light) | Call group (desktop) |
+|:---:|:---:|:---:|
+| ![Swipe muted](img/design-v3/swipe-phone-muted.png) | ![Swipe pinned](img/design-v3/swipe-phone-pinned.png) | ![Call group](img/design-v3/call-group-desktop-alice.png) |
 
 ## 11. Theme builder and tokens (code map)
 
