@@ -111,10 +111,7 @@ void main() {
       expect(playback.plays.single, closeTo(0.5, 0.05));
 
       // The screen reader's increment action moves by one step from the current position.
-      tester.binding.pipelineOwner.semanticsOwner!.performAction(
-        scrub.id,
-        SemanticsAction.increase,
-      );
+      scrub.owner!.performAction(scrub.id, SemanticsAction.increase);
       await tester.pump();
       expect(playback.plays, hasLength(2));
       expect(playback.plays.last, closeTo(0.05, 0.001));
