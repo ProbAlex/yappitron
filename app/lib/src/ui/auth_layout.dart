@@ -1,10 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'strings/auth.dart';
+import 'theme/ghost_bubble.dart';
 import 'theme/theme.dart';
 
 /// Width of the single card on desktop and web. Phones use the full width minus the gutter.
-const double authCardMaxWidth = 440;
+const double authCardMaxWidth = 420;
 
 /// The page every sign-in style screen sits on: a full-width column on phones, and a centred
 /// card at most [authCardMaxWidth] wide from the medium breakpoint up.
@@ -49,7 +50,8 @@ class AuthFrame extends StatelessWidget {
   }
 }
 
-/// Brand mark at the top of the auth screens: an icon tile and the wordmark. No network assets.
+/// Brand mark at the top of the auth screens: a gradient tile with a speech mark, the wordmark and
+/// the tagline. No network assets.
 class YapWordmark extends StatelessWidget {
   const YapWordmark({super.key, this.tagline});
 
@@ -65,31 +67,124 @@ class YapWordmark extends StatelessWidget {
       children: [
         ExcludeSemantics(
           child: Container(
-            width: 56,
-            height: 56,
+            width: 64,
+            height: 64,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: c.accent,
-              borderRadius: BorderRadius.circular(YapRadius.md),
+              gradient: c.bubbleGradient,
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                BoxShadow(
+                  color: c.glow.withAlpha(0x33),
+                  blurRadius: 18,
+                  offset: const Offset(0, 6),
+                ),
+              ],
             ),
-            child: Icon(Icons.forum_outlined, size: 30, color: c.onAccent),
+            child: Icon(Icons.forum_outlined, size: 32, color: c.onBubbleMine),
           ),
         ),
-        const SizedBox(height: YapSpace.lg),
+        const SizedBox(height: YapSpace.md),
         Text(
           'Yappitron',
           textAlign: TextAlign.center,
-          style: theme.textTheme.titleLarge,
+          style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
         ),
         if (tagline != null) ...[
-          const SizedBox(height: YapSpace.sm),
+          const SizedBox(height: YapSpace.xs),
           Text(
             tagline!,
             textAlign: TextAlign.center,
-            style: theme.textTheme.bodySmall,
+            style: theme.textTheme.bodyMedium?.copyWith(color: c.textMuted),
           ),
         ],
       ],
+    );
+  }
+}
+
+/// A small ghost bubble that types [line] once and settles. It is decoration: it is left out of
+/// the accessibility tree, and with reduced motion it shows the finished line at once, with no
+/// glow and no caret. Once it has settled it draws a still bubble, so no loop keeps running.
+class AuthGhostDemo extends StatefulWidget {
+  const AuthGhostDemo({super.key, this.line = AuthStrings.demoLine});
+
+  final String line;
+
+  @override
+  State<AuthGhostDemo> createState() => _AuthGhostDemoState();
+}
+
+class _AuthGhostDemoState extends State<AuthGhostDemo> with SingleTickerProviderStateMixin {
+  late final AnimationController _type = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1800),
+  );
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (YapMotion.reduced(context)) {
+      _type.value = 1;
+    } else {
+      _type.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _type.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.yap;
+    final reduced = YapMotion.reduced(context);
+    return ExcludeSemantics(
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 280),
+          child: AnimatedBuilder(
+            animation: _type,
+            builder: (context, _) {
+              final count = (widget.line.length * _type.value).round().clamp(0, widget.line.length);
+              final text = widget.line.substring(0, count);
+              if (reduced || _type.isCompleted) {
+                return _StillBubble(text: widget.line, colors: c);
+              }
+              return GhostBubble(text: text, caret: true, semanticsLabel: '');
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The finished demo line: the ghost bubble's look with nothing moving.
+class _StillBubble extends StatelessWidget {
+  const _StillBubble({required this.text, required this.colors});
+
+  final String text;
+  final YapColors colors;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.accent.withAlpha(0x1A),
+        borderRadius: BorderRadius.circular(YapRadius.bubble),
+        border: Border.all(color: colors.accent.withAlpha(0x52)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+        child: Text(text, style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: colors.text)),
+      ),
     );
   }
 }

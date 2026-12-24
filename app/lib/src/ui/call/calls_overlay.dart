@@ -63,32 +63,69 @@ class _CallLayers extends StatelessWidget {
         final ringing = session == null && failed == null
             ? app.conversations.where((c) => c.incomingCall != null).firstOrNull
             : null;
-        final title = app.conversation(session?.conversationId ?? failed?.conversationId ?? '')?.title ?? '';
+        final title =
+            app
+                .conversation(
+                  session?.conversationId ?? failed?.conversationId ?? '',
+                )
+                ?.title ??
+            '';
         return Stack(
           fit: StackFit.expand,
           children: [
             child,
             if (ringing != null)
-              Positioned(
-                left: YapSpace.sm,
-                right: YapSpace.sm,
-                top: YapSpace.sm,
-                child: SafeArea(child: IncomingCallBanner(app: app, conversation: ringing)),
+              _ringPlacement(
+                context,
+                SafeArea(
+                  child: IncomingCallBanner(app: app, conversation: ringing),
+                ),
               ),
             if (failed != null)
-              Positioned.fill(child: _FailedPanel(app: app, session: failed)),
+              Positioned.fill(
+                child: _FailedPanel(app: app, session: failed),
+              ),
             if (session != null && session.screenOpen)
-              Positioned.fill(child: CallScreen(app: app, session: session, title: title)),
+              Positioned.fill(
+                // Keyed by the call, so its state (the timer, the controls) survives the ring layer changing.
+                child: CallScreen(
+                  key: ValueKey(session.callId),
+                  app: app,
+                  session: session,
+                  title: title,
+                ),
+              ),
             if (session != null && !session.screenOpen)
               Positioned(
                 left: YapSpace.sm,
                 right: YapSpace.sm,
                 top: YapSpace.sm,
-                child: SafeArea(child: _MinimisedBar(app: app, session: session)),
+                child: SafeArea(
+                  child: _MinimisedBar(app: app, session: session),
+                ),
               ),
           ],
         );
       },
+    );
+  }
+
+  /// A phone gets the ring as a bottom card; a desktop gets a card at the top right. Neither covers
+  /// the whole app, and the app under the card stays usable.
+  Widget _ringPlacement(BuildContext context, Widget card) {
+    if (ScreenClass.of(context) == ScreenClass.compact) {
+      return Positioned(
+        left: YapSpace.sm,
+        right: YapSpace.sm,
+        bottom: YapSpace.sm,
+        child: card,
+      );
+    }
+    return Positioned(
+      top: YapSpace.lg,
+      right: YapSpace.lg,
+      width: incomingCardWidth,
+      child: card,
     );
   }
 }
@@ -107,12 +144,17 @@ class _MinimisedBar extends StatelessWidget {
       elevation: YapElevation.overlay,
       borderRadius: YapRadius.cardRadius,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: YapSpace.md, vertical: YapSpace.xs),
+        padding: const EdgeInsets.symmetric(
+          horizontal: YapSpace.md,
+          vertical: YapSpace.xs,
+        ),
         child: Row(
           children: [
             Icon(Icons.lock_outline, size: 16, color: colors.success),
             const SizedBox(width: YapSpace.sm),
-            const Expanded(child: Text(CallText.inCall, overflow: TextOverflow.ellipsis)),
+            const Expanded(
+              child: Text(CallText.inCall, overflow: TextOverflow.ellipsis),
+            ),
             TextButton(
               onPressed: () => app.setCallScreenOpen(true),
               child: const Text(CallText.returnToCall),
@@ -149,14 +191,27 @@ class _FailedPanel extends StatelessWidget {
               children: [
                 Icon(Icons.call_end, size: 48, color: colors.danger),
                 const SizedBox(height: YapSpace.lg),
-                Text(CallText.errFailedTitle, style: Theme.of(context).textTheme.titleLarge),
+                Text(
+                  session.failure == CallFailure.connect
+                      ? CallText.errReach
+                      : CallText.errFailedTitle,
+                  style: Theme.of(context).textTheme.titleLarge,
+                  textAlign: TextAlign.center,
+                ),
                 const SizedBox(height: YapSpace.sm),
                 Semantics(
                   liveRegion: true,
-                  child: Text(callFailureText(session.failure), textAlign: TextAlign.center, style: TextStyle(color: colors.textMuted)),
+                  child: Text(
+                    callFailureText(session.failure),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: colors.textMuted),
+                  ),
                 ),
                 const SizedBox(height: YapSpace.xl),
-                FilledButton(onPressed: () => app.dismissFailedCall(), child: const Text(CallText.back)),
+                FilledButton(
+                  onPressed: () => app.dismissFailedCall(),
+                  child: const Text(CallText.back),
+                ),
               ],
             ),
           ),

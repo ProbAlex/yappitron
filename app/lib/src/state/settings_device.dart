@@ -159,13 +159,15 @@ Future<void> applyScreenPrivacy(bool on) async {
 
 /// The device's automatic download rules (settings_device.dart holds the values).
 class AutoLoadRules {
-  const AutoLoadRules({this.images = true, this.videos = false, this.filesMaxBytes = 10 * 1024 * 1024});
+  const AutoLoadRules({this.images = true, this.videos = false, this.voice = true, this.filesMaxBytes = 10 * 1024 * 1024});
 
   /// Photos load by themselves up to [kAutoLoadImageBytes].
   final bool images;
 
   /// Videos load by themselves (they are never played by themselves).
   final bool videos;
+
+  final bool voice;
 
   /// Other files load by themselves up to this size; 0 means never.
   final int filesMaxBytes;
@@ -191,8 +193,10 @@ class DeviceSettings extends ChangeNotifier {
   static const _kNoCapture = 'device.noCapture';
   static const _kDlImages = 'device.dlImages';
   static const _kDlVideos = 'device.dlVideos';
+  static const _kDlVoice = 'device.dlVoice';
   static const _kDlFilesMb = 'device.dlFilesMb';
   static const _kDlImported = 'device.dlImported';
+  static const _kPush = 'device.push';
 
   /// Whether a PIN is set (cached, so the lock can be drawn without waiting for storage).
   bool hasPin = false;
@@ -200,11 +204,17 @@ class DeviceSettings extends ChangeNotifier {
   bool hideInSwitcher = true;
   bool blockScreenshots = false;
 
+  /// Push notifications are on for this device (its browser or app). Each account's server copy is
+  /// separate; see app_state_push.dart.
+  bool pushOnHere = false;
+
   /// Photos load by themselves (up to [kAutoLoadImageBytes]).
   bool autoDownloadImages = true;
 
   /// Videos load by themselves. They are never played by themselves.
   bool autoDownloadVideos = false;
+
+  bool autoDownloadVoice = true;
 
   /// Other files (and text and Markdown previews) load by themselves up to this size; 0 = never.
   int autoDownloadFilesMaxMb = 10;
@@ -213,6 +223,7 @@ class DeviceSettings extends ChangeNotifier {
   AutoLoadRules get autoLoadRules => AutoLoadRules(
     images: autoDownloadImages,
     videos: autoDownloadVideos,
+    voice: autoDownloadVoice,
     filesMaxBytes: autoDownloadFilesMaxMb * 1024 * 1024,
   );
 
@@ -222,12 +233,20 @@ class DeviceSettings extends ChangeNotifier {
     lockTimeout = LockTimeout.values.where((e) => e.name == t).firstOrNull ?? LockTimeout.immediately;
     hideInSwitcher = (await _store.getString(_kHide)) != '0';
     blockScreenshots = (await _store.getString(_kNoCapture)) == '1';
+    pushOnHere = (await _store.getString(_kPush)) == '1';
     autoDownloadImages = (await _store.getString(_kDlImages)) != '0';
     autoDownloadVideos = (await _store.getString(_kDlVideos)) == '1';
+    autoDownloadVoice = (await _store.getString(_kDlVoice)) != '0';
     autoDownloadFilesMaxMb = int.tryParse(await _store.getString(_kDlFilesMb) ?? '') ?? 10;
     notifyListeners();
     // Only when on: the window is plain by default, and no platform call is needed for that.
     if (blockScreenshots) await applyScreenPrivacy(true);
+  }
+
+  Future<void> setPushOnHere(bool on) async {
+    pushOnHere = on;
+    notifyListeners();
+    await _store.putString(_kPush, on ? '1' : '0');
   }
 
   Future<void> setLockTimeout(LockTimeout v) async {
@@ -259,6 +278,12 @@ class DeviceSettings extends ChangeNotifier {
     autoDownloadVideos = v;
     notifyListeners();
     await _store.putString(_kDlVideos, v ? '1' : '0');
+  }
+
+  Future<void> setAutoDownloadVoice(bool v) async {
+    autoDownloadVoice = v;
+    notifyListeners();
+    await _store.putString(_kDlVoice, v ? '1' : '0');
   }
 
   /// [mb] is 0 for never, else the largest size (in MB) that loads by itself.

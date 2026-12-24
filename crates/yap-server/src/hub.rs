@@ -56,6 +56,11 @@ impl Hub {
         (id, rx)
     }
 
+    /// True while the device has a live connection. Push notifications are skipped for it.
+    pub fn is_online(&self, device: Uuid) -> bool {
+        self.conns.lock().unwrap().contains_key(&device)
+    }
+
     pub fn disconnect(&self, device: Uuid, id: u64) {
         let mut conns = self.conns.lock().unwrap();
         if let Some(list) = conns.get_mut(&device) {

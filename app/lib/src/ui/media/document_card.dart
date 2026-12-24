@@ -13,6 +13,7 @@ import '../../state/links.dart';
 import '../../state/models.dart';
 import '../../state/mime.dart';
 import '../strings/media.dart';
+import 'chrome.dart';
 import 'classify.dart';
 import 'file_card.dart';
 import 'links.dart';
@@ -125,11 +126,11 @@ class _DocumentCardState extends State<DocumentCard> {
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: s.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(kCardRadius),
             border: Border.all(color: s.outlineVariant),
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(kCardRadius),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -138,10 +139,18 @@ class _DocumentCardState extends State<DocumentCard> {
                   padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
                   child: Row(
                     children: [
-                      Icon(
-                        widget.markdown ? Icons.article_outlined : Icons.description_outlined,
-                        size: 18,
-                        color: s.onSurfaceVariant,
+                      Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: s.primary.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Icon(
+                          widget.markdown ? Icons.article_outlined : Icons.description_outlined,
+                          size: 16,
+                          color: s.primary,
+                        ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
@@ -159,7 +168,13 @@ class _DocumentCardState extends State<DocumentCard> {
                 ),
                 Divider(height: 1, color: s.outlineVariant),
                 if (height != null)
-                  SizedBox(height: height, child: child)
+                  SizedBox(
+                    height: height,
+                    // A full pane fades out at the bottom: the text goes on past the edge.
+                    child: height >= previewHeight(MediaQuery.sizeOf(context).width)
+                        ? _FadeBottom(color: s.surfaceContainerHigh, child: child)
+                        : child,
+                  )
                 else
                   Padding(padding: const EdgeInsets.all(4), child: child),
                 if (footer != null)
@@ -224,6 +239,40 @@ class _DocumentCardState extends State<DocumentCard> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Fades the bottom edge of [child] into [color], so a pane that is cut off reads as "more below".
+/// The fade takes no touches, so the text underneath still scrolls and selects as before.
+class _FadeBottom extends StatelessWidget {
+  const _FadeBottom({required this.color, required this.child});
+  final Color color;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        child,
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          height: 28,
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [color.withValues(alpha: 0), color],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

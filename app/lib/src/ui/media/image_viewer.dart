@@ -1,30 +1,71 @@
-// Full-screen photo viewer: pinch and double-tap zoom, swipe or arrows between the photos of a
-// message, save and close. Zoomed in, swiping pans the photo instead of turning the page.
+// Full-screen viewer on an ink background: pinch and double-tap zoom, swipe or arrows to turn the
+// page, swipe down to close, a glass bar with Save, Copy, details and Close. Pages go through the
+// photos of the message, or through every picture and video of the chat when the caller gives a
+// [gallery]. Zoomed in, swiping pans the photo instead of turning the page.
+
+import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../state/diagnostics.dart';
 import '../../state/models.dart';
+import '../../state/mime.dart';
 import '../strings/media.dart';
+import '../theme/theme.dart';
+import 'chrome.dart';
+import 'classify.dart';
+import 'image_copy.dart';
 import 'media_host.dart';
+import 'photo_errors.dart';
+import 'photo_html.dart';
+import 'video_card.dart';
+import 'layout.dart';
 
 const _doubleTapZoom = 2.5;
 const _maxZoom = 5.0;
 
-Future<void> showImageViewer(BuildContext context, MediaHost host, List<Attachment> images, int index) {
+/// How far down a page must be dragged to close the viewer, in dp (or a fast flick).
+const _dismissDistance = 120.0;
+const _dismissFlick = 900.0;
+
+/// Opens the viewer on [images][index]. Without [gallery] it pages through [images]. With it, the
+/// viewer pages through every picture and video of the chat, starting at the same attachment.
+Future<void> showImageViewer(
+  BuildContext context,
+  MediaHost host,
+  List<Attachment> images,
+  int index, {
+  List<Attachment>? gallery,
+}) {
+  var items = [
+    for (final a in gallery ?? images)
+      if (_viewable(a)) a,
+  ];
+  var start = items.indexWhere((a) => a.id == images[index].id);
+  if (start < 0) {
+    items = images;
+    start = index;
+  }
   return showDialog<void>(
     context: context,
     builder: (context) => Dialog.fullscreen(
-      backgroundColor: Theme.of(context).colorScheme.inverseSurface,
-      child: _ImageViewer(host: host, images: images, index: index),
+      backgroundColor: Colors.transparent,
+      child: _ImageViewer(host: host, items: items, index: start),
     ),
   );
 }
 
+bool _viewable(Attachment a) {
+  final kind = classifyAttachment(a.name, a.mime);
+  return kind == MediaKind.image || kind == MediaKind.video;
+}
+
 class _ImageViewer extends StatefulWidget {
-  const _ImageViewer({required this.host, required this.images, required this.index});
+  const _ImageViewer({required this.host, required this.items, required this.index});
   final MediaHost host;
-  final List<Attachment> images;
+  final List<Attachment> items;
   final int index;
 
   @override
@@ -34,7 +75,7 @@ class _ImageViewer extends StatefulWidget {
 class _ImageViewerState extends State<_ImageViewer> {
   late final PageController _pages = PageController(initialPage: widget.index);
   late final List<TransformationController> _zoom = [
-    for (var i = 0; i < widget.images.length; i++) TransformationController()..addListener(_onZoomChanged),
+    for (var i = 0; i < widget.items.length; i++) TransformationController()..addListener(_onZoomChanged),
   ];
   late int _page = widget.index;
   bool _zoomed = false;
@@ -42,11 +83,22 @@ class _ImageViewerState extends State<_ImageViewer> {
   final _loads = <int, Future<Uint8List>>{};
   Offset _lastTap = Offset.zero;
 
+  /// Vertical drag (swipe down to close). Zero at rest.
+  double _dragY = 0;
+  bool _dragging = false;
+  bool _details = false;
+  String? _notice;
+  Timer? _noticeTimer;
+
+  Attachment get _current => widget.items[_page];
+  bool get _isImage => classifyAttachment(_current.name, _current.mime) == MediaKind.image;
+
   /// Loaded once per photo, when first shown (the bytes are cached by the app as well).
-  Future<Uint8List> _loadFor(int i) => _loads.putIfAbsent(i, () => widget.host.load(widget.images[i]));
+  Future<Uint8List> _loadFor(int i) => _loads.putIfAbsent(i, () => widget.host.load(widget.items[i]));
 
   @override
   void dispose() {
+    _noticeTimer?.cancel();
     for (final z in _zoom) {
       z.dispose();
     }
@@ -61,8 +113,12 @@ class _ImageViewerState extends State<_ImageViewer> {
   }
 
   void _turn(int to) {
-    if (to < 0 || to >= widget.images.length) return;
-    _pages.animateToPage(to, duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+    if (to < 0 || to >= widget.items.length) return;
+    _pages.animateToPage(
+      to,
+      duration: YapMotion.duration(context, const Duration(milliseconds: 220)),
+      curve: Curves.easeOut,
+    );
   }
 
   void _doubleTap(TransformationController c) {
@@ -74,6 +130,43 @@ class _ImageViewerState extends State<_ImageViewer> {
       c.value = Matrix4.identity()
         ..translateByDouble(at.dx * (1 - _doubleTapZoom), at.dy * (1 - _doubleTapZoom), 0, 1)
         ..scaleByDouble(_doubleTapZoom, _doubleTapZoom, 1, 1);
+    }
+  }
+
+  void _dragUpdate(DragUpdateDetails d) {
+    _dragging = true;
+    setState(() => _dragY = math.max(0, _dragY + d.delta.dy));
+  }
+
+  void _dragEnd(DragEndDetails d) {
+    if (_dragY > _dismissDistance || d.velocity.pixelsPerSecond.dy > _dismissFlick) {
+      Navigator.pop(context);
+      return;
+    }
+    setState(() {
+      _dragY = 0;
+      _dragging = false;
+    });
+  }
+
+  void _say(String text) {
+    _noticeTimer?.cancel();
+    setState(() => _notice = text);
+    _noticeTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _notice = null);
+    });
+  }
+
+  Future<void> _copy() async {
+    final a = _current;
+    var ok = false;
+    try {
+      ok = await copyImage(await _loadFor(_page), a.mime);
+    } catch (_) {
+      ok = false;
+    }
+    if (mounted) {
+      _say(ok ? MediaStrings.imageCopied : MediaStrings.imageCopyFailed);
     }
   }
 
@@ -94,14 +187,15 @@ class _ImageViewerState extends State<_ImageViewer> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final count = widget.images.length;
+    final count = widget.items.length;
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final screenWidth = MediaQuery.sizeOf(context).width;
+    final size = MediaQuery.sizeOf(context);
     // Decoded at twice the screen width: sharp when zoomed a little, never the full original.
-    final decodeWidth = (screenWidth * dpr * 2).round();
-    final a = widget.images[_page];
-    final wide = screenWidth >= 700;
+    final decodeWidth = (size.width * dpr * 2).round();
+    final a = _current;
+    final wide = size.width >= 700;
+    final canCopy = _isImage && imageCopySupported;
+    final ink = YapColors.dark.text;
 
     return Focus(
       focusNode: _focus,
@@ -109,55 +203,113 @@ class _ImageViewerState extends State<_ImageViewer> {
       onKeyEvent: _onKey,
       child: Stack(
         children: [
-          PageView.builder(
-            controller: _pages,
-            physics: _zoomed ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
-            itemCount: count,
-            onPageChanged: (i) {
-              setState(() {
-                _page = i;
-                _zoomed = _zoom[i].value.getMaxScaleOnAxis() > 1.01;
-              });
-            },
-            itemBuilder: (context, i) {
-              final zoom = _zoom[i];
-              return _Page(
-                bytes: _loadFor(i),
-                decodeWidth: decodeWidth,
-                zoom: zoom,
-                onTapDown: (at) => _lastTap = at,
-                onDoubleTap: () => _doubleTap(zoom),
-                label: MediaStrings.photoLabel(widget.images[i].name),
-              );
-            },
+          // The ink fades as the page is dragged down, so the chat shows through a little.
+          Positioned.fill(
+            child: ColoredBox(color: inkColor.withValues(alpha: 1 - math.min(_dragY / 400, 0.6))),
           ),
-          Positioned(
-            top: 8,
-            left: 8,
-            right: 8,
-            child: Row(
-              children: [
-                if (count > 1)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 8),
-                    child: Text(MediaStrings.photoCount(_page + 1, count), style: TextStyle(color: scheme.onInverseSurface)),
-                  ),
-                const Spacer(),
-                IconButton(
-                  tooltip: MediaStrings.savePhoto,
-                  color: scheme.onInverseSurface,
-                  icon: const Icon(Icons.download),
-                  onPressed: () => widget.host.save(context, a),
-                ),
-                IconButton(
-                  tooltip: MediaStrings.closeViewer,
-                  color: scheme.onInverseSurface,
-                  icon: const Icon(Icons.close),
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
+          AnimatedSlide(
+            offset: Offset(0, _dragY / size.height),
+            duration: _dragging ? Duration.zero : YapMotion.duration(context, YapMotion.medium),
+            curve: YapMotion.enter,
+            child: GestureDetector(
+              onVerticalDragUpdate: _zoomed ? null : _dragUpdate,
+              onVerticalDragEnd: _zoomed ? null : _dragEnd,
+              child: PageView.builder(
+                controller: _pages,
+                physics: _zoomed ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
+                itemCount: count,
+                onPageChanged: (i) {
+                  setState(() {
+                    _page = i;
+                    _zoomed = _zoom[i].value.getMaxScaleOnAxis() > 1.01;
+                    _details = false;
+                  });
+                },
+                itemBuilder: (context, i) {
+                  final item = widget.items[i];
+                  if (classifyAttachment(item.name, item.mime) == MediaKind.video) {
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: VideoCard(
+                          host: widget.host,
+                          attachment: item,
+                          maxWidth: math.min(size.width - 32, kMaxMediaWidth),
+                        ),
+                      ),
+                    );
+                  }
+                  final zoom = _zoom[i];
+                  return _Page(
+                    bytes: _loadFor(i),
+                    decodeWidth: decodeWidth,
+                    zoom: zoom,
+                    onTapDown: (at) => _lastTap = at,
+                    onDoubleTap: () => _doubleTap(zoom),
+                    label: MediaStrings.photoLabel(item.name),
+                  );
+                },
+              ),
             ),
           ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              bottom: false,
+              child: InkGlass(
+                borderRadius: BorderRadius.zero,
+                opacity: 0.6,
+                padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+                child: Row(
+                  children: [
+                    if (count > 1)
+                      Text(
+                        MediaStrings.photoCount(_page + 1, count),
+                        style: TextStyle(color: ink, fontWeight: FontWeight.w600),
+                      ),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: _details ? MediaStrings.hidePhotoDetails : MediaStrings.photoDetails,
+                      color: ink,
+                      icon: Icon(_details ? Icons.info : Icons.info_outline),
+                      onPressed: () => setState(() => _details = !_details),
+                    ),
+                    if (canCopy)
+                      IconButton(
+                        tooltip: MediaStrings.copyImage,
+                        color: ink,
+                        icon: const Icon(Icons.copy_outlined),
+                        onPressed: _copy,
+                      ),
+                    IconButton(
+                      tooltip: MediaStrings.savePhoto,
+                      color: ink,
+                      icon: const Icon(Icons.download),
+                      onPressed: () => widget.host.save(context, a),
+                    ),
+                    IconButton(
+                      tooltip: MediaStrings.closeViewer,
+                      color: ink,
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (_details || _notice != null)
+            Positioned(
+              top: 64 + MediaQuery.paddingOf(context).top,
+              left: 12,
+              right: 12,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: MediaChip(label: _notice ?? _detailsLine(a), icon: _notice == null ? Icons.info_outline : null),
+              ),
+            ),
           if (wide && count > 1 && _page > 0)
             Positioned(
               left: 8,
@@ -190,6 +342,17 @@ class _ImageViewerState extends State<_ImageViewer> {
   }
 }
 
+/// "photo.jpg · 2.1 MB · 4032 × 3024", the parts that are known.
+String _detailsLine(Attachment a) {
+  final parts = [
+    a.name,
+    formatBytes(a.size),
+    if (a.width != null && a.height != null && a.width! > 0 && a.height! > 0)
+      MediaStrings.photoSize(a.width!, a.height!),
+  ];
+  return parts.join(' · ');
+}
+
 class _Page extends StatelessWidget {
   const _Page({
     required this.bytes,
@@ -208,17 +371,25 @@ class _Page extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final ink = YapColors.dark.text;
     return FutureBuilder<Uint8List>(
       future: bytes,
       builder: (context, snap) {
         final data = snap.data;
         if (data == null) {
           if (snap.hasError) {
+            diagnostics.record('photo', photoLoadCode(snap.error!), 'A photo could not be loaded');
             return Center(
-              child: Text(MediaStrings.couldNotLoadPhoto, style: TextStyle(color: Theme.of(context).colorScheme.onInverseSurface)),
+              child: Text(
+                photoLoadMessage(snap.error!),
+                textAlign: TextAlign.center,
+                style: TextStyle(color: ink),
+              ),
             );
           }
-          return const Center(child: CircularProgressIndicator());
+          return Center(
+            child: SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 2, color: ink)),
+          );
         }
         return GestureDetector(
           onDoubleTapDown: (d) => onTapDown(d.localPosition),
@@ -231,7 +402,24 @@ class _Page extends StatelessWidget {
               child: Semantics(
                 image: true,
                 label: label,
-                child: Image.memory(data, fit: BoxFit.contain, cacheWidth: decodeWidth, gaplessPlayback: true),
+                child: Image.memory(
+                  data,
+                  fit: BoxFit.contain,
+                  cacheWidth: decodeWidth,
+                  gaplessPlayback: true,
+                  // The browser's own image element may still show what the renderer could not.
+                  errorBuilder: (context, _, _) =>
+                      htmlPhotoFallback(
+                        bytes: data,
+                        cover: false,
+                        onFailed: () => diagnostics.record(
+                          'photo',
+                          'photo.viewer.failed',
+                          'A photo format could not be shown here',
+                        ),
+                      ) ??
+                      Text(MediaStrings.photoFormatNotShown, style: TextStyle(color: ink)),
+                ),
               ),
             ),
           ),

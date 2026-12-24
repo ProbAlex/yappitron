@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/api_client.dart';
 import '../state/app_state.dart';
 import 'link_screen.dart';
+import 'settings/settings_group.dart';
 import 'strings/devices.dart';
 import 'theme/theme.dart';
 import 'theme/widgets.dart';
@@ -95,6 +96,25 @@ class _DevicesScreenState extends State<DevicesScreen> {
   }
 }
 
+/// The icon for a device, read from the name it was given (the server keeps no platform).
+IconData deviceIconFor(String name) {
+  final n = name.toLowerCase();
+  if (n.contains('iphone') || n.contains('android') || n.contains('phone')) {
+    return Icons.smartphone_outlined;
+  }
+  if (n.contains('ipad') || n.contains('tablet')) return Icons.tablet_mac_outlined;
+  if (n.contains('mac') || n.contains('laptop') || n.contains('book')) {
+    return Icons.laptop_mac_outlined;
+  }
+  if (n.contains('windows') || n.contains('linux') || n.contains('desktop') || n.contains('pc')) {
+    return Icons.desktop_windows_outlined;
+  }
+  if (n.contains('chrome') || n.contains('firefox') || n.contains('safari') || n.contains('web') || n.contains('browser')) {
+    return Icons.language;
+  }
+  return Icons.devices_outlined;
+}
+
 /// The device list, given its data. Public so it can be tested without an app.
 class DevicesView extends StatelessWidget {
   const DevicesView({
@@ -122,100 +142,99 @@ class DevicesView extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final c = context.yap;
-    final tiles = <Widget>[
-      for (final link in pending)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            YapSpace.lg,
-            YapSpace.lg,
-            YapSpace.lg,
-            0,
-          ),
-          child: YapCard(
-            child: Row(
-              children: [
-                ExcludeSemantics(
-                  child: Icon(Icons.devices_other_outlined, color: c.accent),
-                ),
-                const SizedBox(width: YapSpace.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        DevicesStrings.wantsToJoin(link.name),
-                        style: theme.textTheme.titleSmall,
-                      ),
-                      const SizedBox(height: YapSpace.xxs),
-                      Text(
-                        DevicesStrings.compareAndApprove,
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: YapSpace.sm),
-                FilledButton(
-                  onPressed: () => onReview(link),
-                  child: const Text(DevicesStrings.review),
-                ),
-              ],
-            ),
-          ),
-        ),
-      const YapSectionHeader(title: DevicesStrings.yourDevices),
-      for (final d in devices)
-        ListTile(
-          leading: Icon(
-            d.status == 'pending'
-                ? Icons.hourglass_top_outlined
-                : Icons.devices_outlined,
-          ),
-          title: Text(d.name),
-          subtitle: Text(
-            d.current
-                ? DevicesStrings.thisDevice
-                : d.status == 'pending'
-                ? DevicesStrings.waiting
-                : DevicesStrings.approved,
-          ),
-          trailing: _canRemove(d)
-              ? IconButton(
-                  tooltip: d.current
-                      ? DevicesStrings.removeThisDevice
-                      : DevicesStrings.removeDevice(d.name),
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: () => onRemove(d),
-                )
-              : null,
-        ),
-      Divider(
-        height: YapSpace.xxl,
-        indent: YapSpace.lg,
-        endIndent: YapSpace.lg,
-        color: c.divider,
-      ),
-      ListTile(
-        leading: const Icon(Icons.key_outlined),
-        title: const Text(DevicesStrings.newRecoveryKey),
-        subtitle: const Text(DevicesStrings.oldKeyStops),
-        onTap: onNewRecoveryKey,
-      ),
-      Padding(
-        padding: const EdgeInsets.all(YapSpace.lg),
-        child: Text(
-          DevicesStrings.removedDeviceNote,
-          style: theme.textTheme.bodySmall,
-        ),
-      ),
-    ];
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: YapLayout.maxContentWidth),
         child: ListView(
-          padding: const EdgeInsets.only(bottom: YapSpace.xl),
-          children: tiles,
+          padding: const EdgeInsets.only(bottom: YapSpace.xxxl),
+          children: [
+            for (final link in pending)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(YapSpace.lg, YapSpace.lg, YapSpace.lg, 0),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: c.accentSoft,
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(YapSpace.lg),
+                    child: Row(
+                      children: [
+                        ExcludeSemantics(
+                          child: Icon(Icons.devices_other_outlined, color: c.onAccentSoft),
+                        ),
+                        const SizedBox(width: YapSpace.md),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                DevicesStrings.wantsToJoin(link.name),
+                                style: theme.textTheme.titleSmall?.copyWith(color: c.onAccentSoft),
+                              ),
+                              const SizedBox(height: YapSpace.xxs),
+                              Text(
+                                DevicesStrings.compareAndApprove,
+                                style: theme.textTheme.bodySmall?.copyWith(color: c.onAccentSoft),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: YapSpace.sm),
+                        FilledButton(
+                          onPressed: () => onReview(link),
+                          child: const Text(DevicesStrings.review),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            SettingsGroup(
+              header: DevicesStrings.yourDevices,
+              children: [
+                for (final d in devices)
+                  SettingsRow(
+                    title: d.name,
+                    subtitle: d.status == 'pending'
+                        ? DevicesStrings.waiting
+                        : DevicesStrings.approved,
+                    icon: deviceIconFor(d.name),
+                    tone: d.current ? SettingsTone.accent : SettingsTone.muted,
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (d.current) ...[
+                          PillBadge(label: DevicesStrings.thisDevice, background: c.accentSoft, foreground: c.onAccentSoft),
+                          const SizedBox(width: YapSpace.xs),
+                        ],
+                        if (_canRemove(d))
+                          IconButton(
+                            tooltip: d.current
+                                ? DevicesStrings.removeThisDevice
+                                : DevicesStrings.removeDevice(d.name),
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () => onRemove(d),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+            SettingsGroup(
+              footer: DevicesStrings.removedDeviceNote,
+              children: [
+                SettingsRow(
+                  title: DevicesStrings.newRecoveryKey,
+                  subtitle: DevicesStrings.oldKeyStops,
+                  icon: Icons.key_outlined,
+                  tone: SettingsTone.warning,
+                  onTap: onNewRecoveryKey,
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );
@@ -232,7 +251,7 @@ class RemoveDeviceSheet extends StatelessWidget {
     final theme = Theme.of(context);
     final c = context.yap;
     final d = device;
-    return Padding(
+    return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(
         YapSpace.lg,
         YapSpace.xs,
@@ -260,14 +279,15 @@ class RemoveDeviceSheet extends StatelessWidget {
             style: theme.textTheme.bodyMedium,
           ),
           const SizedBox(height: YapSpace.xl),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: YapSpace.sm,
+            runSpacing: YapSpace.sm,
             children: [
               TextButton(
                 onPressed: () => Navigator.pop(context, false),
                 child: const Text(DevicesStrings.cancel),
               ),
-              const SizedBox(width: YapSpace.sm),
               FilledButton(
                 style: FilledButton.styleFrom(
                   backgroundColor: c.danger,

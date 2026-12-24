@@ -6,6 +6,7 @@ import 'package:yappitron/src/state/models.dart';
 import 'package:yappitron/src/state/settings.dart';
 
 void main() {
+  chatPrefTests();
   group('AppSettings JSON', () {
     test('a full round trip keeps every value', () {
       final s = AppSettings(
@@ -101,14 +102,17 @@ void main() {
     });
 
     test('overrides round-trip, and null means inherit', () {
-      final c = ChatSettings(typingMode: TypingMode.off, sendRead: false, disappearAfterSeconds: 30, muted: true);
+      final c = ChatSettings(typingMode: TypingMode.off, sendRead: false, disappearAfterSeconds: 30);
       final back = ChatSettings.fromJson(c.toJson());
       expect(back.typingMode, TypingMode.off);
       expect(back.sendDelivered, isNull);
       expect(back.sendRead, isFalse);
       expect(back.disappearAfterSeconds, 30);
-      expect(back.muted, isTrue);
       expect(ChatSettings.fromJson(null).isDefault, isTrue);
+      // Mutes moved to the synced ChatPref. The old flag is still read (for the one-time migration)
+      // but not written any more.
+      expect(ChatSettings.fromJson({'muted': true}).muted, isTrue);
+      expect(ChatSettings(muted: true).toJson().containsKey('muted'), isFalse);
     });
 
     test('garbage in a stored chat is ignored', () {
@@ -144,11 +148,11 @@ void main() {
         id: 'c1',
         peer: 'bob',
         state: ConversationState.joined,
-        chat: ChatSettings(typingMode: TypingMode.off, muted: true),
+        chat: ChatSettings(typingMode: TypingMode.off),
       );
       final back = Conversation.fromMeta(c.metaJson());
       expect(back.chat.typingMode, TypingMode.off);
-      expect(back.chat.muted, isTrue);
+      expect(back.chat.muted, isFalse, reason: 'the old flag is not written any more');
     });
 
     test('clearMessages empties the chat but keeps its sequence numbers known', () {
@@ -159,6 +163,41 @@ void main() {
       expect(c.unread, 0);
       c.addMessage(ChatMessage(seq: 1, mine: false, time: DateTime(2026), text: 'again'));
       expect(c.messages, isEmpty, reason: 'a replayed message must not come back');
+    });
+  });
+}
+
+void chatPrefTests() {
+  group('v3 settings fields', () {
+    test('new keys round-trip and old blobs still load', () {
+      final s = AppSettings(
+        accent: 'dusk',
+        photoQuality: PhotoQuality.original,
+        notifyDesktop: true,
+        notifyShowSender: true,
+        sounds: true,
+        haptics: false,
+        chatPrefs: {'c1': const ChatPref(pinnedAt: 5, muteUntil: -1, deletedUpTo: 9, markedUnread: true)},
+      );
+      final back = AppSettings.fromJson(s.toJson());
+      expect(back.accent, 'dusk');
+      expect(back.photoQuality, PhotoQuality.original);
+      expect(back.notifyDesktop && back.notifyShowSender && back.sounds, isTrue);
+      expect(back.haptics, isFalse);
+      final p = back.prefOf('c1');
+      expect((p.pinnedAt, p.muteUntil, p.deletedUpTo, p.markedUnread), (5, -1, 9, true));
+      final old = AppSettings.fromJson({'typing': 'off'});
+      expect(old.accent, 'tidepool');
+      expect(old.photoQuality, PhotoQuality.standard);
+      expect(old.chatPrefs, isEmpty);
+      expect(old.prefOf('x').isDefault, isTrue);
+    });
+    test('mute until a time, then it ends', () {
+      final now = DateTime.fromMillisecondsSinceEpoch(1000);
+      expect(const ChatPref(muteUntil: 2000).isMutedAt(now), isTrue);
+      expect(const ChatPref(muteUntil: 500).isMutedAt(now), isFalse);
+      expect(const ChatPref(muteUntil: -1).isMutedAt(now), isTrue);
+      expect(const ChatPref().isMutedAt(now), isFalse);
     });
   });
 }

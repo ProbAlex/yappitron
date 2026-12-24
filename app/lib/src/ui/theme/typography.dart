@@ -1,9 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Type scale. The app uses the platform's default sans-serif face (no web font downloads,
-/// nothing fetched at runtime). Character comes from weight, tracking and line height.
-///
-/// Scale (logical px): 12 / 14 / 15 / 16 / 18 / 20 / 24 / 28. Body never goes below 14.
+/// The UI typeface: Figtree, bundled under assets/fonts (SIL Open Font License). Static instances
+/// for 400, 500, 600 and 700 are registered in pubspec.yaml, so every weight is exact on every
+/// platform. Other scripts fall back to the mirrored Noto fonts (scripts/fetch-web-fonts.sh).
+const String yapFontFamily = 'Figtree';
+
+/// Type scale. Logical px: 12 / 14 / 15 / 16 / 18 / 19 / 22 / 26 / 30. Body never goes below 14.
+/// Titles are larger and tighter than the V2 scale, so headings look set rather than labelled.
 TextTheme yapTextTheme({required Color text, required Color muted}) {
   TextStyle s(
     double size,
@@ -12,6 +15,7 @@ TextTheme yapTextTheme({required Color text, required Color muted}) {
     double tracking,
     Color c,
   ) => TextStyle(
+    fontFamily: yapFontFamily,
     fontSize: size,
     fontWeight: w,
     height: height,
@@ -20,18 +24,20 @@ TextTheme yapTextTheme({required Color text, required Color muted}) {
   );
 
   return TextTheme(
-    displaySmall: s(28, FontWeight.w600, 1.2, -0.4, text),
-    headlineMedium: s(24, FontWeight.w600, 1.25, -0.3, text),
-    headlineSmall: s(20, FontWeight.w600, 1.3, -0.2, text),
-    titleLarge: s(18, FontWeight.w600, 1.3, -0.1, text),
-    titleMedium: s(16, FontWeight.w600, 1.35, 0, text),
-    titleSmall: s(14, FontWeight.w600, 1.35, 0.1, text),
-    bodyLarge: s(16, FontWeight.w400, 1.5, 0, text),
-    bodyMedium: s(15, FontWeight.w400, 1.5, 0, text),
-    bodySmall: s(14, FontWeight.w400, 1.45, 0, muted),
-    labelLarge: s(15, FontWeight.w600, 1.3, 0.1, text),
-    labelMedium: s(14, FontWeight.w500, 1.3, 0.1, muted),
-    labelSmall: s(12, FontWeight.w500, 1.3, 0.2, muted),
+    displayLarge: s(34, FontWeight.w700, 1.1, -1.0, text),
+    displayMedium: s(30, FontWeight.w700, 1.12, -0.8, text),
+    displaySmall: s(26, FontWeight.w700, 1.15, -0.6, text),
+    headlineMedium: s(24, FontWeight.w700, 1.2, -0.5, text),
+    headlineSmall: s(22, FontWeight.w700, 1.22, -0.4, text),
+    titleLarge: s(19, FontWeight.w600, 1.25, -0.3, text),
+    titleMedium: s(16, FontWeight.w600, 1.3, -0.1, text),
+    titleSmall: s(14, FontWeight.w600, 1.3, 0, text),
+    bodyLarge: s(16, FontWeight.w400, 1.42, -0.1, text),
+    bodyMedium: s(15, FontWeight.w400, 1.42, -0.05, text),
+    bodySmall: s(14, FontWeight.w400, 1.4, 0, muted),
+    labelLarge: s(15, FontWeight.w600, 1.2, 0, text),
+    labelMedium: s(14, FontWeight.w500, 1.2, 0, muted),
+    labelSmall: s(12, FontWeight.w500, 1.2, 0.2, muted),
   );
 }
 

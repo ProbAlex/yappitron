@@ -1,0 +1,337 @@
+// The action menu: a long-press lifts the target and opens the menu, a right-click opens a compact
+// menu at the cursor, the keyboard opens it and moves through it, Escape closes it and gives focus
+// back. Also: destructive styling, flipping near the edges, the custom semantics actions, reduce
+// motion, and the widths and text sizes the app uses.
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:yappitron/src/ui/strings/menu.dart';
+import 'package:yappitron/src/ui/theme/theme.dart';
+import 'package:yappitron/src/ui/widgets/action_menu.dart';
+
+import 'ui_test_harness.dart';
+
+/// Records what the menu's actions were asked to do.
+class _Log {
+  final taken = <String>[];
+}
+
+List<YapMenuEntry> _entries(_Log log, {bool destructive = true, bool enabled = true}) => [
+  YapMenuAction(label: 'Copy text', icon: Icons.copy, onTap: () => log.taken.add('copy')),
+  YapMenuAction(
+    label: 'Mute',
+    icon: Icons.notifications_off_outlined,
+    enabled: enabled,
+    onTap: () => log.taken.add('mute'),
+  ),
+  const YapMenuDivider(),
+  YapMenuAction(
+    label: 'Delete chat',
+    icon: Icons.delete_outline,
+    destructive: destructive,
+    onTap: () => log.taken.add('delete'),
+  ),
+];
+
+/// A target the tests can open, in a scaffold at a fixed place on the screen.
+Widget _target(_Log log, {Widget? child, bool showMoreButton = false, Alignment align = Alignment.center}) {
+  return Scaffold(
+    body: Align(
+      alignment: align,
+      child: SizedBox(
+        width: 300,
+        child: YapMenuTarget(
+          entries: _entries(log),
+          showMoreButton: showMoreButton,
+          moreLabel: 'More actions for Bea',
+          child:
+              child ??
+              const SizedBox(
+                key: ValueKey('target'),
+                height: 72,
+                child: Center(child: Text('Bea')),
+              ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Pumps [home] with the platform asking for reduced motion (the app reads MediaQuery for it).
+Future<void> _pumpReduced(WidgetTester tester, Widget home) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = phone;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    MediaQuery(
+      data: const MediaQueryData(size: phone, disableAnimations: true),
+      child: MaterialApp(theme: yapTheme(Brightness.light), debugShowCheckedModeBanner: false, home: home),
+    ),
+  );
+  await tester.pump();
+}
+
+Future<void> _secondaryTap(WidgetTester tester, Finder f) async {
+  final g = await tester.startGesture(
+    tester.getCenter(f),
+    kind: PointerDeviceKind.mouse,
+    buttons: kSecondaryMouseButton,
+  );
+  await g.up();
+  await tester.pumpAndSettle();
+}
+
+Future<void> _longPress(WidgetTester tester, Finder f) async {
+  final g = await tester.startGesture(tester.getCenter(f));
+  await tester.pump(yapLongPressDelay + const Duration(milliseconds: 50));
+  await g.up();
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  group('opening the menu', () {
+    testWidgets('a right-click opens a compact menu; the chosen action runs after it closes', (tester) async {
+      final log = _Log();
+      await pumpAt(tester, desktop, _target(log));
+      await _secondaryTap(tester, find.text('Bea'));
+      expect(find.text('Mute'), findsOneWidget);
+      expect(find.text('Delete chat'), findsOneWidget);
+      await tester.tap(find.text('Mute'));
+      await tester.pumpAndSettle();
+      expect(log.taken, ['mute']);
+      expect(find.text('Mute'), findsNothing);
+    });
+
+    testWidgets('a long-press lifts the target and opens the menu beside it', (tester) async {
+      final log = _Log();
+      await pumpAt(tester, phone, _target(log));
+      await _longPress(tester, find.text('Bea'));
+      expect(find.text('Mute'), findsOneWidget);
+      expect(find.byType(BackdropFilter), findsWidgets, reason: 'the backdrop is blurred');
+      await tester.tap(find.text('Delete chat'));
+      await tester.pumpAndSettle();
+      expect(log.taken, ['delete']);
+    });
+
+    testWidgets('a short press does not open the menu', (tester) async {
+      final log = _Log();
+      await pumpAt(tester, phone, _target(log));
+      await tester.tap(find.text('Bea'));
+      await tester.pumpAndSettle();
+      expect(find.text('Mute'), findsNothing);
+    });
+
+    testWidgets('the "..." button opens the same menu, on a desktop row', (tester) async {
+      final log = _Log();
+      await pumpAt(tester, desktop, _target(log, showMoreButton: true));
+      await tester.tap(find.byTooltip('More actions for Bea'));
+      await tester.pumpAndSettle();
+      expect(find.text('Mute'), findsOneWidget);
+    });
+
+    testWidgets('a tap outside closes the menu without choosing anything', (tester) async {
+      final log = _Log();
+      await pumpAt(tester, phone, _target(log));
+      await _longPress(tester, find.text('Bea'));
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(find.text('Mute'), findsNothing);
+      expect(log.taken, isEmpty);
+    });
+
+    testWidgets('a quick swipe down closes the menu', (tester) async {
+      final log = _Log();
+      await pumpAt(tester, phone, _target(log));
+      await _longPress(tester, find.text('Bea'));
+      await tester.fling(find.text('Mute'), const Offset(0, 300), 1200);
+      await tester.pumpAndSettle();
+      expect(find.text('Mute'), findsNothing);
+      expect(log.taken, isEmpty);
+    });
+  });
+
+  group('submenus', () {
+    testWidgets('a submenu opens its rows in the same menu, and Back returns to the top list', (tester) async {
+      final log = _Log();
+      await pumpAt(
+        tester,
+        desktop,
+        Scaffold(
+          body: YapMenuTarget(
+            entries: [
+              YapMenuSubmenu(
+                label: 'Send to',
+                icon: Icons.forward,
+                entries: [YapMenuAction(label: 'Ana', icon: Icons.person, onTap: () => log.taken.add('ana'))],
+              ),
+            ],
+            child: const SizedBox(height: 72, child: Center(child: Text('Bea'))),
+          ),
+        ),
+      );
+      await _secondaryTap(tester, find.text('Bea'));
+      await tester.tap(find.text('Send to'));
+      await tester.pumpAndSettle();
+      expect(find.text('Send to'), findsNothing, reason: 'the top list is replaced');
+      expect(find.text(MenuStrings.back), findsOneWidget);
+      await tester.tap(find.text(MenuStrings.back));
+      await tester.pumpAndSettle();
+      expect(find.text('Send to'), findsOneWidget);
+      await tester.tap(find.text('Send to'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Ana'));
+      await tester.pumpAndSettle();
+      expect(log.taken, ['ana']);
+    });
+  });
+
+  group('the keyboard', () {
+    testWidgets('the Menu key opens it, arrows move, Enter chooses, Escape closes', (tester) async {
+      final log = _Log();
+      await pumpAt(tester, desktop, _target(log, child: const Focus(autofocus: true, child: Text('Bea'))));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+      await tester.pumpAndSettle();
+      expect(find.text('Mute'), findsOneWidget);
+
+      // The first row has focus; arrows walk down to Mute and Enter chooses it.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(log.taken, ['mute']);
+    });
+
+    testWidgets('Shift+F10 opens it; Escape closes it and gives focus back to the target', (tester) async {
+      final log = _Log();
+      await pumpAt(tester, desktop, _target(log, child: const Focus(autofocus: true, child: Text('Bea'))));
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      expect(find.text('Mute'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('Mute'), findsNothing);
+      expect(log.taken, isEmpty);
+    });
+  });
+
+  group('semantics and styling', () {
+    testWidgets('every enabled action is a custom semantics action on the target', (tester) async {
+      final handle = tester.ensureSemantics();
+      final log = _Log();
+      await pumpAt(tester, phone, _target(log));
+      // The target's semantics node (or a descendant that carries the actions).
+      final actions = <String>[];
+      void collect(SemanticsNode node) {
+        for (final id in node.getSemanticsData().customSemanticsActionIds ?? const <int>[]) {
+          final label = CustomSemanticsAction.getAction(id)?.label;
+          if (label != null) actions.add(label);
+        }
+        node.visitChildren((child) {
+          collect(child);
+          return true;
+        });
+      }
+
+      collect(tester.getSemantics(find.byType(YapMenuTarget)));
+      expect(actions, containsAll(['Copy text', 'Mute', 'Delete chat']));
+      handle.dispose();
+    });
+
+    testWidgets('a destructive action is drawn in the danger colour', (tester) async {
+      final log = _Log();
+      await pumpAt(tester, desktop, _target(log));
+      await _secondaryTap(tester, find.text('Bea'));
+      final c = tester.element(find.text('Delete chat')).yap;
+      final label = tester.widget<Text>(find.text('Delete chat'));
+      expect(label.style?.color, c.danger);
+      final plain = tester.widget<Text>(find.text('Mute'));
+      expect(plain.style?.color, c.text);
+    });
+
+    testWidgets('a disabled action is shown but cannot be chosen', (tester) async {
+      final log = _Log();
+      await pumpAt(
+        tester,
+        desktop,
+        Scaffold(
+          body: YapMenuTarget(
+            entries: _entries(log, enabled: false),
+            child: const SizedBox(height: 72, child: Center(child: Text('Bea'))),
+          ),
+        ),
+      );
+      await _secondaryTap(tester, find.text('Bea'));
+      await tester.tap(find.text('Mute'));
+      await tester.pumpAndSettle();
+      expect(log.taken, isEmpty);
+      expect(find.text('Mute'), findsOneWidget, reason: 'still open');
+    });
+
+    testWidgets('near the bottom edge the menu opens above the target', (tester) async {
+      final log = _Log();
+      await pumpAt(tester, phone, _target(log, align: Alignment.bottomCenter));
+      await _longPress(tester, find.text('Bea'));
+      final menu = tester.getRect(find.text('Delete chat'));
+      // The lifted copy is the last 'Bea' in the tree (the one above the backdrop).
+      final target = tester.getRect(find.text('Bea').last);
+      expect(menu.bottom, lessThanOrEqualTo(target.top), reason: 'above the lifted target');
+      expect(menu.bottom, lessThanOrEqualTo(phone.height));
+    });
+
+    testWidgets('near the top edge the menu opens below the target, inside the screen', (tester) async {
+      final log = _Log();
+      await pumpAt(tester, phone, _target(log, align: Alignment.topCenter));
+      await _longPress(tester, find.text('Bea'));
+      final menu = tester.getRect(find.text('Delete chat'));
+      // The lifted copy is the last 'Bea' in the tree (the one above the backdrop).
+      final target = tester.getRect(find.text('Bea').last);
+      expect(menu.top, greaterThanOrEqualTo(target.bottom));
+      expect(menu.left, greaterThanOrEqualTo(0));
+      expect(menu.right, lessThanOrEqualTo(phone.width));
+    });
+
+    for (final size in const [Size(390, 844), Size(1280, 800)]) {
+      testWidgets('the menu fits at ${size.width.toInt()} wide with the largest text', (tester) async {
+        final log = _Log();
+        await pumpAt(tester, size, _target(log), textScale: largeText);
+        await _longPress(tester, find.text('Bea'));
+        expect(tester.takeException(), isNull);
+        final panel = tester.getSize(find.byType(SingleChildScrollView).last);
+        expect(panel.width, inInclusiveRange(240, 280));
+        expect(tester.getRect(find.byType(SingleChildScrollView).last).right, lessThanOrEqualTo(size.width));
+      });
+    }
+
+    testWidgets('reduce motion: the menu fades in with no scale and the lift does not grow', (tester) async {
+      final log = _Log();
+      await _pumpReduced(tester, _target(log));
+      await _longPress(tester, find.text('Bea'));
+      final panel = find.byType(SingleChildScrollView).last;
+      expect(find.descendant(of: panel, matching: find.byType(ScaleTransition)), findsNothing);
+      expect(find.ancestor(of: panel, matching: find.byType(FadeTransition)), findsWidgets);
+    });
+  });
+
+  group('the reaction bar', () {
+    testWidgets('shows the six reactions and reports the one picked', (tester) async {
+      String? picked;
+      await pumpAt(
+        tester,
+        phone,
+        Scaffold(
+          body: YapReactionBar(selected: '❤️', onPick: (e) => picked = e),
+        ),
+      );
+      expect(find.byType(InkResponse), findsNWidgets(6));
+      await tester.tap(find.text('😂'));
+      expect(picked, '😂');
+    });
+  });
+}

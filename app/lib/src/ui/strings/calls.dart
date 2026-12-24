@@ -13,9 +13,10 @@ abstract final class CallText {
   static const videoCall = 'Start video call';
   static const voiceCallTitle = 'Voice call';
   static const videoCallTitle = 'Video call';
-  static const encrypted = 'Encrypted end to end';
-  static const encryptedDetail = 'Only the people in this call can hear and see it.';
-  static const reconnecting = 'Reconnecting...';
+  static const encrypted = 'End-to-end encrypted';
+  static const encryptedDetail =
+      'Only the people in this call can hear and see it.';
+  static const reconnecting = 'Trying to reconnect';
   static const back = 'Back to chat';
   static const minimise = 'Minimise call';
   static const inCall = 'In a call';
@@ -47,19 +48,32 @@ abstract final class CallText {
   static const speaking = 'speaking';
   static const screenTileLabel = "shared screen";
 
-  static const ringingTitle = 'is calling';
+  static const incomingFrom = 'Incoming call from';
+  static const accept = 'Accept';
   static const join = 'Join';
   static const decline = 'Decline';
   static const videoAnswer = 'Join with video';
 
   static const errDisabled = 'Calls are not turned on for this server.';
-  static const errMicrophone = "Yappitron can't use your microphone. Check the microphone permission in your settings.";
-  static const errConnect = 'Could not connect the call. Check your connection and try again.';
-  static const errRemoved = "You are no longer in this chat, so you can't follow the call any more.";
+  static const errMicrophone =
+      "Yappitron can't use your microphone. Check the microphone permission in your settings.";
+  static const errConnect =
+      "Couldn't reach the call. Check your connection, then try again.";
+  static const errConnectHint = 'Check your connection, then try again.';
+  static const errRemoved =
+      "You are no longer in this chat, so you can't follow the call any more.";
   static const errUnknown = 'Something went wrong with the call.';
   static const errAlreadyIn = 'You are already in a call. Leave it first.';
-  static const errNotAccepted = 'You can start a call once the chat is accepted.';
+  static const errNotAccepted =
+      'You can start a call once the chat is accepted.';
   static const errFailedTitle = "The call ended";
+  static const errReach = "Couldn't reach the call";
+  static const errMicDeniedTitle = "Microphone is blocked";
+  static const errMicDenied =
+      'Allow the microphone for Yappitron in your browser or system settings, then try again.';
+  static const errCameraDeniedTitle = "Camera is blocked";
+  static const errCameraDenied =
+      'Allow the camera for Yappitron in your browser or system settings, then try again.';
   static const errBrokenLink = 'This call link is damaged.';
   static const errNoScreen = 'There is no screen to share.';
 
@@ -70,9 +84,9 @@ abstract final class CallText {
 
 /// What the call screen says for a failure (plain words, never a code).
 String callFailureText(CallFailure failure) => switch (failure) {
-      CallFailure.disabled => CallText.errDisabled,
-      CallFailure.noMicrophone => CallText.errMicrophone,
-      CallFailure.connect => CallText.errConnect,
-      CallFailure.removed => CallText.errRemoved,
-      CallFailure.none || CallFailure.unknown => CallText.errUnknown,
-    };
+  CallFailure.disabled => CallText.errDisabled,
+  CallFailure.noMicrophone => CallText.errMicrophone,
+  CallFailure.connect => CallText.errConnectHint,
+  CallFailure.removed => CallText.errRemoved,
+  CallFailure.none || CallFailure.unknown => CallText.errUnknown,
+};

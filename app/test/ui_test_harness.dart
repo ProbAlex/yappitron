@@ -10,7 +10,7 @@ const phone = Size(390, 844);
 const tablet = Size(768, 1024);
 const desktop = Size(1280, 800);
 
-/// Text scale the screens must survive without overflow (the spec asks for 1.3).
+/// Text scale used by the standard screen interaction tests.
 const double largeText = 1.3;
 
 Future<void> pumpAt(

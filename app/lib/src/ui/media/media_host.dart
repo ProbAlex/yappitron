@@ -18,12 +18,18 @@ class MediaHost {
   const MediaHost({
     required this.load,
     required this.save,
+    this.loadTransient,
     this.renderMarkdown = true,
     this.confirmLinks = true,
     this.autoLoad = const AutoLoadRules(),
   });
   final BlobLoader load;
   final BlobSaver save;
+
+  /// Loads without keeping the bytes in memory afterwards (large videos). Same as [load] when null.
+  final BlobLoader? loadTransient;
+
+  BlobLoader get loadOnce => loadTransient ?? load;
 
   /// Show Markdown files as formatted text (off: as plain text, like a .txt file).
   final bool renderMarkdown;

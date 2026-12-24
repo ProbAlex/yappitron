@@ -1,5 +1,5 @@
 // Settings: the synced copy (sealed under the history key), its local cache, per-chat overrides,
-// privacy, blocks, account deletion, export and local history. Part of [YapApp] (see app_state.dart).
+// privacy, account deletion, export and local history. Part of [YapApp] (see app_state.dart).
 //
 // How the synced copy stays right: every change is applied at once and remembered as a set of
 // "dirty" keys (the keys of [AppSettings.toJson] that changed here and that the server has not
@@ -74,16 +74,41 @@ extension YapAppSettings on YapApp {
   /// the next change or the next reconnect.
   Future<void> updateSettings(void Function(AppSettings) change) async {
     final before = settings.toJson();
+    final muteBefore = pushMuteMap();
     final next = settings.copy();
     change(next);
     final after = next.toJson();
-    for (final k in after.keys) {
-      if (before[k] != after[k]) _sync.dirty.add(k);
-    }
+    _markDirty(before, after);
     settings = next;
+    if (!mapEquals(muteBefore, pushMuteMap())) _pushMuteChanges.add(null);
     notifyListeners();
     await _saveSettingsLocal();
     await _runSettingsJob(() => _pushOnce());
+  }
+
+  /// Dirty keys: every top-level key that changed, and for the chat map each chat that changed
+  /// (`chats/<id>`), so two devices that change different chats do not overwrite each other.
+  void _markDirty(Map<String, dynamic> before, Map<String, dynamic> after) {
+    for (final k in {...before.keys, ...after.keys}) {
+      if (k == 'chats') continue;
+      if (jsonEncode(before[k]) != jsonEncode(after[k])) _sync.dirty.add(k);
+    }
+    final b = _chatMap(before), a = _chatMap(after);
+    for (final id in {...b.keys, ...a.keys}) {
+      if (jsonEncode(b[id]) != jsonEncode(a[id])) _sync.dirty.add('chats/$id');
+    }
+  }
+
+  static Map<String, dynamic> _chatMap(Map<String, dynamic> j) =>
+      j['chats'] is Map ? Map<String, dynamic>.from(j['chats'] as Map) : <String, dynamic>{};
+
+  /// True when a dirty key's value is the same in [sent] (what the server now has) and [now].
+  bool _settled(String key, Map<String, dynamic> sent, Map<String, dynamic> now) {
+    if (key.startsWith('chats/')) {
+      final id = key.substring(6);
+      return jsonEncode(_chatMap(sent)[id]) == jsonEncode(_chatMap(now)[id]);
+    }
+    return jsonEncode(sent[key]) == jsonEncode(now[key]);
   }
 
   Future<void> _runSettingsJob(Future<void> Function() job) {
@@ -108,10 +133,8 @@ extension YapAppSettings on YapApp {
     switch (result) {
       case SettingsSaved(:final version):
         final now = settings.toJson();
-        for (final k in sent.keys) {
-          // A key changed again while the write was in flight stays dirty.
-          if (now[k] == sent[k]) _sync.dirty.remove(k);
-        }
+        // A key changed again while the write was in flight stays dirty.
+        _sync.dirty.removeWhere((k) => _settled(k, sent, now));
         settings.version = version;
         await _saveSettingsLocal();
       case SettingsConflict(:final version, :final data):
@@ -133,18 +156,49 @@ extension YapAppSettings on YapApp {
   /// Take the server copy at [version], with this device's dirty keys laid over it. An unreadable
   /// server copy ([remote] null) is replaced by this device's copy.
   void _adoptRemote(int version, Map<String, dynamic>? remote) {
+    final muteBefore = pushMuteMap();
     if (remote == null) {
-      _sync.dirty.addAll(settings.toJson().keys);
+      final all = settings.toJson();
+      _sync.dirty.addAll(all.keys.where((k) => k != 'chats'));
+      _sync.dirty.addAll([for (final id in _chatMap(all).keys) 'chats/$id']);
       settings.version = version;
       return;
     }
     final local = settings.toJson();
     final merged = Map<String, dynamic>.of(remote);
     for (final k in _sync.dirty) {
-      if (local.containsKey(k)) merged[k] = local[k];
+      if (k != 'chats' && !k.startsWith('chats/') && local.containsKey(k)) merged[k] = local[k];
     }
+    merged['chats'] = _mergeChats(_chatMap(local), _chatMap(remote));
+    if ((merged['chats'] as Map).isEmpty) merged.remove('chats');
     settings = AppSettings.fromJson(merged, version: version);
+    if (!mapEquals(muteBefore, pushMuteMap())) _pushMuteChanges.add(null);
     unawaited(_takeLegacyAutoLoad());
+    unawaited(_enforceDeleted());
+  }
+
+  /// The chat map after a remote copy arrived: chats this device changed (dirty) keep its state,
+  /// the others take the remote state. A delete marker never goes backwards, whichever copy has it.
+  Map<String, dynamic> _mergeChats(Map<String, dynamic> local, Map<String, dynamic> remote) {
+    final out = Map<String, dynamic>.of(remote);
+    for (final k in _sync.dirty) {
+      if (!k.startsWith('chats/')) continue;
+      final id = k.substring(6);
+      if (local.containsKey(id)) {
+        out[id] = local[id];
+      } else {
+        out.remove(id);
+      }
+    }
+    int delOf(Object? entry) => entry is Map && entry['del'] is int ? entry['del'] as int : 0;
+    for (final id in {...local.keys, ...remote.keys}) {
+      final del = [delOf(local[id]), delOf(remote[id])].reduce((a, b) => a > b ? a : b);
+      if (del <= 0) continue;
+      final entry = out[id] is Map ? Map<String, dynamic>.from(out[id] as Map) : <String, dynamic>{};
+      if (delOf(entry) < del) entry['del'] = del;
+      out[id] = entry;
+    }
+    return out;
   }
 
   Map<String, dynamic>? _openSettings(Uint8List key, Uint8List sealed) {
@@ -198,31 +252,6 @@ extension YapAppSettings on YapApp {
 
   Audience _audience(String v) => v == 'nobody' ? Audience.nobody : Audience.everyone;
 
-  // --------------------------------------------------------------- blocks
-
-  Future<void> refreshBlocks() async {
-    blockedUsers = await api.blocks();
-    notifyListeners();
-  }
-
-  /// Block [input]. The server also declines a request waiting from them; the same happens here.
-  Future<void> block(String input) async {
-    final name = _canonical(input);
-    if (name == username) throw ApiException(0, 'You cannot block yourself');
-    await api.block(name);
-    for (final c in _convs.values.where((c) => c.peer == name && c.state == ConversationState.invited).toList()) {
-      _convs.remove(c.id);
-      await store.delete('msgs.$username.${c.id}');
-    }
-    await _saveConvs();
-    await refreshBlocks();
-  }
-
-  Future<void> unblock(String input) async {
-    await api.unblock(_canonical(input));
-    await refreshBlocks();
-  }
-
   // ------------------------------------------------------- account deletion
 
   /// Delete the account on the server, then everything this device holds for it. [typedUsername]
@@ -239,7 +268,7 @@ extension YapAppSettings on YapApp {
     _localKey = null;
     _blobCache.clear();
     _blobCacheBytes = 0;
-    blockedUsers = const [];
+    blockedUsernames = <String>{};
     api.token = null;
     username = null;
     notice = SettingsStrings.accountDeletedNotice;

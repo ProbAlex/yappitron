@@ -1,9 +1,9 @@
-import { test, expect, Browser, BrowserContext, Page } from '@playwright/test';
+import { test, expect, Browser, BrowserContext, Page, FileChooser } from '@playwright/test';
 import { readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { fill, button, signup } from './helpers';
+import { fill, button, openNewChat, addPerson, signup } from './helpers';
 
 // Media in a chat: a photo, a video, a Markdown file, a text file and a link card, sent by one
 // person and checked on the other side through the accessibility tree. Screenshots at phone and
@@ -119,10 +119,17 @@ function startArticleServer(): Promise<{ base: string; close: () => void }> {
   });
 }
 
-async function attach(page: Page, name: string, mimeType: string, buffer: Buffer, caption: string) {
-  const chooser = page.waitForEvent('filechooser');
+/** The attach menu: pictures and videos go through "Photo or video", anything else through "File". */
+async function chooseKind(page: Page, mimeType: string): Promise<FileChooser> {
   await button(page, 'Attach a photo, video or file').click();
-  await (await chooser).setFiles({ name, mimeType, buffer });
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('menuitem', { name: /^(image|video)\//.test(mimeType) ? 'Photo or video' : 'File' }).click();
+  return chooser;
+}
+
+async function attach(page: Page, name: string, mimeType: string, buffer: Buffer, caption: string) {
+  const chooser = await chooseKind(page, mimeType);
+  await chooser.setFiles({ name, mimeType, buffer });
   await expect(page.getByText('Send to').first()).toBeVisible();
   await fill(page, 'Caption (optional)', caption);
   await button(page, 'Send').click();
@@ -141,9 +148,8 @@ test('photo, video, Markdown, text and a link card arrive and look right on a ph
     });
 
     // An accepted conversation (same steps as the chat test).
-    await button(alice.page, /New chat/).click();
-    await fill(alice.page, 'Their username', bob.name);
-    await button(alice.page, 'Start chat').click();
+    await openNewChat(alice.page);
+    await addPerson(alice.page, bob.name);
     await fill(alice.page, `Message ${bob.name}`, 'hi');
     await alice.page.keyboard.press('Enter');
     await bob.page.getByRole('button', { name: /hi/ }).first().click();
@@ -159,18 +165,36 @@ test('photo, video, Markdown, text and a link card arrive and look right on a ph
     // Photo.
     await attach(alice.page, 'photo.png', 'image/png', photo, 'from the trail');
     await expect(bob.page.getByLabel('They said: from the trail')).toBeVisible();
-    await expect(bob.page.getByLabel('Photo photo.png')).toBeVisible();
+    // Opaque PNGs are sent as JPEG (see photo_plan.dart), so the name changes with them.
+    await expect(bob.page.getByLabel('Photo photo.jpg')).toBeVisible();
 
     // Several photos in one message: a grid.
     const grid = ['grid-1.png', 'grid-2.png', 'grid-3.png'];
-    const chooser = alice.page.waitForEvent('filechooser');
-    await button(alice.page, 'Attach a photo, video or file').click();
-    await (await chooser).setFiles(grid.map((name) => ({ name, mimeType: 'image/png', buffer: photo })));
+    const chooser = await chooseKind(alice.page, 'image/png');
+    await chooser.setFiles(grid.map((name) => ({ name, mimeType: 'image/png', buffer: photo })));
     await expect(alice.page.getByText('Send to').first()).toBeVisible();
     await fill(alice.page, 'Caption (optional)', 'three from the walk');
     await button(alice.page, 'Send').click();
     await expect(alice.page.getByText('Send to')).toHaveCount(0, { timeout: 30_000 });
-    for (const name of grid) await expect(bob.page.getByLabel(`Photo ${name}`)).toBeVisible();
+    for (const name of grid) await expect(bob.page.getByLabel(`Photo ${name.replace(/\.png$/, '.jpg')}`)).toBeVisible();
+
+    // The viewer on the grid's first picture, while the grid is on screen: light, then dark (the
+    // app follows the system setting, which emulateMedia changes).
+    mkdirSync(SHOTS, { recursive: true });
+    const viewerShot = async (suffix: string) => {
+      await bob.page.getByLabel('Photo grid-1.jpg').first().click();
+      // The viewer is a dialog with its own Close button (its page counter is not in the accessibility tree).
+      await expect(bob.page.getByRole('dialog').getByRole('button', { name: 'Close' })).toBeVisible();
+      await bob.page.waitForTimeout(400);
+      await bob.page.screenshot({ path: join(SHOTS, `bob-390x844-${suffix}.png`) });
+      await bob.page.keyboard.press('Escape');
+      await expect(bob.page.getByRole('dialog')).toHaveCount(0);
+    };
+    await viewerShot('viewer-light');
+    await bob.page.emulateMedia({ colorScheme: 'dark' });
+    await bob.page.waitForTimeout(600);
+    await viewerShot('viewer-dark');
+    await bob.page.emulateMedia({ colorScheme: 'light' });
     await expect(bob.page.getByLabel('They said: three from the walk')).toBeVisible();
 
     // Video: by default it waits for a tap to download (the device rule is off), nothing plays by
@@ -197,6 +221,10 @@ test('photo, video, Markdown, text and a link card arrive and look right on a ph
     await expect(bob.page.getByLabel('Text file notes.txt')).toBeVisible();
     await expect(bob.page.getByText('the bridge is closed on sunday')).toBeVisible();
 
+    // A file that is neither a picture, a video nor text: its own card, with its kind's icon.
+    await attach(alice.page, 'report.pdf', 'application/pdf', Buffer.from('%PDF-1.4\n% fixture\n'), 'the report');
+    await expect(bob.page.getByRole('button', { name: /^File report\.pdf,/ })).toBeVisible();
+
     // A message with a link: its text, then a card with the preview the sender built.
     const link = `${article.base}/article`;
     await fill(alice.page, `Message ${bob.name}`, `read this ${link}`);
@@ -206,7 +234,6 @@ test('photo, video, Markdown, text and a link card arrive and look right on a ph
     await expect(bob.page.getByLabel(`They said: read this ${link}`)).toBeVisible();
 
     // Screenshots: the bottom of the chat, then older messages, at phone and desktop widths.
-    mkdirSync(SHOTS, { recursive: true });
     // Bob receives; Alice sent (her own messages line up on the right).
     for (const [who, page] of [['bob', bob.page], ['alice', alice.page]] as const) {
       for (const [label, size] of [['390x844', PHONE], ['1280x800', DESKTOP]] as const) {
@@ -226,6 +253,17 @@ test('photo, video, Markdown, text and a link card arrive and look right on a ph
         await page.screenshot({ path: join(SHOTS, `${who}-${label}-3-top.png`) });
       }
     }
+
+    // The same chat in dark mode (the app follows the system setting): bob at phone width.
+    await bob.page.emulateMedia({ colorScheme: 'dark' });
+    await bob.page.setViewportSize(PHONE);
+    await bob.page.waitForTimeout(1200);
+    await bob.page.screenshot({ path: join(SHOTS, 'bob-390x844-dark-1-bottom.png') });
+    await bob.page.mouse.move(PHONE.width / 2, PHONE.height / 2);
+    await bob.page.mouse.wheel(0, -650);
+    await bob.page.waitForTimeout(600);
+    await bob.page.screenshot({ path: join(SHOTS, 'bob-390x844-dark-2-middle.png') });
+    await bob.page.emulateMedia({ colorScheme: 'light' });
 
     expect(cspErrors).toEqual([]);
     expect(foreignRequests, 'the app must never contact a third party').toEqual([]);

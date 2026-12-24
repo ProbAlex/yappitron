@@ -18,8 +18,8 @@ const double kFallbackImageRatio = 4 / 3;
 /// Videos carry no stored size, so their frame is reserved at the usual widescreen ratio.
 const double kVideoRatio = 16 / 9;
 
-/// Link cards use the same 1.91:1 frame as most link previews.
-const double kLinkImageRatio = 1.91;
+/// Link cards crop their picture to 16:9.
+const double kLinkImageRatio = 16 / 9;
 
 /// Gap between the tiles of a grid, in dp.
 const double kGridGap = 2;

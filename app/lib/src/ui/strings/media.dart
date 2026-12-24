@@ -8,6 +8,15 @@ abstract final class MediaStrings {
   /// The card that stands in for a file that does not load by itself (see AutoLoadRules).
   static String tapToDownload(String size) => 'Tap to download ($size)';
   static const couldNotLoadPhoto = 'Could not load this photo';
+  static const photoNetworkError = 'Could not download this photo. Check your connection and try again.';
+  static const photoCouldNotDecrypt = 'This photo could not be decrypted. The file may be damaged.';
+  static const photoGone = 'This photo is no longer on the server.';
+  static const photoFormatNotShown = "This photo format can't be shown here. Save it to open it on your device.";
+  static const photoCannotSend =
+      "This photo format can't be sent from this browser. Try taking a screenshot of it or choosing a different photo.";
+  static const photoCannotSendHere =
+      "This photo format can't be sent from this device. Try a JPEG or PNG photo instead.";
+  static const photoDamaged = 'This photo could not be read. It may be damaged.';
   static const tryAgain = 'Try again';
   static const closeViewer = 'Close';
   static const savePhoto = 'Save';
@@ -40,6 +49,12 @@ abstract final class MediaStrings {
   static const videoCouldNotPlay = 'This video could not be played here. You can save it and open it on your device.';
   static const videoOpensOutside = 'Opens in your video player';
   static const videoOpened = 'Opened in your video player';
+  static String videoDownloading(String size) => 'Downloading $size...';
+  static const videoNetworkError = 'Could not download this video. Check your connection and try again.';
+  static const videoCouldNotDecrypt = 'This video could not be decrypted. The file may be damaged.';
+  static const videoGone = 'This video is no longer on the server.';
+  static const videoTooLarge = 'This video is too large to open in the browser. Save it to open it on your device.';
+  static const saveVideo = 'Save';
 
   // Text and markdown
   static String textLabel(String name) => 'Text file $name';
@@ -47,8 +62,25 @@ abstract final class MediaStrings {
   static const showingFirstPart = 'Showing the first 200 KB. Save the file to see all of it.';
   static const open = 'Open';
 
+  // Viewer
+  static const photoDetails = 'Details';
+  static const hidePhotoDetails = 'Hide details';
+  static const copyImage = 'Copy';
+  static const imageCopied = 'Image copied';
+  static const imageCopyFailed = 'Could not copy this image';
+  static String photoSize(int w, int h) => '$w × $h';
+
+  // Attaching
+  static const attachPhotoOrVideo = 'Photo or video';
+  static const attachFile = 'File';
+  static const attachCamera = 'Camera';
+  static const removeAttachment = 'Remove';
+  static const chooseAtLeastOne = 'Choose at least one file to send.';
+
   // Files
   static String fileLabel(String name, String size) => 'File $name, $size. Save';
+  static String attachmentLabel(String name, String size) => '$name, $size';
+  static String fileDownloading(String size) => 'Downloading $size…';
   static const saveFile = 'Save file';
   static const couldNotSave = 'Could not save the file';
 }

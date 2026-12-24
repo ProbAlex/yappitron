@@ -4162,6 +4162,7 @@ dependencies = [
 name = "yap-server"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "async-trait",
  "axum",
  "base64 0.22.1",
@@ -4171,9 +4172,12 @@ dependencies = [
  "hmac 0.12.1",
  "http-body-util",
  "lettre",
+ "p256",
  "rand 0.8.8",
  "rand_core 0.6.4",
  "reqwest",
+ "ring",
+ "rsa",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -364,8 +364,8 @@ extension YapAppCalls on YapApp {
 
   void _onRingStart(Conversation c, ChatMessage m, String callId, {required bool live}) {
     if (!live || m.mine || calls.session != null) return;
-    if (c.chat.muted || c.stale || c.state != ConversationState.joined) return;
-    final age = DateTime.now().difference(m.time);
+    if (isMuted(c.id) || isBlocked(m.sender) || c.stale || c.state != ConversationState.joined) return;
+    final age = _now().difference(m.time);
     if (age >= _ringMaxAge || age < const Duration(seconds: -10)) return;
     c.incomingCall = IncomingCall(callId: callId, from: m.sender, at: m.time);
     calls.ringTimers[c.id]?.cancel();
