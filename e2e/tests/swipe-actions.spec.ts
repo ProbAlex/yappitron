@@ -14,7 +14,8 @@ import { inflateSync } from 'node:zlib';
 import { addPerson, button, fill, openNewChat, signup } from './helpers';
 
 const OUT = join(__dirname, '..', 'screenshots');
-mkdirSync(OUT, { recursive: true });
+const SHOTS = process.env.E2E_SCREENSHOTS === '1';
+if (SHOTS) mkdirSync(OUT, { recursive: true });
 
 type User = { ctx: BrowserContext; page: Page; name: string };
 
@@ -107,7 +108,9 @@ function pngStats(buf: Buffer): PngStats {
 }
 
 async function shot(page: Page, name: string, check = true): Promise<PngStats> {
-  const buf = await page.screenshot({ path: join(OUT, `${name}.png`) });
+  const buf = SHOTS
+    ? await page.screenshot({ path: join(OUT, `${name}.png`) })
+    : await page.screenshot();
   const stats = pngStats(buf);
   console.log(`[shot] ${name}: mean=${stats.mean.toFixed(1)} dark=${(stats.darkFraction * 100).toFixed(1)}% min=${stats.min} max=${stats.max}`);
   if (check) {

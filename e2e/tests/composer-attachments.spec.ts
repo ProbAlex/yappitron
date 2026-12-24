@@ -97,32 +97,34 @@ test('the message bar stages attachments, sends them with a caption, and keeps f
   // Add a third staged file for the tray screenshots: phone and desktop, light and dark.
   await chooseFromMenu(alice.page, 'Photo or video', { name: 'trail.png', mimeType: 'image/png', buffer: photo });
   await expect(alice.page.getByRole('button', { name: 'Remove trail.png' })).toBeVisible();
-  mkdirSync(SHOTS, { recursive: true });
-  const openChatIfNeeded = async (peer: string) => {
-    await alice.page.waitForTimeout(400);
-    if (!(await field.isVisible().catch(() => false))) {
-      const row = alice.page.getByRole('button', { name: new RegExp(peer) }).first();
-      if (await row.isVisible().catch(() => false)) await row.click();
+  if (process.env.E2E_SCREENSHOTS === '1') {
+    mkdirSync(SHOTS, { recursive: true });
+    const openChatIfNeeded = async (peer: string) => {
       await alice.page.waitForTimeout(400);
-    }
-  };
-  await alice.page.setViewportSize(PHONE);
-  await alice.page.waitForTimeout(400);
-  await alice.page.screenshot({ path: join(SHOTS, 'composer-390-light.png') });
-  await alice.page.emulateMedia({ colorScheme: 'dark' });
-  await alice.page.waitForTimeout(400);
-  await alice.page.screenshot({ path: join(SHOTS, 'composer-390-dark.png') });
-  await alice.page.emulateMedia({ colorScheme: 'light' });
-  await alice.page.setViewportSize(DESKTOP);
-  await alice.page.waitForTimeout(500);
-  await openChatIfNeeded(bob.name);
-  await alice.page.screenshot({ path: join(SHOTS, 'composer-1280-light.png') });
-  await alice.page.emulateMedia({ colorScheme: 'dark' });
-  await alice.page.waitForTimeout(400);
-  await alice.page.screenshot({ path: join(SHOTS, 'composer-1280-dark.png') });
-  await alice.page.emulateMedia({ colorScheme: 'light' });
-  await alice.page.setViewportSize(PHONE);
-  await alice.page.waitForTimeout(400);
+      if (!(await field.isVisible().catch(() => false))) {
+        const row = alice.page.getByRole('button', { name: new RegExp(peer) }).first();
+        if (await row.isVisible().catch(() => false)) await row.click();
+        await alice.page.waitForTimeout(400);
+      }
+    };
+    await alice.page.setViewportSize(PHONE);
+    await alice.page.waitForTimeout(400);
+    await alice.page.screenshot({ path: join(SHOTS, 'composer-390-light.png') });
+    await alice.page.emulateMedia({ colorScheme: 'dark' });
+    await alice.page.waitForTimeout(400);
+    await alice.page.screenshot({ path: join(SHOTS, 'composer-390-dark.png') });
+    await alice.page.emulateMedia({ colorScheme: 'light' });
+    await alice.page.setViewportSize(DESKTOP);
+    await alice.page.waitForTimeout(500);
+    await openChatIfNeeded(bob.name);
+    await alice.page.screenshot({ path: join(SHOTS, 'composer-1280-light.png') });
+    await alice.page.emulateMedia({ colorScheme: 'dark' });
+    await alice.page.waitForTimeout(400);
+    await alice.page.screenshot({ path: join(SHOTS, 'composer-1280-dark.png') });
+    await alice.page.emulateMedia({ colorScheme: 'light' });
+    await alice.page.setViewportSize(PHONE);
+    await alice.page.waitForTimeout(400);
+  }
 
   // Send the pasted GIF, PDF and photo with one caption. GIF and PDF keep their names and kinds.
   await fill(alice.page, `Message ${bob.name}`, 'clip and report');
