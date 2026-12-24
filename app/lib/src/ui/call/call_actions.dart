@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../api/api_client.dart';
 import '../../state/app_state.dart';
 import '../../state/models.dart';
+import '../strings/calls.dart';
 
 Future<void> startCallFromUi(
   BuildContext context,
@@ -25,14 +26,19 @@ Future<void> startCallFromUi(
 Future<void> joinOngoingCallFromUi(
   BuildContext context,
   YapApp app,
-  Conversation c, {
-  String? callId,
-}) async {
-  final id = callId ?? app.ongoingCallFor(c.id)?.callId;
-  if (id == null) return;
+  Conversation c,
+) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   try {
-    await app.joinCall(c, id, video: false);
+    await app.refreshActiveCall(c.id, force: true);
+    if (app.calls.activeCallLookupFailed.contains(c.id)) {
+      throw ApiException(0, CallText.errCheckCall);
+    }
+    final active = app.ongoingCallFor(c.id);
+    if (active == null) {
+      throw ApiException(0, CallText.errCallEnded);
+    }
+    await app.joinCall(c, active.callId, video: false);
     app.setCallScreenOpen(true);
   } on ApiException catch (e) {
     messenger?.showSnackBar(SnackBar(content: Text(e.message)));

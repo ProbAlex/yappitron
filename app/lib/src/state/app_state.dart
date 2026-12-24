@@ -379,11 +379,15 @@ class YapApp extends ChangeNotifier {
     }
     _rt?.close();
     api.close();
+    for (final timer in calls.ringTimers.values) {
+      timer.cancel();
+    }
+    calls.ringTimers.clear();
     final call = calls.session;
     if (call != null) {
       calls.session = null;
       call.switchTimer?.cancel();
-      unawaited(call.media.close());
+      unawaited(_disposeMedia(call));
     }
     pendingPreview.dispose();
     super.dispose();

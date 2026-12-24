@@ -6,7 +6,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform, visibleForTesting;
 import 'package:flutter/semantics.dart' show SemanticsBinding;
 import 'package:material_ui/material_ui.dart';
 
@@ -110,14 +110,31 @@ class _CallViewState extends State<_CallView> {
   bool _barVisible = true;
   Timer? _hideTimer;
 
-  /// Auto-hide is for a mouse on a desktop. Assistive technology and touch keep the bar in place.
-  bool get _autoHide =>
-      ScreenClass.of(context) != ScreenClass.compact &&
-      !(debugAssistiveOverride ?? _assistiveTech());
+  /// Auto-hide is for a mouse on a desktop. Touch platforms, mobile web, assistive technology and
+  /// touch screens keep the bar in place.
+  bool get _autoHide {
+    if (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS) {
+      return false;
+    }
+    if (ScreenClass.of(context) == ScreenClass.compact) return false;
+    if (debugAssistiveOverride ?? _assistiveTech()) return false;
+    return true;
+  }
 
   bool _assistiveTech() =>
       SemanticsBinding.instance.semanticsEnabled ||
       MediaQuery.accessibleNavigationOf(context);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_autoHide) {
+      _hideTimer?.cancel();
+      _hideTimer = null;
+      _barVisible = true;
+    }
+  }
 
   void _reveal() {
     if (!_barVisible) setState(() => _barVisible = true);
@@ -343,6 +360,7 @@ class _CallViewState extends State<_CallView> {
           textScaler: MediaQuery.textScalerOf(context),
         )..layout(maxWidth: size.width);
         final waitingHeight = painter.height;
+        painter.dispose();
         final tileHeight = math.max(
           0.0,
           size.height - waitingHeight - YapSpace.sm,

@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::Router;
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::State;
-use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use base64::Engine as _;
@@ -85,6 +85,75 @@ async fn list_rooms(
     });
     let (status, response) = fake.response.lock().unwrap().clone();
     (status, axum::Json(response)).into_response()
+}
+
+/// A fake LiveKit RoomService that streams raw chunks with no content-length (chunked) header.
+async fn fake_livekit_chunked(chunks: Vec<Vec<u8>>) -> (String, Arc<Mutex<usize>>) {
+    let hits = Arc::new(Mutex::new(0usize));
+    let seen = hits.clone();
+    let app = Router::new().route(
+        "/twirp/livekit.RoomService/ListRooms",
+        post(move || {
+            let chunks = chunks.clone();
+            let seen = seen.clone();
+            async move {
+                *seen.lock().unwrap() += 1;
+                let stream = futures_util::stream::iter(
+                    chunks
+                        .into_iter()
+                        .map(|c| Ok::<Bytes, std::io::Error>(Bytes::from(c))),
+                );
+                let mut resp = Response::new(Body::from_stream(stream));
+                resp.headers_mut().insert(
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/json"),
+                );
+                resp
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (format!("http://{addr}"), hits)
+}
+
+/// A fake LiveKit RoomService that answers with raw bytes and an optional content-length header.
+async fn fake_livekit_raw(
+    body: Vec<u8>,
+    content_length: Option<String>,
+) -> (String, Arc<Mutex<usize>>) {
+    let hits = Arc::new(Mutex::new(0usize));
+    let seen = hits.clone();
+    let app = Router::new().route(
+        "/twirp/livekit.RoomService/ListRooms",
+        post(move || {
+            let body = body.clone();
+            let content_length = content_length.clone();
+            let seen = seen.clone();
+            async move {
+                *seen.lock().unwrap() += 1;
+                let mut resp = Response::new(Body::from(body));
+                resp.headers_mut().insert(
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/json"),
+                );
+                if let Some(len) = content_length {
+                    resp.headers_mut()
+                        .insert(header::CONTENT_LENGTH, HeaderValue::from_str(&len).unwrap());
+                }
+                resp
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (format!("http://{addr}"), hits)
 }
 
 /// A fake LiveKit RoomService endpoint. Update its response with `FakeSfu::set` between requests.
@@ -383,6 +452,38 @@ async fn active_call_reports_an_unreachable_sfu() {
     assert_eq!(s, StatusCode::BAD_GATEWAY, "{v}");
     assert!(v.get("call_id").is_none(), "must not lie with null: {v}");
     assert_eq!(v["error"], "calls service unavailable");
+}
+
+#[tokio::test]
+async fn active_call_rejects_an_oversized_sfu_response() {
+    let limit = 4 * 1024 * 1024;
+
+    // A chunked response that grows past the cap is rejected while streaming.
+    let mut chunks = vec![vec![b' '; 1024 * 1024]; 4];
+    chunks.push(br#"{"rooms":[]}"#.to_vec());
+    let (upstream, hits) = fake_livekit_chunked(chunks).await;
+    let Some(h) = calls_harness(&upstream).await else {
+        return;
+    };
+    let (alice, _bob, conv) = joined_pair(&h, "big").await;
+    let (s, v) = active(&h, &alice, conv).await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY, "{v}");
+    assert_eq!(v["error"], "calls service unavailable");
+    assert!(v.get("call_id").is_none());
+    assert_eq!(*hits.lock().unwrap(), 1);
+
+    // A declared content-length over the cap is refused before reading the body.
+    let (upstream, hits) =
+        fake_livekit_raw(br#"{"rooms":[]}"#.to_vec(), Some((limit + 1).to_string())).await;
+    let Some(h) = calls_harness(&upstream).await else {
+        return;
+    };
+    let (alice, _bob, conv) = joined_pair(&h, "biglen").await;
+    let (s, v) = active(&h, &alice, conv).await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY, "{v}");
+    assert_eq!(v["error"], "calls service unavailable");
+    assert!(v.get("call_id").is_none());
+    assert_eq!(*hits.lock().unwrap(), 1);
 }
 
 #[tokio::test]

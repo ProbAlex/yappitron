@@ -3,8 +3,11 @@
 // the control states and their taps, the auto-hide of the bar, the permission and connection
 // states, and the incoming card (bottom on a phone, top right on a desktop).
 
+import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 import 'package:livekit_client/livekit_client.dart' as lk;
@@ -12,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yappitron/src/api/api_client.dart';
+import 'package:yappitron/src/calls/call_keys.dart';
 import 'package:yappitron/src/calls/call_media.dart';
 import 'package:yappitron/src/core/backend.dart';
 import 'package:yappitron/src/core/yap_core.dart';
@@ -72,7 +76,13 @@ lk.VideoTrack fakeVideo(String trackId) => lk.RemoteVideoTrack(
 
 class _JoinApi implements ApiClient {
   _JoinApi(this.activeCallId);
-  final String activeCallId;
+  String? activeCallId;
+  bool activeFails = false;
+  int activeStatus = 502;
+  String activeError = 'calls service unavailable';
+  int activeCalls = 0;
+  bool callsConfigFails = false;
+  int callsConfigCalls = 0;
   final List<String> tokens = [];
   final List<Uint8List> posted = [];
 
@@ -82,7 +92,18 @@ class _JoinApi implements ApiClient {
   String? token;
 
   @override
-  Future<String?> callActive(String conversationId) async => activeCallId;
+  Future<String?> callActive(String conversationId) async {
+    activeCalls++;
+    if (activeFails) throw ApiException(activeStatus, activeError);
+    return activeCallId;
+  }
+
+  @override
+  Future<Map<String, dynamic>> callsConfig() async {
+    callsConfigCalls++;
+    if (callsConfigFails) throw ApiException(0, 'offline');
+    return {'enabled': true, 'max_participants': 10};
+  }
 
   @override
   Future<({String token, String url})> callToken(String conversationId, String callId) async {
@@ -435,6 +456,8 @@ void main() {
     (tester) async {
       debugAssistiveOverride = false;
       addTearDown(() => debugAssistiveOverride = null);
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       final s = setUpCall(
         [local(), remote('dev-bea')],
         names: [('dev-bea', 'bea')],
@@ -903,6 +926,266 @@ void main() {
       },
     );
   }
+
+  final secondCallId = encodeCallId(
+    Uint8List.fromList(List.generate(16, (i) => 70 + i)),
+  );
+
+  ({YapApp app, Conversation chat}) joinHarness(
+    String label,
+    String convId,
+    _JoinApi api, {
+    String? cachedCallId,
+  }) {
+    final gid = uuidBytes(convId);
+    final device = core.deviceNew('ui/$label');
+    core.convCreate(device, gid);
+    final app = YapApp(
+      core: core,
+      store: MemoryStore(),
+      serverUrl: 'https://yap.test',
+    );
+    app.api = api;
+    app.username = 'alice';
+    app.debugSetDevice(device);
+    app.debugSetLocalKey(
+      Uint8List.fromList(List.generate(32, (i) => i + 5)),
+    );
+    final chat = Conversation(
+      id: convId,
+      peer: 'bea',
+      state: ConversationState.joined,
+    );
+    app.debugAddConversation(chat);
+    app.calls.enabled = true;
+    if (cachedCallId != null) {
+      app.calls.ongoingByChat[convId] = OngoingCall(
+        callId: cachedCallId,
+        updatedAt: DateTime.now(),
+      );
+    }
+    app.calls.mediaFactory = () => FakeCallMedia();
+    return (app: app, chat: chat);
+  }
+
+  Future<void> pumpHeader(
+    WidgetTester tester,
+    YapApp app,
+    Conversation chat,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: yapTheme(Brightness.light),
+        home: Scaffold(
+          body: Center(
+            child: CallHeaderActions(app: app, conversation: chat),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+  }
+
+  testWidgets(
+    'an ended cached call shows This call has ended and clears the stale Join call',
+    (tester) async {
+      const convId = '00000000-0000-4000-8000-0000000000e2';
+      final api = _JoinApi(callId);
+      final h = joinHarness('join-ended', convId, api, cachedCallId: callId);
+      await pumpHeader(tester, h.app, h.chat);
+      expect(find.bySemanticsLabel('Join call'), findsOneWidget);
+
+      api.activeCallId = null;
+      await tester.tap(find.bySemanticsLabel('Join call'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(find.text(CallText.errCallEnded), findsOneWidget);
+      expect(api.tokens, isEmpty);
+      expect(h.app.activeCall, isNull);
+      expect(h.app.ongoingCallFor(convId), isNull);
+      expect(find.bySemanticsLabel('Join call'), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpWidget(const SizedBox());
+      h.app.dispose();
+    },
+  );
+
+  testWidgets(
+    'Join call joins the call id the server reports instead of a stale cached id',
+    (tester) async {
+      const convId = '00000000-0000-4000-8000-0000000000e3';
+      final api = _JoinApi(callId);
+      final h = joinHarness('join-other', convId, api, cachedCallId: callId);
+      await pumpHeader(tester, h.app, h.chat);
+      expect(find.bySemanticsLabel('Join call'), findsOneWidget);
+
+      api.activeCallId = secondCallId;
+      await tester.tap(find.bySemanticsLabel('Join call'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(api.tokens, [secondCallId]);
+      expect(h.app.activeCall?.callId, secondCallId);
+      expect(h.app.ongoingCallFor(convId)?.callId, secondCallId);
+      expect(find.text(CallText.errCallEnded), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      h.app.dispose();
+    },
+  );
+
+  testWidgets(
+    'Join call refuses a cached call when the active lookup fails',
+    (tester) async {
+      const convId = '00000000-0000-4000-8000-0000000000e4';
+      final api = _JoinApi(callId);
+      final h = joinHarness('join-failed', convId, api, cachedCallId: callId);
+      await pumpHeader(tester, h.app, h.chat);
+      expect(find.bySemanticsLabel('Join call'), findsOneWidget);
+
+      api.activeFails = true;
+      await tester.tap(find.bySemanticsLabel('Join call'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(find.text(CallText.errCheckCall), findsOneWidget);
+      expect(api.tokens, isEmpty);
+      expect(h.app.activeCall, isNull);
+      expect(h.app.calls.activeCallLookupFailed, contains(convId));
+      expect(h.app.ongoingCallFor(convId)?.callId, callId);
+      expect(find.bySemanticsLabel('Join call'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpWidget(const SizedBox());
+      h.app.dispose();
+    },
+  );
+
+  testWidgets(
+    'CallHeaderActions polls only while foreground and on the current route',
+    (tester) async {
+      const convId = '00000000-0000-4000-8000-0000000000e5';
+      final api = _JoinApi(null);
+      final h = joinHarness('poll-visible', convId, api);
+      var now = DateTime(2026, 12, 24, 12);
+      h.app.clock = () => now;
+      final nav = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: nav,
+          theme: yapTheme(Brightness.light),
+          home: Scaffold(
+            body: Center(
+              child: CallHeaderActions(app: h.app, conversation: h.chat),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(api.activeCalls, 1);
+
+      now = now.add(const Duration(seconds: 10));
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pump();
+      expect(api.activeCalls, 2);
+
+      // Backgrounded: the timer stops.
+      h.app.foreground = false;
+      h.app.notifyListeners();
+      await tester.pump();
+      now = now.add(const Duration(seconds: 20));
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pump();
+      expect(api.activeCalls, 2);
+
+      // Foreground again: it resumes and refreshes at once.
+      h.app.foreground = true;
+      h.app.notifyListeners();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 10));
+      expect(api.activeCalls, 3);
+      now = now.add(const Duration(seconds: 10));
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pump();
+      expect(api.activeCalls, 4);
+
+      // A covering route stops polling; popping it resumes.
+      unawaited(
+        nav.currentState!.push(
+          MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('other'))),
+        ),
+      );
+      await tester.pumpAndSettle();
+      now = now.add(const Duration(seconds: 20));
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pump();
+      expect(api.activeCalls, 4);
+
+      nav.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(api.activeCalls, 5);
+      await tester.pumpWidget(const SizedBox());
+      h.app.dispose();
+    },
+  );
+
+  testWidgets(
+    'CallHeaderActions retries calls config after an offline failure with backoff',
+    (tester) async {
+      const convId = '00000000-0000-4000-8000-0000000000e6';
+      final api = _JoinApi(null)..callsConfigFails = true;
+      final h = joinHarness('config-retry', convId, api);
+      h.app.calls.enabled = null;
+      var now = DateTime(2026, 12, 24, 12);
+      h.app.clock = () => now;
+      await pumpHeader(tester, h.app, h.chat);
+      await tester.pump();
+      expect(api.callsConfigCalls, 1);
+      expect(h.app.calls.enabled, isNull);
+      expect(find.byTooltip(CallText.videoCall), findsNothing);
+
+      // Still inside the backoff window: an app change does not hammer the server.
+      await h.app.loadCallsConfig();
+      expect(api.callsConfigCalls, 1);
+
+      now = now.add(const Duration(seconds: 2));
+      api.callsConfigFails = false;
+      h.app.notifyListeners();
+      await tester.pump();
+      await tester.pump();
+      expect(api.callsConfigCalls, 2);
+      expect(h.app.calls.enabled, isTrue);
+      expect(find.byTooltip(CallText.videoCall), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      h.app.dispose();
+    },
+  );
+
+  testWidgets(
+    'auto-hide is desktop only: an Android phone-sized platform keeps the controls visible',
+    (tester) async {
+      debugAssistiveOverride = false;
+      addTearDown(() => debugAssistiveOverride = null);
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final s = setUpCall(
+        [local(), remote('dev-bea')],
+        names: [('dev-bea', 'bea')],
+      );
+      await pumpAt(
+        tester,
+        desktop,
+        CallScreen(app: s.app, session: s.session, title: 'Bea'),
+        semantics: false,
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(600, 400));
+      await mouse.moveTo(const Offset(610, 410));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 6));
+      expect(
+        find.byWidgetPredicate((w) => w is AnimatedOpacity && w.opacity == 0),
+        findsNothing,
+      );
+      await mouse.removePointer();
+    },
+  );
 
   testWidgets('a ring can be declined on this device only', (tester) async {
     final app = YapApp(

@@ -56,6 +56,14 @@ class CallSession {
   StreamSubscription<void>? mediaSub;
   Timer? switchTimer;
 
+  /// The media layer has been disposed (guards leave/dispose/join races).
+  bool mediaClosed = false;
+
+  /// Serialises rapid media toggles so two taps cannot overwrite each other.
+  Future<void> micQueue = Future.value();
+  Future<void> cameraQueue = Future.value();
+  Future<void> screenQueue = Future.value();
+
   /// The last media snapshot the UI was told about, and whether a rebuild is queued.
   String? mediaSignature;
   bool mediaNotifyQueued = false;
@@ -117,6 +125,18 @@ class CallsState {
 
   /// Builds the media layer. Tests replace it with a fake.
   CallMedia Function()? mediaFactory;
+
+  /// Whether `/calls/config` is being fetched, and the retry backoff state.
+  bool loadingCallsConfig = false;
+  int callsConfigFailures = 0;
+  DateTime? callsConfigAttemptedAt;
+
+  /// Base and maximum wait between retries when `/calls/config` could not be reached.
+  Duration callsConfigRetryBase = const Duration(seconds: 2);
+  Duration callsConfigRetryMax = const Duration(seconds: 60);
+
+  /// Per-conversation active-call lookup generation; stale responses are ignored.
+  final Map<String, int> activeCallLookupGeneration = {};
 
   /// How long after a key change the sender keeps the old key before switching.
   Duration keySwitchGrace = const Duration(seconds: 2);

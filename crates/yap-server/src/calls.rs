@@ -390,9 +390,23 @@ async fn list_active_call(calls: &Calls, tag: &str) -> Result<Option<String>, Ac
     if !resp.status().is_success() {
         return Err(ActiveError::Unavailable);
     }
-    let body = resp.bytes().await.map_err(|_| ActiveError::Unavailable)?;
-    if body.len() > MAX_LIST_ROOMS_BYTES {
+    let declared = resp
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    if declared.is_some_and(|len| len > MAX_LIST_ROOMS_BYTES as u64) {
         return Err(ActiveError::Unavailable);
+    }
+    let mut body =
+        Vec::with_capacity(declared.unwrap_or(0).min(MAX_LIST_ROOMS_BYTES as u64) as usize);
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| ActiveError::Unavailable)?;
+        if body.len().saturating_add(chunk.len()) > MAX_LIST_ROOMS_BYTES {
+            return Err(ActiveError::Unavailable);
+        }
+        body.extend_from_slice(&chunk);
     }
     let list: ListRoomsResponse =
         serde_json::from_slice(&body).map_err(|_| ActiveError::Unavailable)?;

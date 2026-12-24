@@ -25,18 +25,45 @@ extension YapAppCalls on YapApp {
   /// The active call known for [conversationId], or null.
   OngoingCall? ongoingCallFor(String conversationId) => calls.ongoingByChat[conversationId];
 
-  /// Asks the server whether calls are on (once per session; a 404 means off).
-  Future<void> loadCallsConfig() async {
-    if (calls.enabled != null) return;
+  /// Asks the server whether calls are on (once per session; a 404 means off). After an offline
+  /// failure it can be retried with exponential backoff; [force] skips the backoff wait.
+  Future<void> loadCallsConfig({bool force = false}) async {
+    if (calls.enabled != null || calls.loadingCallsConfig) return;
+    final now = _now();
+    final last = calls.callsConfigAttemptedAt;
+    if (!force && last != null) {
+      if (now.isBefore(last)) return;
+      if (calls.callsConfigFailures > 0) {
+        final shift = (calls.callsConfigFailures - 1).clamp(0, 20);
+        var backoff = calls.callsConfigRetryBase * (1 << shift);
+        if (backoff > calls.callsConfigRetryMax) backoff = calls.callsConfigRetryMax;
+        if (now.difference(last) < backoff) return;
+      }
+    }
+    calls.loadingCallsConfig = true;
+    calls.callsConfigAttemptedAt = now;
+    var changed = false;
     try {
       final j = await api.callsConfig();
+      if (_disposed) return;
       calls.enabled = j['enabled'] == true;
       if (j['max_participants'] is int) calls.maxParticipants = j['max_participants'] as int;
+      calls.callsConfigFailures = 0;
+      changed = true;
     } on ApiException catch (e) {
-      if (e.status == 404) calls.enabled = false;
-      // Other errors (offline): stay unknown and ask again next time.
+      if (_disposed) return;
+      if (e.status == 404) {
+        calls.enabled = false;
+        changed = true;
+      } else {
+        calls.callsConfigFailures++;
+      }
+    } catch (_) {
+      if (!_disposed) calls.callsConfigFailures++;
+    } finally {
+      calls.loadingCallsConfig = false;
     }
-    notifyListeners();
+    if (changed && !_disposed) notifyListeners();
   }
 
   /// Asks the server for the active call in [conversationId] and updates [calls.ongoingByChat].
@@ -54,8 +81,14 @@ extension YapAppCalls on YapApp {
       return;
     }
     calls.activeCallCheckedAt[conversationId] = now;
+    final generation = (calls.activeCallLookupGeneration[conversationId] ?? 0) + 1;
+    calls.activeCallLookupGeneration[conversationId] = generation;
+    bool current() =>
+        !_disposed &&
+        calls.activeCallLookupGeneration[conversationId] == generation;
     try {
       final activeId = await api.callActive(conversationId);
+      if (!current() || !callsEnabled) return;
       final hadFailure = calls.activeCallLookupFailed.remove(conversationId);
       final prev = calls.ongoingByChat[conversationId];
       var changed = hadFailure;
@@ -72,9 +105,16 @@ extension YapAppCalls on YapApp {
       }
       if (changed) notifyListeners();
     } on ApiException catch (e) {
+      if (!current()) return;
+      if (e.status == 404) {
+        calls.enabled = false;
+        calls.activeCallLookupFailed.add(conversationId);
+        notifyListeners();
+        return;
+      }
+      if (!callsEnabled) return;
       final added = calls.activeCallLookupFailed.add(conversationId);
-      if (e.status == 404) calls.enabled = false;
-      if (added || e.status == 404) notifyListeners();
+      if (added) notifyListeners();
     }
   }
 
@@ -91,20 +131,16 @@ extension YapAppCalls on YapApp {
   /// If the chat already has a call going on, joins that call instead of starting a second room.
   Future<void> startCall(Conversation c, {required bool video}) async {
     _checkCallable(c);
-    final known = ongoingCallFor(c.id);
-    if (known != null) {
-      await joinCall(c, known.callId, video: video);
-      return;
-    }
+    // Always ask the server: a cached ongoing call may be stale or a different room may be live.
     await refreshActiveCall(c.id, force: true);
     if (!callsEnabled) throw ApiException(0, CallText.errDisabled);
+    if (calls.activeCallLookupFailed.contains(c.id)) {
+      throw ApiException(0, CallText.errCheckCall);
+    }
     final active = ongoingCallFor(c.id);
     if (active != null) {
       await joinCall(c, active.callId, video: video);
       return;
-    }
-    if (calls.activeCallLookupFailed.contains(c.id)) {
-      throw ApiException(0, CallText.errCheckCall);
     }
     final callId = newCallId();
     await joinCall(c, callId, video: video, startedByMe: true);
@@ -117,6 +153,8 @@ extension YapAppCalls on YapApp {
       // The call is up even if the ring could not be sent.
     }
   }
+
+  bool _joinAbandoned(CallSession session) => _disposed || !identical(calls.session, session);
 
   /// Joins the call [callId] of [c]. One call per device: a second join is refused.
   Future<void> joinCall(Conversation c, String callId, {required bool video, bool startedByMe = false}) async {
@@ -163,13 +201,23 @@ extension YapAppCalls on YapApp {
     try {
       final t = await api.callToken(c.id, callId);
       token = t.token;
-    } on ApiException catch (e) {
-      calls.session = null;
+    } catch (e) {
+      final owner = identical(calls.session, session) && !_disposed;
+      if (owner) calls.session = null;
       await _disposeMedia(session);
-      if (e.status == 404) calls.enabled = false;
+      if (!owner) return;
+      if (e is ApiException && e.status == 404) calls.enabled = false;
       notifyListeners();
-      throw ApiException(e.status, e.status == 404 ? CallText.errDisabled : e.message);
+      if (e is ApiException) {
+        throw ApiException(e.status, e.status == 404 ? CallText.errDisabled : e.message, cause: e.cause);
+      }
+      throw ApiException(0, CallText.errConnect, cause: e);
     }
+    if (_joinAbandoned(session)) {
+      await _disposeMedia(session);
+      return;
+    }
+
     try {
       await media.connect(
         url: _callUrl(),
@@ -178,15 +226,24 @@ extension YapAppCalls on YapApp {
         keyIndex: callKeyIndex(epoch),
       );
     } catch (e) {
-      session
-        ..state = CallState.failed
-        ..failure = CallFailure.connect;
-      calls.session = null;
-      calls.failed = session;
+      final owner = identical(calls.session, session) && !_disposed;
+      if (owner) {
+        session
+          ..state = CallState.failed
+          ..failure = CallFailure.connect;
+        calls.session = null;
+        calls.failed = session;
+      }
       await _disposeMedia(session);
+      if (!owner) return;
       notifyListeners();
       throw ApiException(0, CallText.errConnect, cause: e);
     }
+    if (_joinAbandoned(session)) {
+      await _disposeMedia(session);
+      return;
+    }
+
     session
       ..installedEpoch = epoch
       ..sendEpoch = epoch
@@ -201,27 +258,46 @@ extension YapAppCalls on YapApp {
     if (hello != null) {
       try {
         await _send(c, ctl: 'call', data: {'id': callId, 'e': 'hello', 'dev': hello});
-      } on ApiException {
+      } catch (_) {
         // The names come later from the others' hellos; nothing else depends on this.
+      }
+      if (_joinAbandoned(session)) {
+        await _disposeMedia(session);
+        return;
       }
     }
 
     // Starting state: microphone and camera as the settings say. The camera is on for a video call.
+    var micOn = false;
     try {
       await media.setMicrophone(settings.callsStartWithMic);
+      micOn = true;
+    } catch (_) {}
+    if (_joinAbandoned(session)) {
+      await _disposeMedia(session);
+      return;
+    }
+    if (micOn) {
       session.mic = settings.callsStartWithMic;
-    } catch (_) {
+    } else {
       session.notice = CallFailure.noMicrophone;
     }
     final camera = video || settings.callsStartWithCamera;
     if (camera) {
+      var cameraOn = false;
       try {
         await media.setCamera(true);
-        session.camera = true;
+        cameraOn = true;
       } catch (_) {
         // No camera (or permission): the call goes on without it.
       }
+      if (_joinAbandoned(session)) {
+        await _disposeMedia(session);
+        return;
+      }
+      if (cameraOn) session.camera = true;
     }
+    if (_joinAbandoned(session)) return;
     notifyListeners();
   }
 
@@ -259,9 +335,11 @@ extension YapAppCalls on YapApp {
         calls.ongoingByChat.remove(s.conversationId);
       }
     }
+    // Close the call UI at once; the control message and media teardown follow.
+    notifyListeners();
     final c = _convs[s.conversationId];
-    if (c != null && !c.stale && c.state == ConversationState.joined) {
-      try {
+    try {
+      if (c != null && !c.stale && c.state == ConversationState.joined) {
         await _send(
           c,
           ctl: 'call',
@@ -271,19 +349,25 @@ extension YapAppCalls on YapApp {
             if (othersRemain && _deviceId != null) 'dev': _deviceId,
           },
         );
-      } on ApiException {
-        // Nothing else to do: the ring expires on its own and the server still knows the room.
       }
+    } catch (_) {
+      // Nothing else to do: the ring expires on its own and the server still knows the room.
+    } finally {
+      await _disposeMedia(s);
     }
-    await _disposeMedia(s);
-    notifyListeners();
     await refreshActiveCall(s.conversationId, force: true);
   }
 
   Future<void> _disposeMedia(CallSession s) async {
-    await s.mediaSub?.cancel();
+    if (s.mediaClosed) return;
+    s.mediaClosed = true;
+    try {
+      await s.mediaSub?.cancel();
+    } catch (_) {}
     s.mediaSub = null;
-    await s.media.close();
+    try {
+      await s.media.close();
+    } catch (_) {}
   }
 
   /// The person has seen why a call failed.
@@ -306,38 +390,74 @@ extension YapAppCalls on YapApp {
   Future<void> toggleMic() async {
     final s = calls.session;
     if (s == null || !s.live) return;
-    try {
-      await s.media.setMicrophone(!s.mic);
-      s.mic = !s.mic;
-      s.notice = null;
-    } catch (_) {
-      s.notice = CallFailure.noMicrophone;
-    }
-    notifyListeners();
+    final done = Completer<void>();
+    s.micQueue = s.micQueue.then((_) async {
+      try {
+        if (calls.session != s || !s.live) return;
+        final want = !s.mic;
+        try {
+          await s.media.setMicrophone(want);
+          if (calls.session != s) return;
+          s.mic = want;
+          s.notice = null;
+        } catch (_) {
+          if (calls.session == s) s.notice = CallFailure.noMicrophone;
+        }
+        if (calls.session == s) notifyListeners();
+      } finally {
+        done.complete();
+      }
+    });
+    await done.future;
   }
 
   Future<void> toggleCamera() async {
     final s = calls.session;
     if (s == null || !s.live) return;
-    try {
-      await s.media.setCamera(!s.camera);
-      s.camera = !s.camera;
-    } catch (_) {
-      s.notice = CallFailure.unknown;
-    }
-    notifyListeners();
+    final done = Completer<void>();
+    s.cameraQueue = s.cameraQueue.then((_) async {
+      try {
+        if (calls.session != s || !s.live) return;
+        final want = !s.camera;
+        try {
+          await s.media.setCamera(want);
+          if (calls.session != s) return;
+          s.camera = want;
+          s.notice = null;
+        } catch (_) {
+          if (calls.session == s) s.notice = CallFailure.unknown;
+        }
+        if (calls.session == s) notifyListeners();
+      } finally {
+        done.complete();
+      }
+    });
+    await done.future;
   }
 
   /// [pickScreen] chooses between screens on desktop (the UI shows the list).
   Future<void> toggleScreenShare({Future<String?> Function(List<({String id, String name})> sources)? pickScreen}) async {
     final s = calls.session;
     if (s == null || !s.live) return;
-    try {
-      s.screen = await s.media.setScreenShare(!s.screen, pickScreen: pickScreen);
-    } catch (_) {
-      s.notice = CallFailure.unknown;
-    }
-    notifyListeners();
+    final done = Completer<void>();
+    s.screenQueue = s.screenQueue.then((_) async {
+      try {
+        if (calls.session != s || !s.live) return;
+        final want = !s.screen;
+        try {
+          final active = await s.media.setScreenShare(want, pickScreen: pickScreen);
+          if (calls.session != s) return;
+          s.screen = active;
+          s.notice = null;
+        } catch (_) {
+          if (calls.session == s) s.notice = CallFailure.unknown;
+        }
+        if (calls.session == s) notifyListeners();
+      } finally {
+        done.complete();
+      }
+    });
+    await done.future;
   }
 
   void _onCallMediaChanged(CallSession s) {
@@ -345,6 +465,7 @@ extension YapAppCalls on YapApp {
     final status = s.media.status;
     if (status == CallMediaStatus.disconnected && s.live) {
       // Not left on purpose: the connection is gone for good.
+      s.switchTimer?.cancel();
       s.state = CallState.failed;
       s.failure = CallFailure.connect;
       calls.session = null;
@@ -459,20 +580,19 @@ extension YapAppCalls on YapApp {
         _onRingStart(c, m, callId, live: live);
       case 'end':
         var changed = false;
-        final ring = c.incomingCall;
-        if (ring != null && ring.callId == callId && (m.mine || m.sender == ring.from)) {
+        if (c.incomingCall?.callId == callId) {
           c.incomingCall = null;
           changed = true;
         }
-        final ongoing = calls.ongoingByChat[c.id];
-        if (ongoing != null &&
-            ongoing.callId == callId &&
-            (m.mine || ongoing.startedBy == null || ongoing.startedBy == m.sender)) {
+        if (calls.ongoingByChat[c.id]?.callId == callId) {
           calls.ongoingByChat.remove(c.id);
-          calls.namesByCall.remove(callId);
           changed = true;
         }
-        if (changed) notifyListeners();
+        calls.namesByCall.remove(callId);
+        if (changed) {
+          calls.ringTimers[c.id]?.cancel();
+          notifyListeners();
+        }
       case 'hello':
         final dev = d['dev'];
         final ongoing = calls.ongoingByChat[c.id];
