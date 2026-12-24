@@ -30,6 +30,7 @@ test('profile invite, local search, pasted photo and shared media', async ({ bro
     await expect(a.getByLabel('You said: meet at the library')).toBeVisible();
 
     // Create a clipboard event with an image, just as a browser does when pasting a screenshot.
+    // The file stages on the message bar; the caption is typed in the main message field.
     await a.getByRole('textbox', { name: `Message ${bob}` }).click();
     const photo = readFileSync(join(__dirname, '..', 'fixtures', 'photo.png')).toString('base64');
     await a.evaluate((data) => {
@@ -38,8 +39,11 @@ test('profile invite, local search, pasted photo and shared media', async ({ bro
       transfer.items.add(new File([bytes], 'pasted.png', { type: 'image/png' }));
       document.activeElement?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }));
     }, photo);
-    await expect(a.getByRole('alertdialog').getByText(`Send to ${bob}`, { exact: true })).toBeVisible();
+    await expect(a.getByRole('alertdialog')).toHaveCount(0);
+    await expect(a.getByRole('button', { name: 'Remove pasted.png' })).toBeVisible();
+    await fill(a, `Message ${bob}`, 'from the clipboard');
     await button(a, 'Send').click();
+    await expect(b.getByLabel('They said: from the clipboard')).toBeVisible();
     await expect(b.getByLabel(/pasted\.jpg/).first()).toBeVisible();
     await button(a, 'Chat menu').click();
     await button(a, 'Shared media').click();

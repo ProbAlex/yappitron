@@ -1,6 +1,6 @@
 // Read and delivered receipts, as plain decisions with no app state in them, so they can be
 // tested directly. The app applies them in app_state_receipts.dart. The wire format is the
-// `rcpt` control message in docs/V2_PLAN.md.
+// `rcpt` control message in docs/CORE_API.md (Encrypted message payload and controls).
 //
 // Two watermarks per chat, both cumulative ("everything up to N"):
 //   d  delivered: I have processed every ordinary message up to N that someone else wrote.

@@ -175,7 +175,7 @@ class PendingPreview {
 const maxMessageChars = 4000;
 
 /// How long after sending a message its author may edit it (the sender's clock, see
-/// docs/V3_PLAN.md section 10.1).
+/// docs/CORE_API.md).
 const editWindow = Duration(seconds: 900);
 
 class ChatMessage {
@@ -193,6 +193,7 @@ class ChatMessage {
     this.rp,
     this.edited = false,
     this.retracted = false,
+    this.pinned = false,
     Map<String, String>? reactions,
   }) : reactions = reactions ?? <String, String>{};
 
@@ -206,6 +207,10 @@ class ChatMessage {
   /// The author deleted this message (a `retract` control). Text, attachments, previews and the
   /// reply link are gone; the chat shows a "Message deleted" line in its place.
   bool retracted;
+
+  /// Whether the newest `pin` control for this message pins it. Derived from the conversation's
+  /// target controls (see message_controls.dart), never stored on the message itself.
+  bool pinned;
 
   /// Who reacted, by username, with their emoji. One reaction per person.
   Map<String, String> reactions;
@@ -226,7 +231,7 @@ class ChatMessage {
 
   /// Set on control messages: `rcpt` (receipt watermarks), `meta` (group name), `timer`
   /// (disappearing messages), `sys` (a line like "ana added bo"; the only kind that is shown).
-  /// See docs/V2_PLAN.md. Null for ordinary messages.
+  /// See docs/CORE_API.md. Null for ordinary messages.
   final String? ctl;
 
   /// Payload of a control message.
@@ -350,8 +355,8 @@ class ReactControl {
   }
 }
 
-/// Everything the message controls (`retract`, `edit`, `react`) say about one target message,
-/// kept by the target's sequence number so that they apply whichever arrives first.
+/// Everything the message controls (`retract`, `edit`, `react`, `pin`) say about one target
+/// message, kept by the target's sequence number so that they apply whichever arrives first.
 class TargetControls {
   TargetControls();
 
@@ -365,12 +370,18 @@ class TargetControls {
   /// The newest reaction state per reactor.
   final Map<String, ReactControl> reacts = {};
 
-  bool get isEmpty => retractedBy.isEmpty && edits.isEmpty && reacts.isEmpty;
+  /// The newest `pin` control's sequence number (0: none seen) and whether it pins the target.
+  int pinSeq = 0;
+  bool pinned = false;
+
+  bool get isEmpty =>
+      retractedBy.isEmpty && edits.isEmpty && reacts.isEmpty && pinSeq == 0;
 
   Map<String, dynamic> toJson() => {
         if (retractedBy.isNotEmpty) 'r': retractedBy.toList(),
         if (edits.isNotEmpty) 'e': [for (final e in edits.values) e.toJson()],
         if (reacts.isNotEmpty) 'x': {for (final e in reacts.entries) e.key: e.value.toJson()},
+        if (pinSeq != 0) 'p': {'s': pinSeq, 'on': pinned},
       };
 
   factory TargetControls.fromJson(Map<String, dynamic> j) {
@@ -388,6 +399,11 @@ class TargetControls {
         final r = ReactControl.tryFromJson(e.value);
         if (e.key is String && r != null) t.reacts[e.key as String] = r;
       }
+    }
+    final p = j['p'];
+    if (p is Map && p['s'] is int && (p['s'] as int) > 0 && p['on'] is bool) {
+      t.pinSeq = p['s'] as int;
+      t.pinned = p['on'] as bool;
     }
     return t;
   }
@@ -445,11 +461,13 @@ class Conversation {
     this.sentDelivered = 0,
     this.sentRead = 0,
     Set<int>? sentSeqs,
+    Set<int>? controlSeqs,
     Map<int, TargetControls>? targetControls,
     List<ChatMessage>? messages,
     Set<int>? playedVoice,
   })  : sentSeqs = sentSeqs ?? {},
         playedVoice = playedVoice ?? {},
+        controlSeqs = controlSeqs ?? {},
         targetControls = targetControls ?? {},
         chat = chat ?? ChatSettings(),
         members = members ?? [],
@@ -530,8 +548,14 @@ class Conversation {
   final List<ChatMessage> messages;
   final Set<int> _seqs = {};
 
-  /// The retract, edit and react controls seen in this chat, by the sequence number of the message
-  /// they are about. Kept and saved, so they apply whether the message arrives before or after them.
+  /// Sequence numbers of control messages seen in this chat. Control messages are not stored in
+  /// [messages], so this keeps their numbers known and lets controls that target one be rejected
+  /// whatever order the controls arrive in.
+  final Set<int> controlSeqs;
+
+  /// The retract, edit, react and pin controls seen in this chat, by the sequence number of the
+  /// message they are about. Kept and saved, so they apply whether the message arrives before or
+  /// after them.
   final Map<int, TargetControls> targetControls;
 
   /// A call started in this chat that is ringing on this device (live, never stored).
@@ -600,6 +624,20 @@ class Conversation {
     return null;
   }
 
+  /// Pinned messages still here: not retracted, not expired, newest first.
+  List<ChatMessage> get pinnedMessages {
+    final now = DateTime.now();
+    final pins = [
+      for (final m in messages)
+        if (m.pinned && m.ctl == null && !m.retracted && !m.expiredAt(now)) m,
+    ];
+    pins.sort((a, b) {
+      final byTime = b.time.compareTo(a.time);
+      return byTime != 0 ? byTime : b.seq.compareTo(a.seq);
+    });
+    return pins;
+  }
+
   /// A `retract` from [by] about the message [seq]. Applies only if [by] wrote that message.
   void recordRetract(int seq, String by) {
     _controlsFor(seq).retractedBy.add(by);
@@ -626,6 +664,18 @@ class Conversation {
     if (m != null) _project(m);
   }
 
+  /// A `pin` control [controlSeq] about [seq]. The highest control sequence number wins, so a
+  /// late older control cannot undo a newer one.
+  void recordPin(int seq, {required int controlSeq, required bool on}) {
+    final tc = _controlsFor(seq);
+    if (controlSeq > tc.pinSeq) {
+      tc.pinSeq = controlSeq;
+      tc.pinned = on;
+    }
+    final m = messageAt(seq);
+    if (m != null) _project(m);
+  }
+
   TargetControls _controlsFor(int seq) => targetControls.putIfAbsent(seq, TargetControls.new);
 
   /// Show the controls seen so far on [m]. Safe to run again: the result depends only on the
@@ -643,7 +693,11 @@ class Conversation {
       m.previews = const [];
       m.rp = null;
       m.edited = false;
+      m.pinned = false;
       m.reactions = <String, String>{};
+      // A deleted message can never be pinned: clear the stored pin state too.
+      tc.pinned = false;
+      tc.pinSeq = 0;
       return;
     }
     // The author's newest edit inside the window wins. Nobody else may edit the message.
@@ -665,6 +719,7 @@ class Conversation {
       for (final e in tc.reacts.entries)
         if (e.value.emoji != null) e.key: e.value.emoji!,
     };
+    m.pinned = tc.pinSeq > 0 && tc.pinned;
   }
 
   /// Forget the messages held on this device. Their sequence numbers stay known, so the history
@@ -704,6 +759,7 @@ class Conversation {
         'archiveUntil': archiveUntil,
         'archiveSeq': archiveSeq,
         'sent': sentSeqs.toList(),
+        if (controlSeqs.isNotEmpty) 'controlSeqs': controlSeqs.toList(),
         if (hiddenSeqs.isNotEmpty) 'hid': hiddenSeqs.toList(),
         if (playedVoice.isNotEmpty) 'played': playedVoice.toList(),
         if (targetControls.isNotEmpty)
@@ -739,6 +795,10 @@ class Conversation {
         },
       )
         ..unread = (j['unread'] as int?) ?? 0
+        ..controlSeqs.addAll({
+          for (final s in (j['controlSeqs'] as List?) ?? const [])
+            if (s is int) s,
+        })
         ..hiddenSeqs.addAll(((j['hid'] as List?) ?? const []).cast<int>())
         ..receipts.addAll({
           for (final e in ((j['receipts'] as Map?) ?? const {}).entries)

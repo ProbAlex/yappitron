@@ -1,5 +1,7 @@
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
@@ -7,9 +9,12 @@ import 'theme.dart';
 /// A frosted, translucent bar for the top of a scrolling screen or the bottom composer. Content
 /// scrolls under it and shows through softly.
 ///
-/// The blur is skipped, and a solid surface is used instead, when [blurEnabled] is false or when
+/// The blur is skipped, and a solid surface is used instead, when [blurEnabled] is false, when
 /// the platform asks for more contrast (`MediaQuery.highContrast`, the closest signal Flutter gives
-/// for "reduce transparency"). The solid colour is the same surface colour at full strength.
+/// for "reduce transparency"), or on Android and iOS (including their browsers), where the blur
+/// costs more than it adds. Desktop and desktop web keep the frosted blur; Flutter web's
+/// `defaultTargetPlatform` follows the browser's operating system, so a mobile browser is treated
+/// as touch-first. The solid colour is the same surface colour at full strength.
 class GlassBar extends StatelessWidget {
   const GlassBar({
     super.key,
@@ -25,7 +30,10 @@ class GlassBar extends StatelessWidget {
 
   /// Whether a bar in [context] may blur, taking the platform and the app setting into account.
   static bool blurAllowed(BuildContext context) =>
-      blurEnabled && !MediaQuery.highContrastOf(context);
+      blurEnabled &&
+      !MediaQuery.highContrastOf(context) &&
+      defaultTargetPlatform != TargetPlatform.android &&
+      defaultTargetPlatform != TargetPlatform.iOS;
 
   final Widget child;
 

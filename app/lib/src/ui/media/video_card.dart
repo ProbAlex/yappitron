@@ -297,22 +297,26 @@ class _VideoCardState extends State<VideoCard> {
                 ),
                 if (ready) _VideoControls(controller: ctrl, onFullScreen: _fullScreen),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+                  padding: const EdgeInsets.fromLTRB(
+                    YapSpace.md,
+                    YapSpace.xs,
+                    YapSpace.xs,
+                    YapSpace.xs,
+                  ),
                   child: Row(
                     children: [
                       Icon(Icons.movie_outlined, size: 18, color: c.textMuted),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: YapSpace.sm),
                       Expanded(
                         child: Text(
                           '${a.name} · $caption',
-                          maxLines: 1,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.labelMedium,
                         ),
                       ),
                       IconButton(
                         tooltip: MediaStrings.saveFile,
-                        visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.download, size: 20),
                         onPressed: () => widget.host.save(context, a),
                       ),
@@ -352,10 +356,16 @@ class _VideoCardState extends State<VideoCard> {
     }
     if (_needsTap) {
       return Center(
-        child: TextButton.icon(
-          onPressed: _download,
-          icon: const Icon(Icons.download_outlined),
-          label: Text(MediaStrings.tapToDownload(formatBytes(a.size))),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(YapSpace.sm),
+          child: TextButton.icon(
+            onPressed: _download,
+            icon: const Icon(Icons.download_outlined),
+            label: Text(
+              MediaStrings.tapToDownload(formatBytes(a.size)),
+              textAlign: TextAlign.center,
+            ),
+          ),
         ),
       );
     }
@@ -421,29 +431,38 @@ class _VideoCardState extends State<VideoCard> {
     final canRetry = p == _Problem.network || p == _Problem.decrypt || (p == _Problem.unsupported && _playAttempted);
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(10),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.videocam_off_outlined, size: 28, color: c.textMuted),
-            const SizedBox(height: 6),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: c.textMuted),
-            ),
-            Wrap(
-              alignment: WrapAlignment.center,
-              children: [
-                if (canRetry) TextButton(onPressed: _retry, child: const Text(MediaStrings.tryAgain)),
-                TextButton.icon(
-                  onPressed: () => widget.host.save(context, a),
-                  icon: const Icon(Icons.download, size: 18),
-                  label: const Text(MediaStrings.saveVideo),
-                ),
-              ],
-            ),
-          ],
+        padding: const EdgeInsets.all(YapSpace.md),
+        child: Semantics(
+          container: true,
+          explicitChildNodes: true,
+          liveRegion: true,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.videocam_off_outlined, size: 28, color: c.textMuted),
+              const SizedBox(height: YapSpace.xs),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: c.textMuted),
+              ),
+              const SizedBox(height: YapSpace.xs),
+              Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: YapSpace.xs,
+                runSpacing: YapSpace.xs,
+                children: [
+                  if (canRetry) TextButton(onPressed: _retry, child: const Text(MediaStrings.tryAgain)),
+                  TextButton.icon(
+                    onPressed: () => widget.host.save(context, a),
+                    icon: const Icon(Icons.download, size: 18),
+                    label: const Text(MediaStrings.saveVideo),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -471,40 +490,68 @@ class _VideoControls extends StatelessWidget {
   }
 
   Widget _bar(BuildContext context, VideoPlayerValue v) {
+    final c = context.yap;
     final total = v.duration.inMilliseconds;
     final pos = v.position.inMilliseconds.clamp(0, total > 0 ? total : 0);
     return ColoredBox(
-      color: context.yap.surface,
-      child: Row(
-        children: [
-          IconButton(
-            tooltip: v.isPlaying ? MediaStrings.pauseVideo : MediaStrings.playVideo,
-            visualDensity: VisualDensity.compact,
-            icon: Icon(v.isPlaying ? Icons.pause : Icons.play_arrow),
-            onPressed: () => v.isPlaying ? controller.pause() : controller.play(),
-          ),
-          Expanded(
-            child: Slider(
-              label: MediaStrings.seekVideo,
-              value: total > 0 ? pos / total : 0,
-              onChanged: total > 0 ? (f) => controller.seekTo(Duration(milliseconds: (f * total).round())) : null,
-            ),
-          ),
-          Text('${_clock(v.position)} / ${_clock(v.duration)}', style: Theme.of(context).textTheme.labelSmall),
-          IconButton(
-            tooltip: v.volume == 0 ? MediaStrings.unmute : MediaStrings.mute,
-            visualDensity: VisualDensity.compact,
-            icon: Icon(v.volume == 0 ? Icons.volume_off : Icons.volume_up),
-            onPressed: () => controller.setVolume(v.volume == 0 ? 1 : 0),
-          ),
-          if (onFullScreen != null)
+      color: c.surface,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: YapSpace.xs),
+        child: Row(
+          children: [
             IconButton(
-              tooltip: MediaStrings.fullScreen,
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.fullscreen),
-              onPressed: onFullScreen,
+              tooltip: v.isPlaying ? MediaStrings.pauseVideo : MediaStrings.playVideo,
+              icon: Icon(v.isPlaying ? Icons.pause : Icons.play_arrow),
+              onPressed: () => v.isPlaying ? controller.pause() : controller.play(),
             ),
-        ],
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 3,
+                      activeTrackColor: c.accent,
+                      inactiveTrackColor: c.surfaceRaised,
+                      thumbColor: c.accent,
+                      overlayColor: c.accent.withValues(alpha: 0.12),
+                    ),
+                    child: Slider(
+                      label: MediaStrings.seekVideo,
+                      value: total > 0 ? pos / total : 0,
+                      onChanged: total > 0 ? (f) => controller.seekTo(Duration(milliseconds: (f * total).round())) : null,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: YapSpace.xs),
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          '${_clock(v.position)} / ${_clock(v.duration)}',
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: v.volume == 0 ? MediaStrings.unmute : MediaStrings.mute,
+              icon: Icon(v.volume == 0 ? Icons.volume_off : Icons.volume_up),
+              onPressed: () => controller.setVolume(v.volume == 0 ? 1 : 0),
+            ),
+            if (onFullScreen != null)
+              IconButton(
+                tooltip: MediaStrings.fullScreen,
+                icon: const Icon(Icons.fullscreen),
+                onPressed: onFullScreen,
+              ),
+          ],
+        ),
       ),
     );
   }

@@ -4,6 +4,7 @@
 // phones a swipe reveals the two start and end actions (see swipe_row.dart). Every action is in the
 // menu, so the keyboard and screen readers reach them without a swipe.
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/receipt_policy.dart';
@@ -16,6 +17,13 @@ import 'swipe_row.dart';
 
 /// Row height: a fixed 72 dp so the list scrolls evenly and the touch targets stay generous.
 const double chatRowHeight = 72;
+
+/// Whether this platform is touch-first for the swipe panels. On the web this follows the
+/// browser's user agent through `defaultTargetPlatform`, so a phone gets swipes and a desktop
+/// browser (even a narrow one) gets the row menu only.
+bool get isTouchSwipePlatform =>
+    defaultTargetPlatform == TargetPlatform.android ||
+    defaultTargetPlatform == TargetPlatform.iOS;
 
 class ChatRow extends StatefulWidget {
   const ChatRow({
@@ -237,9 +245,10 @@ class _ChatRowState extends State<ChatRow> {
             skipTraversal: true,
             onFocusChange: (f) => setState(() => _focused = f),
             child: SwipeRow(
-              enabled: !wide,
+              enabled: !wide && isTouchSwipePlatform,
               startActions: widget.swipeStart,
               endActions: widget.swipeEnd,
+              onDragStart: () => _setPressed(false),
               child: body,
             ),
           ),

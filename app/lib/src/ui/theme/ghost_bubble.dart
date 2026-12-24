@@ -59,8 +59,14 @@ class _GhostBubbleState extends State<GhostBubble>
     final text = widget.text;
     final before = oldWidget.text;
     if (text.length > before.length && text.startsWith(before)) {
-      _settled = before.length;
-      _ease.forward(from: 0);
+      if (YapMotion.reduced(context)) {
+        // No motion: jump the new letters to settled without starting the controller.
+        _settled = before.length;
+        _ease.value = 1;
+      } else {
+        _settled = before.length;
+        _ease.forward(from: 0);
+      }
     } else {
       _settled = text.length;
       _ease.value = 1;
@@ -93,6 +99,31 @@ class _GhostBubbleState extends State<GhostBubble>
       position: widget.position,
     );
 
+    Widget textSpan(double v) => Text.rich(
+      TextSpan(
+        style: base,
+        children: [
+          TextSpan(text: prefix),
+          for (var i = 0; i < fresh.length; i++)
+            TextSpan(
+              text: fresh[i],
+              style: reduced || v >= 1
+                  ? base
+                  : base.copyWith(
+                      color: base.color!.withValues(
+                        alpha: _letterAlpha(v, i),
+                      ),
+                    ),
+            ),
+          if (widget.caret)
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: _Caret(color: c.glow, still: reduced),
+            ),
+        ],
+      ),
+    );
+
     // Flutter web exposes a leaf label as plain text, not an aria-label. Keeping an (empty)
     // child node makes this a labelled group on the web, while the visual text stays excluded.
     return Semantics(
@@ -119,34 +150,13 @@ class _GhostBubbleState extends State<GhostBubble>
                   borderRadius: radius,
                   border: Border.all(color: edge),
                 ),
-                child: AnimatedBuilder(
-                  animation: _ease,
-                  builder: (context, _) {
-                    final v = reduced ? 1.0 : _ease.value;
-                    return Text.rich(
-                      TextSpan(
-                        style: base,
-                        children: [
-                          TextSpan(text: prefix),
-                          for (var i = 0; i < fresh.length; i++)
-                            TextSpan(
-                              text: fresh[i],
-                              style: base.copyWith(
-                                color: base.color!.withValues(
-                                  alpha: _letterAlpha(v, i),
-                                ),
-                              ),
-                            ),
-                          if (widget.caret)
-                            WidgetSpan(
-                              alignment: PlaceholderAlignment.middle,
-                              child: _Caret(color: c.glow, still: reduced),
-                            ),
-                        ],
+                // Only rebuild while new letters are easing in; settled text is static.
+                child: reduced || fresh.isEmpty
+                    ? textSpan(1)
+                    : AnimatedBuilder(
+                        animation: _ease,
+                        builder: (context, _) => textSpan(_ease.value),
                       ),
-                    );
-                  },
-                ),
               ),
             ),
           ),

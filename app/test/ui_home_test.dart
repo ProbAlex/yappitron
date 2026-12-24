@@ -1,8 +1,7 @@
 // The chat list: the pure preview and time helpers, the row states, swipe and menu actions (fake
 // callbacks), and the list itself with a real YapApp (filters, search, states, the compose menu, the
 // delete with undo, pin and mute). Run with: flutter test test/ui_home_test.dart
-import 'dart:typed_data';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,9 +10,11 @@ import 'package:yappitron/src/core/yap_core.dart';
 import 'package:yappitron/src/data/local_store.dart';
 import 'package:yappitron/src/state/app_state.dart';
 import 'package:yappitron/src/state/models.dart';
+import 'package:yappitron/src/ui/groups/group_tiles.dart';
 import 'package:yappitron/src/ui/home/chat_list.dart';
 import 'package:yappitron/src/ui/home/chat_preview.dart';
 import 'package:yappitron/src/ui/home/chat_row.dart';
+import 'package:yappitron/src/ui/home/swipe_row.dart';
 import 'package:yappitron/src/ui/home_screen.dart';
 import 'package:yappitron/src/ui/strings/chat.dart';
 import 'package:yappitron/src/ui/strings/chat_actions.dart';
@@ -87,6 +88,12 @@ Future<void> secondaryTap(WidgetTester tester, Finder finder) async {
   await gesture.up();
   await tester.pumpAndSettle();
 }
+
+/// The action label inside the row for [title] (a row keeps both swipe panels in the tree).
+Finder rowAction(String title, String label) => find.descendant(
+  of: find.byWidgetPredicate((w) => w is ChatRow && w.title == title),
+  matching: find.text(label),
+);
 
 /// A row with fake callbacks, so each test can see which action was asked for.
 class _Calls {
@@ -602,6 +609,227 @@ void main() {
         expect(find.byTooltip(HomeStrings.composeTooltip), findsOneWidget);
         expect(find.byType(FloatingActionButton), findsNothing);
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'tapping an unread chat on the wide layout marks it read without a build error',
+      (tester) async {
+        final app = appWith(sample());
+        await pumpHome(tester, app, desktop);
+        expect(app.conversation('bea')!.unread, 2);
+        await tester.tap(find.text('bea').first);
+        await settle(tester);
+        expect(tester.takeException(), isNull);
+        expect(app.conversation('bea')!.unread, 0);
+        expect(find.text('Dinner?'), findsWidgets);
+        // Let the receipt debounce finish before the test ends.
+        await tester.pump(const Duration(seconds: 2));
+      },
+    );
+
+    testWidgets(
+      'swipe actions work for mute, mark read, mark unread and pin, and update the row at once',
+      (tester) async {
+        final app = appWith(sample());
+        await pumpHome(tester, app, phone);
+
+        // Swipe left: Mute, choose 1 hour; the muted glyph appears.
+        await tester.drag(find.text('bea').first, const Offset(-260, 0));
+        await settle(tester);
+        await tester.tap(rowAction('bea', ChatActionStrings.muteTitle));
+        await settle(tester);
+        await tester.tap(find.text(ChatActionStrings.mute1Hour));
+        await tester.pumpAndSettle();
+        expect(app.isMuted('bea'), isTrue);
+        expect(
+          find.bySemanticsLabel(RegExp(HomeStrings.mutedLabel)),
+          findsOneWidget,
+        );
+
+        // Swipe right: Mark as read clears the count straight away.
+        await tester.drag(find.text('bea').first, const Offset(260, 0));
+        await settle(tester);
+        await tester.tap(rowAction('bea', ChatActionStrings.markRead));
+        await settle(tester);
+        expect(app.conversation('bea')!.unread, 0);
+        expect(find.text('2'), findsNothing);
+
+        // Cal is read already: swipe right offers Mark as unread and shows the dot.
+        await tester.drag(find.text('cal').first, const Offset(260, 0));
+        await settle(tester);
+        await tester.tap(rowAction('cal', ChatActionStrings.markUnread));
+        await settle(tester);
+        expect(app.settings.prefOf('cal').markedUnread, isTrue);
+        expect(
+          find.bySemanticsLabel(RegExp(HomeStrings.markedUnreadLabel)),
+          findsWidgets,
+        );
+
+        // Swipe right again on Bea and pin: the pin glyph and the pinned order update.
+        await tester.drag(find.text('bea').first, const Offset(260, 0));
+        await settle(tester);
+        await tester.tap(rowAction('bea', ChatActionStrings.pin));
+        await settle(tester);
+        expect(app.settings.prefOf('bea').isPinned, isTrue);
+        expect(
+          find.bySemanticsLabel(RegExp(HomeStrings.pinnedLabel)),
+          findsWidgets,
+        );
+      },
+    );
+
+    testWidgets(
+      'a group row swipes to Leave, confirms Leave and delete, and Undo brings it back',
+      (tester) async {
+        final app = appWith(sample());
+        await pumpHome(tester, app, phone);
+        await tester.drag(find.text('Team').first, const Offset(-260, 0));
+        await settle(tester);
+        expect(find.text(HomeStrings.leaveShort), findsOneWidget);
+        await tester.tap(find.text(HomeStrings.leaveShort));
+        await settle(tester);
+        expect(find.text(ChatActionStrings.groupDeleteConfirm), findsOneWidget);
+        await tester.tap(
+          find.widgetWithText(
+            FilledButton,
+            ChatActionStrings.groupDeleteAction,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(app.pendingDelete?.conversationId, 'team');
+        expect(find.text(HomeStrings.leaveShort), findsNothing);
+        expect(find.text('Team'), findsNothing);
+        await tester.tap(find.text(ChatActionStrings.undo));
+        await tester.pumpAndSettle();
+        expect(app.pendingDelete, isNull);
+        expect(find.text('Team'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'the list passes onDeleted through rows and group tiles after deleting',
+      (tester) async {
+        final app = appWith(sample());
+        var deleted = 0;
+        await pumpAt(
+          tester,
+          phone,
+          ChatList(
+            app: app,
+            selectedId: null,
+            onOpen: (_) {},
+            onDeleted: () => deleted++,
+          ),
+        );
+        await tester.pump(ChatList.loadingLimit + const Duration(seconds: 1));
+        await tester.drag(find.text('bea').first, const Offset(-260, 0));
+        await settle(tester);
+        await tester.tap(rowAction('bea', ChatActionStrings.deleteConfirmAction));
+        await settle(tester);
+        await tester.tap(
+          find.widgetWithText(
+            FilledButton,
+            ChatActionStrings.deleteConfirmAction,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(deleted, 1);
+        await tester.tap(find.text(ChatActionStrings.undo));
+        await tester.pumpAndSettle();
+
+        var left = 0;
+        await pumpAt(
+          tester,
+          phone,
+          Scaffold(
+            body: GroupChatTile(
+              app: app,
+              conversation: app.conversation('team')!,
+              selected: false,
+              onTap: () {},
+              onDeleted: () => left++,
+            ),
+          ),
+        );
+        await tester.drag(find.text('Team').first, const Offset(-260, 0));
+        await settle(tester);
+        await tester.tap(find.text(HomeStrings.leaveShort));
+        await settle(tester);
+        await tester.tap(
+          find.widgetWithText(
+            FilledButton,
+            ChatActionStrings.groupDeleteAction,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(left, 1);
+        await tester.tap(find.text(ChatActionStrings.undo));
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'on a narrow desktop window swipes are off and right-click opens the menu at the cursor',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final app = appWith(sample());
+        await pumpHome(tester, app, const Size(780, 700));
+        expect(find.byType(SwipeRow), findsWidgets);
+        await tester.drag(find.text('bea').first, const Offset(-260, 0));
+        await settle(tester);
+        expect(find.text(ChatActionStrings.deleteConfirmAction), findsNothing);
+
+        await secondaryTap(tester, find.text('bea').first);
+        expect(find.text(ChatActionStrings.pin), findsOneWidget);
+        await tester.tap(find.text(ChatActionStrings.pin));
+        await tester.pumpAndSettle();
+        expect(app.settings.prefOf('bea').isPinned, isTrue);
+
+        await secondaryTap(tester, find.text('cal').first);
+        await tester.tap(find.text(ChatActionStrings.deleteChat));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.widgetWithText(
+            FilledButton,
+            ChatActionStrings.deleteConfirmAction,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(app.pendingDelete?.conversationId, 'cal');
+        await tester.tap(find.text(ChatActionStrings.undo));
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'deleting the open chat on the wide layout clears the detail pane',
+      (tester) async {
+        final app = appWith(sample());
+        await pumpHome(tester, app, desktop);
+        await tester.tap(find.text('cal').first);
+        await tester.pumpAndSettle();
+        expect(find.text(HomeStrings.selectChat), findsNothing);
+        await secondaryTap(tester, find.text('cal').first);
+        await tester.tap(find.text(ChatActionStrings.deleteChat));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.widgetWithText(
+            FilledButton,
+            ChatActionStrings.deleteConfirmAction,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(HomeStrings.selectChat), findsOneWidget);
+        expect(find.text('cal'), findsNothing);
+        await tester.tap(find.text(ChatActionStrings.undo));
+        await tester.pumpAndSettle();
+        // The selection was cleared when the chat was deleted, so undoing does not reopen it.
+        expect(find.text(HomeStrings.selectChat), findsOneWidget);
+        expect(find.text('cal'), findsOneWidget);
+        // Let any receipt debounce finish so no timer is left pending.
+        await tester.pump(const Duration(seconds: 2));
       },
     );
   });

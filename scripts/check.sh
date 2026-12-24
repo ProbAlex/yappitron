@@ -51,7 +51,7 @@ if want e2e; then
 fi
 if want webkit; then
   step "webkit: iPhone media in WebKit (iPhone 14 profile, Playwright's Docker image)"
-  command -v docker >/dev/null || { echo "stage webkit needs Docker (see docs/V3_PLAN.md, iPhone media)" >&2; exit 1; }
+  command -v docker >/dev/null || { echo "stage webkit needs Docker (see docs/CALLS.md, iPhone media)" >&2; exit 1; }
   [ -f app/build/web/index.html ] || { echo "stage webkit needs the web app: run stage web first" >&2; exit 1; }
   [ -d e2e/node_modules ] || (cd e2e && npm ci)
   YAP_E2E_WEBKIT=1 E2E_ONLY=web e2e/run.sh tests/iphone-media.spec.ts

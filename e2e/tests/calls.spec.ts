@@ -157,6 +157,50 @@ test.describe('calls', () => {
     await control(bob.page, 'Leave call').click();
   });
 
+  test('leaving keeps the call going and the chat header joins it again', async () => {
+    test.setTimeout(180_000);
+    await expectGone(alice.page, 'End-to-end encrypted');
+    await expectGone(bob.page, 'End-to-end encrypted');
+    await alice.page.setViewportSize({ width: 1280, height: 800 });
+    await bob.page.setViewportSize({ width: 1280, height: 800 });
+    // Alice is already in the chat with Bob; start a video call from its header.
+    await button(alice.page, 'Start video call').click();
+    await expectSeen(bob.page, `Incoming call from ${alice.name}`);
+    await button(bob.page, 'Accept').click();
+    await expectSeen(alice.page, 'End-to-end encrypted');
+    await expectSeen(bob.page, 'End-to-end encrypted');
+    await expectTile(alice.page, bob.name, 'microphone', 45_000);
+    await expectTile(bob.page, alice.name, 'microphone', 45_000);
+
+    // Alice leaves; Bob stays in the call.
+    await control(alice.page, 'Leave call').click();
+    await expectGone(alice.page, 'End-to-end encrypted');
+    await expectSeen(bob.page, 'Waiting for others to join', 20_000);
+
+    // Back in the chat, Alice sees Join call instead of the start-call buttons.
+    await expect(button(alice.page, 'Join call')).toBeVisible({ timeout: 20_000 });
+    await expect(button(alice.page, 'Start video call')).toHaveCount(0);
+    await shot(alice, 'call-rejoin-button-desktop-alice');
+
+    // Alice joins the same call; both see each other again and media flows.
+    await button(alice.page, 'Join call').click();
+    await expectSeen(alice.page, 'End-to-end encrypted');
+    await expectTile(alice.page, bob.name, 'microphone', 45_000);
+    await expectTile(bob.page, alice.name, 'microphone', 45_000);
+    await expect
+      .poll(async () => {
+        const r = await mediaReport(alice.page);
+        return r.inbound.some((i) => i.kind === 'audio' && i.bytesReceived > 0);
+      }, { timeout: 60_000 })
+      .toBe(true);
+    await shot(alice, 'call-rejoined-desktop-alice');
+
+    await control(alice.page, 'Leave call').click();
+    await control(bob.page, 'Leave call').click();
+    await expectGone(alice.page, 'End-to-end encrypted');
+    await expectGone(bob.page, 'End-to-end encrypted');
+  });
+
   test('three people in a group call', async ({ browser }: { browser: Browser }) => {
     test.setTimeout(300_000);
     const a = await person(browser, 'alice', origin);
@@ -209,6 +253,6 @@ test.describe('calls', () => {
   });
 
   test('a participant with the wrong key does not render video', async () => {
-    test.skip(true, 'needs a test hook that installs a wrong key on one side; the spike verified this (docs/spikes/calls.md)');
+    test.skip(true, 'needs a test hook that installs a wrong key on one side; the spike verified this (docs/CALLS.md)');
   });
 });

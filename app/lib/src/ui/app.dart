@@ -34,7 +34,7 @@ class YapRoot extends StatelessWidget {
     final app = this.app;
     if (app == null) return _root(null);
     return ListenableBuilder(
-      listenable: app,
+      listenable: app.rootChanges,
       builder: (context, _) => _root(app),
     );
   }

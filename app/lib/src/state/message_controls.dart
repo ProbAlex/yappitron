@@ -1,4 +1,4 @@
-// Message-level controls: `retract`, `edit` and `react` (docs/V3_PLAN.md section 10.1). Pure logic,
+// Message-level controls: `retract`, `edit`, `react` and `pin` (docs/CORE_API.md). Pure logic,
 // with no server and no core: the handler checks what a peer sent, records it on the conversation
 // and shows it on the target. A peer's message is untrusted input, so anything malformed is ignored.
 //
@@ -11,12 +11,20 @@ import 'models.dart';
 /// Longest emoji accepted in a `react` control, in UTF-16 units.
 const maxReactionUnits = 16;
 
-/// Apply a `retract`, `edit` or `react` control [m] to [c]. Returns the blob ids of attachments that
-/// the retraction removed from the target, so the caller can drop them from its cache. Anything
-/// else (another kind, a bad payload, an unknown author) changes nothing.
+/// Apply a `retract`, `edit`, `react` or `pin` control [m] to [c]. Returns the blob ids of
+/// attachments that the retraction removed from the target, so the caller can drop them from its
+/// cache. Anything else (another kind, a bad payload, an unknown author) changes nothing.
 List<String> applyMessageControl(Conversation c, ChatMessage m) {
+  if (m.ctl != null) {
+    // Every control message's own sequence number is a control, not an ordinary message.
+    if (m.seq > 0) c.controlSeqs.add(m.seq);
+    // Controls that arrived earlier and targeted this sequence number can never apply.
+    c.targetControls.remove(m.seq);
+  }
   final ctl = m.ctl;
-  if (ctl != 'retract' && ctl != 'edit' && ctl != 'react') return const [];
+  if (ctl != 'retract' && ctl != 'edit' && ctl != 'react' && ctl != 'pin') {
+    return const [];
+  }
   final d = m.data;
   if (d == null || m.sender.isEmpty) return const [];
   final t = d['t'];
@@ -55,6 +63,17 @@ List<String> applyMessageControl(Conversation c, ChatMessage m) {
       } else {
         c.recordReact(t, controlSeq: m.seq, by: m.sender);
       }
+      return const [];
+    case 'pin':
+      final on = d['on'];
+      if (on is! bool) return const [];
+      // Only ordinary messages can be pinned; a control message is never a target. Controls are
+      // not kept as messages, so use the recorded control sequence numbers as well.
+      final target = c.messageAt(t);
+      if (c.controlSeqs.contains(t) || (target != null && target.ctl != null)) {
+        return const [];
+      }
+      c.recordPin(t, controlSeq: m.seq, on: on);
       return const [];
   }
   return const [];

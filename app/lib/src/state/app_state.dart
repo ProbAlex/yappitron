@@ -113,6 +113,8 @@ const _minKeyPackages = 5;
 const _newKeyPackages = 20;
 const _typingBatch = Duration(milliseconds: 200);
 const _typingExpiry = Duration(seconds: 6);
+// Incoming preview frames can arrive many times a second; the UI needs at most about ten a second.
+const _typingNotifyGap = Duration(milliseconds: 90);
 const _indicatorRefresh = Duration(seconds: 3);
 const _approvalPoll = Duration(seconds: 3);
 const _recoveryAuthLabel = 'yappitron recovery auth v1';
@@ -120,7 +122,9 @@ const _recoveryAuthLabel = 'yappitron recovery auth v1';
 class YapApp extends ChangeNotifier {
   YapApp({required this.core, required this.store, required String serverUrl, this.deviceLabel = 'This device'})
       : api = ApiClient(serverUrl),
-        _serverUrl = serverUrl;
+        _serverUrl = serverUrl {
+    _rootKey = _currentRootKey();
+  }
 
   final YapCore core;
   final LocalStore store;
@@ -183,6 +187,10 @@ class YapApp extends ChangeNotifier {
   final Map<String, _OutgoingDraft> _drafts = {};
   final List<({String conv, ChatMessage message})> _archiveQueue = [];
   Timer? _expiryTimer;
+  Timer? _typingNotifyTimer;
+  bool _typingNotifyPending = false;
+  late _RootKey _rootKey;
+  final _rootChanges = _RootChanges();
   bool _disposed = false;
 
   /// Off until the person turns it on: building a card means the gateway fetches the page, so
@@ -233,6 +241,26 @@ class YapApp extends ChangeNotifier {
 
   /// The person's settings (synced across their devices).
   AppSettings settings = AppSettings();
+
+  /// Notifies only when state read by the app root changes: phase and the settings that shape the
+  /// theme, text scale, motion and haptics. Message and typing updates do not touch it.
+  Listenable get rootChanges => _rootChanges;
+
+  _RootKey _currentRootKey() => (
+    phase: phase,
+    theme: settings.theme,
+    accent: settings.accent,
+    textScale: settings.textScale,
+    reduceMotion: settings.reduceMotion,
+    haptics: settings.haptics,
+  );
+
+  void _notifyRootIfChanged() {
+    final next = _currentRootKey();
+    if (next == _rootKey) return;
+    _rootKey = next;
+    _rootChanges.notify();
+  }
 
   /// Calls: availability, the call in progress and the ring state (see app_state_calls.dart).
   final CallsState calls = CallsState();
@@ -315,15 +343,24 @@ class YapApp extends ChangeNotifier {
 
   @override
   void notifyListeners() {
-    if (!_disposed) super.notifyListeners();
+    if (_disposed) return;
+    // A full notification already carries the latest typing state, so drop any pending trailing one.
+    _typingNotifyTimer?.cancel();
+    _typingNotifyTimer = null;
+    _typingNotifyPending = false;
+    // Update the root first: a listener that throws must not leave the root on an old phase or theme.
+    _notifyRootIfChanged();
+    super.notifyListeners();
     // A call in progress follows the group's key schedule: rotate when the epoch moved on.
-    if (!_disposed && calls.session != null) callsOnStateChanged();
+    if (calls.session != null) callsOnStateChanged();
   }
-
 
   @override
   void dispose() {
     _disposed = true;
+    _typingNotifyTimer?.cancel();
+    _typingNotifyTimer = null;
+    _rootChanges.dispose();
     _approvalTimer?.cancel();
     _expiryTimer?.cancel();
     _deleteTimer?.cancel();
@@ -342,16 +379,33 @@ class YapApp extends ChangeNotifier {
     }
     _rt?.close();
     api.close();
+    for (final timer in calls.ringTimers.values) {
+      timer.cancel();
+    }
+    calls.ringTimers.clear();
     final call = calls.session;
     if (call != null) {
       calls.session = null;
       call.switchTimer?.cancel();
-      unawaited(call.media.close());
+      unawaited(_disposeMedia(call));
     }
     pendingPreview.dispose();
     super.dispose();
   }
 }
+
+class _RootChanges extends ChangeNotifier {
+  void notify() => notifyListeners();
+}
+
+typedef _RootKey = ({
+  Phase phase,
+  ThemePreference theme,
+  String accent,
+  double textScale,
+  bool reduceMotion,
+  bool haptics,
+});
 
 class _OutgoingDraft {
   String pending = '';

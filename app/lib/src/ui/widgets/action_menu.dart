@@ -7,6 +7,7 @@
 // Use [YapMenuTarget] around a row or a message. Use [showYapActionMenu] to open the menu from any
 // other place (it is what the target calls).
 
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui';
 
@@ -24,8 +25,26 @@ import '../theme/theme.dart';
 /// How long a press must last to open the menu on a phone.
 const Duration yapLongPressDelay = Duration(milliseconds: 350);
 
+/// Shares a gesture arena team between a horizontal swipe row and the menu targets inside it,
+/// so a swipe that passes the touch slop wins the arena at once instead of racing the long press.
+class YapSwipeGestureScope extends InheritedWidget {
+  const YapSwipeGestureScope({super.key, required this.team, required super.child});
+
+  final GestureArenaTeam team;
+
+  static GestureArenaTeam? maybeTeamOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<YapSwipeGestureScope>()?.team;
+
+  @override
+  bool updateShouldNotify(YapSwipeGestureScope oldWidget) => oldWidget.team != team;
+}
+
 /// Space between the lifted target and the menu.
 const double _gap = 8;
+
+/// Pointer travel on the menu that dismisses it: sideways out, or down when the menu is at rest.
+const double _dismissSwipeX = 60;
+const double _dismissSwipeDown = 80;
 
 /// Keep the menu this far from the screen edges (on top of the safe area).
 const double _edge = 16;
@@ -136,37 +155,50 @@ class YapReactionBar extends StatelessWidget {
 /// and blurred) and [anchor], the target's rect on screen. Without [lifted] the menu is compact, with
 /// no backdrop: it sits below [anchor], or at [position] when that is given (a right-click, at the
 /// cursor). Completes when the menu closes; the chosen action runs after it closes.
+///
+/// This lives in the root overlay, not in a Navigator page route: a route pop on the web could
+/// expose an empty frame, and the backdrop is painted on its own layer over the screen.
 Future<void> showYapActionMenu(
   BuildContext context, {
   required List<YapMenuEntry> entries,
   Rect? anchor,
   Offset? position,
   Widget? lifted,
-}) async {
+}) {
   assert(anchor != null || position != null, 'Give an anchor or a position.');
+  final overlay = Overlay.maybeOf(context, rootOverlay: true);
+  if (overlay == null) return Future<void>.value();
   final reduced = YapMotion.reduced(context);
-  final navigator = Navigator.of(context, rootNavigator: true);
   // Focus goes back to whatever had it, once the menu is gone.
   final before = FocusManager.instance.primaryFocus;
-  final chosen = await navigator.push<VoidCallback>(
-    PageRouteBuilder<VoidCallback>(
-      opaque: false,
-      barrierDismissible: true,
-      settings: const RouteSettings(name: MenuStrings.routeName),
-      transitionDuration: reduced ? YapMotion.fast : YapMotion.medium,
-      reverseTransitionDuration: YapMotion.fast,
-      pageBuilder: (routeContext, animation, _) => _MenuOverlay(
-        entries: entries,
-        anchor: anchor,
-        position: position,
-        lifted: lifted,
-        animation: animation,
-        reduced: reduced,
-      ),
+  final completer = Completer<VoidCallback?>();
+  var closed = false;
+  late final OverlayEntry entry;
+  void onClosed(VoidCallback? chosen) {
+    if (closed) return;
+    closed = true;
+    try {
+      entry.remove();
+    } finally {
+      entry.dispose();
+      if (!completer.isCompleted) completer.complete(chosen);
+    }
+  }
+  entry = OverlayEntry(
+    builder: (_) => _MenuHost(
+      entries: entries,
+      anchor: anchor,
+      position: position,
+      lifted: lifted,
+      reduced: reduced,
+      onClosed: onClosed,
     ),
   );
-  if (before != null && before.context != null) before.requestFocus();
-  chosen?.call();
+  overlay.insert(entry);
+  return completer.future.then((chosen) {
+    if (before != null && before.context != null) before.requestFocus();
+    chosen?.call();
+  });
 }
 
 /// Wraps a [child] so that a long-press (phones), a right-click (desktop) or the Menu key or
@@ -199,13 +231,32 @@ class YapMenuTarget extends StatefulWidget {
 }
 
 class _YapMenuTargetState extends State<YapMenuTarget> {
+  /// Targets hovered at the same time: the browser's own menu stays off until the last one is left.
+  static int _browserMenuHolds = 0;
+
   bool _hovered = false;
   bool _moreFocused = false;
+  bool _holdsBrowserMenu = false;
+
+  void _holdBrowserMenu() {
+    if (!kIsWeb || _holdsBrowserMenu) return;
+    _holdsBrowserMenu = true;
+    if (_browserMenuHolds++ == 0) BrowserContextMenu.disableContextMenu();
+  }
+
+  void _releaseBrowserMenu() {
+    if (!kIsWeb || !_holdsBrowserMenu) return;
+    _holdsBrowserMenu = false;
+    if (--_browserMenuHolds <= 0) {
+      _browserMenuHolds = 0;
+      BrowserContextMenu.enableContextMenu();
+    }
+  }
 
   @override
   void dispose() {
     // A target that goes away while the pointer is on it gets no exit event: give the browser its menu back.
-    if (_hovered && kIsWeb) BrowserContextMenu.enableContextMenu();
+    _releaseBrowserMenu();
     super.dispose();
   }
 
@@ -245,6 +296,7 @@ class _YapMenuTargetState extends State<YapMenuTarget> {
   @override
   Widget build(BuildContext context) {
     final actions = _actions;
+    final swipeTeam = YapSwipeGestureScope.maybeTeamOf(context);
     Widget body = widget.child;
 
     body = Semantics(
@@ -256,11 +308,13 @@ class _YapMenuTargetState extends State<YapMenuTarget> {
     );
 
     body = RawGestureDetector(
+      key: ValueKey<GestureArenaTeam?>(swipeTeam),
       behavior: HitTestBehavior.opaque,
       gestures: {
         LongPressGestureRecognizer: GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
           () => LongPressGestureRecognizer(duration: yapLongPressDelay),
           (recognizer) {
+            if (swipeTeam != null && recognizer.team == null) recognizer.team = swipeTeam;
             recognizer.onLongPressStart = (_) {
               Haptics.tick();
               _open(lift: true);
@@ -290,12 +344,15 @@ class _YapMenuTargetState extends State<YapMenuTarget> {
           AnimatedOpacity(
             opacity: visible ? 1 : 0,
             duration: YapMotion.duration(context, YapMotion.fast),
-            child: Focus(
-              onFocusChange: (f) => setState(() => _moreFocused = f),
-              child: IconButton(
-                tooltip: widget.moreLabel ?? MenuStrings.moreActions,
-                icon: Icon(Icons.more_horiz, color: c.textMuted),
-                onPressed: actions.isEmpty ? null : () => _open(),
+            child: IgnorePointer(
+              ignoring: !visible,
+              child: Focus(
+                onFocusChange: (f) => setState(() => _moreFocused = f),
+                child: IconButton(
+                  tooltip: widget.moreLabel ?? MenuStrings.moreActions,
+                  icon: Icon(Icons.more_horiz, color: c.textMuted),
+                  onPressed: actions.isEmpty ? null : () => _open(),
+                ),
               ),
             ),
           ),
@@ -307,11 +364,11 @@ class _YapMenuTargetState extends State<YapMenuTarget> {
       onEnter: (_) {
         setState(() => _hovered = true);
         // On the web the browser's own menu would open on top of ours.
-        if (kIsWeb) BrowserContextMenu.disableContextMenu();
+        _holdBrowserMenu();
       },
       onExit: (_) {
         setState(() => _hovered = false);
-        if (kIsWeb) BrowserContextMenu.enableContextMenu();
+        _releaseBrowserMenu();
       },
       child: body,
     );
@@ -338,11 +395,106 @@ Iterable<YapMenuAction> _flatten(List<YapMenuEntry> entries) sync* {
 
 // ------------------------------------------------------------------ the overlay
 
+/// Hosts the menu in the root overlay. Owns the entrance/exit animation and closes the overlay
+/// entry once the exit has finished. There is no Navigator route, so closing cannot leave a
+/// blank route frame or pop the screen underneath.
+class _MenuHost extends StatefulWidget {
+  const _MenuHost({
+    required this.entries,
+    required this.reduced,
+    required this.onClosed,
+    this.anchor,
+    this.position,
+    this.lifted,
+  });
+
+  final List<YapMenuEntry> entries;
+  final Rect? anchor;
+  final Offset? position;
+  final Widget? lifted;
+  final bool reduced;
+  final ValueChanged<VoidCallback?> onClosed;
+
+  @override
+  State<_MenuHost> createState() => _MenuHostState();
+}
+
+class _MenuHostState extends State<_MenuHost> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final AnimationController _animation;
+  late final FocusScopeNode _scopeNode;
+  bool _closing = false;
+  bool _notified = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _scopeNode = FocusScopeNode(debugLabel: 'Yap action menu');
+    _animation = AnimationController(
+      vsync: this,
+      duration: widget.reduced ? YapMotion.fast : YapMotion.medium,
+      reverseDuration: widget.reduced ? Duration.zero : YapMotion.fast,
+    )..forward();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _animation.dispose();
+    _scopeNode.dispose();
+    if (!_notified) {
+      _notified = true;
+      final onClosed = widget.onClosed;
+      // The overlay can go away (for example, the whole app is torn down) while the menu is open.
+      // Let the owner remove and dispose the entry once the disposal is over.
+      scheduleMicrotask(() => onClosed(null));
+    }
+    super.dispose();
+  }
+
+  /// The system back gesture or browser back closes the menu instead of popping the page below it.
+  @override
+  Future<bool> didPopRoute() async {
+    _close();
+    return true;
+  }
+
+  void _close([VoidCallback? action]) {
+    if (_closing) return;
+    _closing = true;
+    _animation.reverse().whenComplete(() {
+      if (mounted && !_notified) {
+        _notified = true;
+        widget.onClosed(action);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FocusScope(
+      node: _scopeNode,
+      child: _MenuOverlay(
+        entries: widget.entries,
+        anchor: widget.anchor,
+        position: widget.position,
+        lifted: widget.lifted,
+        animation: _animation,
+        reduced: widget.reduced,
+        onDismiss: () => _close(),
+        onChoose: (action) => _close(action),
+      ),
+    );
+  }
+}
+
 class _MenuOverlay extends StatelessWidget {
   const _MenuOverlay({
     required this.entries,
     required this.animation,
     required this.reduced,
+    required this.onDismiss,
+    required this.onChoose,
     this.anchor,
     this.position,
     this.lifted,
@@ -354,6 +506,8 @@ class _MenuOverlay extends StatelessWidget {
   final Widget? lifted;
   final Animation<double> animation;
   final bool reduced;
+  final VoidCallback onDismiss;
+  final ValueChanged<VoidCallback> onChoose;
 
   @override
   Widget build(BuildContext context) {
@@ -369,69 +523,74 @@ class _MenuOverlay extends StatelessWidget {
     final lift = lifted != null && anchor != null;
     final blur = lift && GlassBar.blurAllowed(context);
 
-    final panel = _MenuPanel(entries: entries, onDismiss: () => Navigator.of(context).pop());
+    final panel = _MenuPanel(entries: entries, onDismiss: onDismiss, onChoose: onChoose);
     final menuLayer = CustomSingleChildLayout(
       delegate: _MenuLayout(anchor: anchor, position: position, insets: insets, width: width),
       child: _Entrance(animation: animation, reduced: reduced, child: panel),
     );
 
-    return Material(
-      type: MaterialType.transparency,
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => Navigator.of(context).pop(),
-              child: _Backdrop(animation: animation, lift: lift, blur: blur, scrim: c.scrim),
-            ),
-          ),
-          if (lift)
-            Positioned.fromRect(
-              rect: anchor!,
-              child: AnimatedBuilder(
-                animation: animation,
-                builder: (context, child) {
-                  final t = reduced ? 0.0 : Curves.easeOut.transform(animation.value);
-                  return Transform.scale(
-                    scale: 1 + 0.03 * t,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(YapRadius.md),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFF000000).withValues(alpha: 0.28 * t),
-                            blurRadius: 24,
-                            spreadRadius: -2,
-                            offset: Offset(0, 10 * t),
+    return BlockSemantics(
+      child: Material(
+        type: MaterialType.transparency,
+        child: SizedBox.expand(
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onDismiss,
+                  onHorizontalDragEnd: (d) {
+                    if (d.primaryVelocity != null && d.primaryVelocity!.abs() > 300) onDismiss();
+                  },
+                  onVerticalDragEnd: (d) {
+                    if (d.primaryVelocity != null && d.primaryVelocity!.abs() > 300) onDismiss();
+                  },
+                  child: _Backdrop(animation: animation, lift: lift, blur: blur, scrim: c.scrim),
+                ),
+              ),
+              if (lift)
+                Positioned.fromRect(
+                  rect: anchor!,
+                  child: FadeTransition(
+                    opacity: animation,
+                    child: AnimatedBuilder(
+                      animation: animation,
+                      builder: (context, child) {
+                        final t = reduced ? 0.0 : Curves.easeOut.transform(animation.value);
+                        return Transform.scale(scale: 1 + 0.03 * t, child: child);
+                      },
+                      // The lifted copy is for looking at; the backdrop beneath takes the taps that close the menu.
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(YapRadius.md),
+                          boxShadow: YapElevation.layered(c.brightness),
+                        ),
+                        child: IgnorePointer(
+                          child: ExcludeSemantics(
+                            child: Material(
+                              color: c.surface,
+                              borderRadius: BorderRadius.circular(YapRadius.md),
+                              clipBehavior: Clip.antiAlias,
+                              child: SizedBox.expand(child: lifted),
+                            ),
                           ),
-                        ],
+                        ),
                       ),
-                      child: child,
-                    ),
-                  );
-                },
-                // The lifted copy is for looking at; the backdrop beneath takes the taps that close the menu.
-                child: IgnorePointer(
-                  child: ExcludeSemantics(
-                    child: Material(
-                      color: c.surface,
-                      borderRadius: BorderRadius.circular(YapRadius.md),
-                      clipBehavior: Clip.antiAlias,
-                      child: SizedBox.expand(child: lifted),
                     ),
                   ),
                 ),
-              ),
-            ),
-          menuLayer,
-        ],
+              menuLayer,
+            ],
+          ),
+        ),
       ),
     );
   }
 }
 
-/// The dim (and, when allowed, blur) behind a lifted target. A compact menu has none.
+/// The dim (and, when allowed, static blur) behind a lifted target. A compact menu has none.
+/// Only opacity animates; the blur radius stays fixed, so no dismissal frame asks the engine to
+/// rebuild a full-screen blur from a zero radius.
 class _Backdrop extends StatelessWidget {
   const _Backdrop({required this.animation, required this.lift, required this.blur, required this.scrim});
   final Animation<double> animation;
@@ -442,17 +601,14 @@ class _Backdrop extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!lift) return const SizedBox.expand();
-    return AnimatedBuilder(
-      animation: animation,
-      builder: (context, _) {
-        final t = animation.value;
-        final dim = ColoredBox(color: scrim.withValues(alpha: scrim.a * t));
-        if (!blur) return dim;
-        return BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 10 * t, sigmaY: 10 * t),
-          child: dim,
-        );
-      },
+    final dim = ColoredBox(color: scrim);
+    if (!blur) return FadeTransition(opacity: animation, child: dim);
+    return FadeTransition(
+      opacity: animation,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+        child: dim,
+      ),
     );
   }
 }
@@ -527,9 +683,10 @@ class _MenuLayout extends SingleChildLayoutDelegate {
 // ------------------------------------------------------------------ the panel
 
 class _MenuPanel extends StatefulWidget {
-  const _MenuPanel({required this.entries, required this.onDismiss});
+  const _MenuPanel({required this.entries, required this.onDismiss, required this.onChoose});
   final List<YapMenuEntry> entries;
   final VoidCallback onDismiss;
+  final ValueChanged<VoidCallback> onChoose;
 
   @override
   State<_MenuPanel> createState() => _MenuPanelState();
@@ -538,6 +695,13 @@ class _MenuPanel extends StatefulWidget {
 class _MenuPanelState extends State<_MenuPanel> {
   /// The submenu on screen, and its title. Null: the top list.
   YapMenuSubmenu? _submenu;
+  final ScrollController _scroll = ScrollController();
+
+  // Raw pointer tracking for the distance-based swipe dismissal, so it also sees moves when the
+  // scroll view wins the gesture arena.
+  int? _pointer;
+  Offset? _down;
+  bool _downAtRest = true;
 
   @override
   void initState() {
@@ -546,8 +710,7 @@ class _MenuPanelState extends State<_MenuPanel> {
   }
 
   bool _onHardwareKey(KeyEvent event) {
-    if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape &&
-        mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
+    if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape && mounted) {
       widget.onDismiss();
       return true;
     }
@@ -557,12 +720,41 @@ class _MenuPanelState extends State<_MenuPanel> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
+    _scroll.dispose();
     super.dispose();
   }
 
   List<YapMenuEntry> get _shown => _submenu?.entries ?? widget.entries;
 
-  void _choose(VoidCallback action) => Navigator.of(context).pop(action);
+  void _onPointerDown(PointerDownEvent event) {
+    if (_pointer != null) return;
+    _pointer = event.pointer;
+    _down = event.position;
+    _downAtRest = !_scroll.hasClients || _scroll.offset <= 0;
+  }
+
+  void _onPointerMove(PointerMoveEvent event) {
+    if (event.pointer != _pointer) return;
+    final down = _down;
+    if (down == null) return;
+    final delta = event.position - down;
+    final atRest = !_scroll.hasClients || _scroll.offset <= 0;
+    final swipedOut = delta.dx.abs() >= _dismissSwipeX;
+    final swipedDown = delta.dy >= _dismissSwipeDown && _downAtRest && atRest;
+    if (swipedOut || swipedDown) {
+      _pointer = null;
+      _down = null;
+      widget.onDismiss();
+    }
+  }
+
+  void _onPointerEnd(PointerEvent event) {
+    if (event.pointer != _pointer) return;
+    _pointer = null;
+    _down = null;
+  }
+
+  void _choose(VoidCallback action) => widget.onChoose(action);
 
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
@@ -642,11 +834,15 @@ class _MenuPanelState extends State<_MenuPanel> {
       }
     }
 
-    return GestureDetector(
-      // A quick swipe down closes the menu.
-      onVerticalDragEnd: (d) {
-        if (d.primaryVelocity != null && d.primaryVelocity! > 300) widget.onDismiss();
-      },
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      // A swipe out to either side closes the menu; a downward swipe closes it when the menu is
+      // at rest at pointer-down and still at the top. A drag over a scrolled menu stays with the
+      // list, and a tap with small jitter belongs to the row under it.
+      onPointerDown: _onPointerDown,
+      onPointerMove: _onPointerMove,
+      onPointerUp: _onPointerEnd,
+      onPointerCancel: _onPointerEnd,
       child: Semantics(
         scopesRoute: true,
         namesRoute: true,
@@ -671,6 +867,7 @@ class _MenuPanelState extends State<_MenuPanel> {
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: SingleChildScrollView(
+                  controller: _scroll,
                   padding: const EdgeInsets.symmetric(vertical: YapSpace.xs),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -687,7 +884,8 @@ class _MenuPanelState extends State<_MenuPanel> {
   }
 }
 
-/// One row: 44 dp high, a 20 dp icon, a 15 sp label. Focusable when it can be chosen.
+/// One row: at least 44 dp high, a 20 dp icon, a label that wraps to two lines. Focusable when it
+/// can be chosen.
 class _Row extends StatelessWidget {
   const _Row({
     required this.label,
@@ -717,6 +915,7 @@ class _Row extends StatelessWidget {
       button: true,
       enabled: enabled,
       label: semanticsLabel ?? label,
+      onTap: enabled ? onTap : null,
       excludeSemantics: true,
       child: InkWell(
         autofocus: autofocus,
@@ -725,7 +924,7 @@ class _Row extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 44),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: YapSpace.lg),
+            padding: const EdgeInsets.symmetric(horizontal: YapSpace.lg, vertical: YapSpace.xs),
             child: Row(
               children: [
                 Icon(icon, size: 20, color: ink),
@@ -733,9 +932,9 @@ class _Row extends StatelessWidget {
                 Expanded(
                   child: Text(
                     label,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(fontSize: 15, color: ink),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: ink),
                   ),
                 ),
                 if (trailingIcon != null) Icon(trailingIcon, size: 20, color: c.textMuted),

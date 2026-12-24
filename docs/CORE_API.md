@@ -96,3 +96,45 @@ A group is an MLS group with up to 10 accounts. Anyone in it may add members (`C
 Removing (a kick, a leave, a declined invite) is a Remove commit made by a remaining member
 (`CONV_REMOVE_MEMBERS_STAGED`): until it lands, the departed devices still hold the keys of the
 current epoch. After it, they cannot derive the typing key or call keys of later epochs.
+
+## Encrypted message payload and controls
+
+The gateway stores only the envelope and ciphertext of each kind-1 message. The plaintext inside
+is the app's contract.
+
+An **ordinary message** is a JSON object:
+`{v: 2, ts: <epoch ms>, body: "<text>", att?: [<attachment>...], pv?: [<preview>...], rp?: {s: <seq>}, ex?: <seconds>}`.
+`att` holds attachments (see [MEDIA.md](MEDIA.md)); `rp.s` is the sequence number of the message it
+replies to in the same conversation (no copy of the quoted text); `ex` is the disappearing-message
+lifetime in seconds.
+
+A **control message** is the same envelope with `body: ""` (so older clients do not throw) plus
+`ctl: "<kind>"` and `cd: {...}`. MLS authenticates the sender. Unknown `ctl` values are ignored by
+older clients, are never counted as unread, and never trigger a push (only ordinary messages are
+posted with `notify: true`). Handlers are idempotent and order-independent, because a control can
+arrive both through the live log and through the archive.
+
+| `ctl` | `cd` | Rules |
+|---|---|---|
+| `rcpt` | `{d: seq, r: seq}` | Cumulative delivered/read watermarks. Debounced, never sent while the chat is still a request. |
+| `meta` | `{n: name}` | Group name; highest sequence number wins. |
+| `timer` | `{s: seconds}` | Disappearing-message timer for the chat; highest sequence number wins. Ordinary messages sent while it is on carry `ex`. |
+| `sys` | `{e, u}` | A system line shown in the chat ("ana added bo"); `body` holds the already-written text. |
+| `retract` | `{t: seq}` | Only the target's author may retract. Clears the target's text, attachments and previews. Undo send is a `retract` within 5 seconds. |
+| `react` | `{t: seq, e: emoji, on: bool}` | One reaction per person. `e` is a single emoji, at most 16 UTF-16 units. For one (target, reactor) pair the highest sequence number wins. |
+| `edit` | `{t: seq, b: newText}` | Author only, ordinary target only, and `ts(edit) - ts(target) <= 900` seconds. The highest edit sequence number wins; link previews are dropped. |
+| `pin` | `{t: seq, on: bool}` | Any joined member may pin or unpin an ordinary message. For one target the highest sequence number wins; retracting the target clears the pin. |
+| `call` | `{id, e, dev?}` | Call signalling: `start`, `end` by the last remaining participant (starter or not), `leave` by a device that leaves while others remain, `hello` with the joiner's device id. See [CALLS.md](CALLS.md). |
+
+Receivers treat every control as untrusted input: `t` must be a positive integer, emoji and text
+are capped, malformed values are ignored.
+
+**Voice messages** are ordinary messages with one attachment whose JSON adds `kd: "voice"`,
+`du` (duration in milliseconds) and `pk` (64 waveform peaks, 0 to 255). Limits: at least 1 second,
+at most 5 minutes and 8 MB.
+
+**Synced chat state** lives in the sealed settings blob (`GET/PUT /api/v1/account/settings`):
+`AppSettings.chatPrefs` maps a conversation id to `ChatPref` with `pin` (pinned at, epoch ms),
+`mute` (epoch ms, `-1` until turned off), `del` (delete-chat high-water sequence number) and
+`unread` (marked unread). A chat is hidden on every device up to `del`, and a newer message brings
+it back with only newer messages.

@@ -31,6 +31,7 @@ class ChatMessageList extends StatefulWidget {
     required this.crossfadeSeqs,
     required this.replyTarget,
     required this.onRetry,
+    this.bottomPadding = 0,
   });
 
   final YapApp app;
@@ -52,15 +53,17 @@ class ChatMessageList extends StatefulWidget {
   final ChatMessage? Function(int seq) replyTarget;
   final void Function(FailedEntry entry) onRetry;
 
+  /// Extra room under the newest row, for an overlay such as the Sent / Undo pill.
+  final double bottomPadding;
+
   @override
   State<ChatMessageList> createState() => ChatMessageListState();
 }
 
 class ChatMessageListState extends State<ChatMessageList> {
-  final Map<String, GlobalKey> _keys = {};
-
-  GlobalKey _keyFor(String k) =>
-      _keys.putIfAbsent(k, () => GlobalKey(debugLabel: k));
+  /// Built row contexts by row key, so reveal/scrollToSeq can bring a row into view without a
+  /// GlobalKey (and its global registry) for every item.
+  final Map<String, BuildContext> _rowContexts = {};
 
   static String keyOf(TimelineEntry e) => switch (e) {
     MessageEntry(:final message) => 'm${message.seq}',
@@ -79,8 +82,8 @@ class ChatMessageListState extends State<ChatMessageList> {
 
   void _seek(String k, int tries, double alignment) {
     if (!mounted) return;
-    final ctx = _keys[k]?.currentContext;
-    if (ctx != null) {
+    final ctx = _rowContexts[k];
+    if (ctx != null && ctx.mounted) {
       Scrollable.ensureVisible(
         ctx,
         alignment: alignment,
@@ -110,6 +113,11 @@ class ChatMessageListState extends State<ChatMessageList> {
   @override
   Widget build(BuildContext context) {
     final entries = widget.entries;
+    // Keys map to their index in the reversed list, so inserting a message keeps existing rows
+    // (and their state) instead of rebuilding every visible row.
+    final indexByKey = <String, int>{
+      for (var i = 0; i < entries.length; i++) keyOf(entries[i]): entries.length - 1 - i,
+    };
     return LayoutBuilder(
       builder: (context, constraints) => ListView.builder(
         controller: widget.controller,
@@ -118,53 +126,103 @@ class ChatMessageListState extends State<ChatMessageList> {
           YapSpace.md,
           widget.topPadding + YapSpace.sm,
           YapSpace.md,
-          YapSpace.md,
+          YapSpace.md + widget.bottomPadding,
         ),
         itemCount: entries.length,
+        findChildIndexCallback: (key) {
+          if (key is! ValueKey<String>) return null;
+          return indexByKey[key.value];
+        },
         itemBuilder: (context, i) {
           final e = entries[entries.length - 1 - i];
-          final key = _keyFor(keyOf(e));
-          switch (e) {
-            case DayEntry(:final label):
-              return _DayChip(key: key, label: label);
-            case UnreadEntry(:final count):
-              return _UnreadDivider(key: key, count: count);
-            case SystemEntry(:final message):
-              return SystemLine(key: key, text: message.text);
-            case TyperEntry t:
-              return TyperRow(key: key, entry: t);
-            case FailedEntry f:
-              return FailedRow(
-                key: key,
+          final k = keyOf(e);
+          final Widget row = switch (e) {
+            DayEntry(:final label) => _DayChip(label: label),
+            UnreadEntry(:final count) => _UnreadDivider(count: count),
+            SystemEntry(:final message) => SystemLine(text: message.text),
+            TyperEntry t => TyperRow(entry: t),
+            FailedEntry f => FailedRow(
                 text: f.text,
                 onRetry: () => widget.onRetry(f),
-              );
-            case MessageEntry row:
-              final m = row.message;
-              final quoted = m.rp == null ? null : widget.replyTarget(m.rp!);
-              return MessageRow(
-                key: key,
+              ),
+            MessageEntry row => MessageRow(
                 app: widget.app,
                 conversation: widget.conversation,
                 entry: row,
                 columnWidth: constraints.maxWidth,
-                highlighted: widget.highlightSeq == m.seq,
-                replyTo: quoted,
-                animate: widget.crossfadeSeqs.contains(m.seq)
+                highlighted: widget.highlightSeq == row.message.seq,
+                replyTo: row.message.rp == null
+                    ? null
+                    : widget.replyTarget(row.message.rp!),
+                animate: widget.crossfadeSeqs.contains(row.message.seq)
                     ? EnterMotion.crossfade
-                    : widget.enterSeqs.contains(m.seq)
+                    : widget.enterSeqs.contains(row.message.seq)
                     ? EnterMotion.spring
                     : EnterMotion.none,
-              );
-          }
+              ),
+          };
+          return _RowAnchor(
+            key: ValueKey(k),
+            anchorKey: k,
+            registry: _rowContexts,
+            // Each row repaints on its own when a new message or typing preview changes it.
+            child: RepaintBoundary(child: row),
+          );
         },
       ),
     );
   }
 }
 
+/// Registers the built row's context for [ChatMessageListState.reveal], without a GlobalKey.
+class _RowAnchor extends StatefulWidget {
+  const _RowAnchor({
+    super.key,
+    required this.anchorKey,
+    required this.registry,
+    required this.child,
+  });
+
+  final String anchorKey;
+  final Map<String, BuildContext> registry;
+  final Widget child;
+
+  @override
+  State<_RowAnchor> createState() => _RowAnchorState();
+}
+
+class _RowAnchorState extends State<_RowAnchor> {
+  @override
+  void initState() {
+    super.initState();
+    widget.registry[widget.anchorKey] = context;
+  }
+
+  @override
+  void didUpdateWidget(_RowAnchor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.anchorKey != widget.anchorKey) {
+      if (oldWidget.registry[oldWidget.anchorKey] == context) {
+        oldWidget.registry.remove(oldWidget.anchorKey);
+      }
+      widget.registry[widget.anchorKey] = context;
+    }
+  }
+
+  @override
+  void dispose() {
+    if (widget.registry[widget.anchorKey] == context) {
+      widget.registry.remove(widget.anchorKey);
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 class _DayChip extends StatelessWidget {
-  const _DayChip({super.key, required this.label});
+  const _DayChip({required this.label});
   final String label;
 
   @override
@@ -196,7 +254,7 @@ class _DayChip extends StatelessWidget {
 }
 
 class _UnreadDivider extends StatelessWidget {
-  const _UnreadDivider({super.key, required this.count});
+  const _UnreadDivider({required this.count});
   final int count;
 
   @override

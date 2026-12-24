@@ -50,9 +50,12 @@ class _VoiceComposerState extends State<VoiceComposer> {
   int? _pointer;
   Offset? _origin;
   bool _locked = false;
+  bool _cancelPending = false;
   bool _stopAfterStart = false;
   bool _cancelAfterStart = false;
+  bool _keyboardStart = false;
   bool _previewPlaying = false;
+  final _stopFocus = FocusNode(debugLabel: 'Voice stop');
   final _levels = <double>[];
 
   void _toast(String text) {
@@ -71,45 +74,87 @@ class _VoiceComposerState extends State<VoiceComposer> {
     }
     _pointer = event.pointer;
     _origin = event.position;
-    _hold = Timer(_holdDelay, () => _start(locked: false));
+    _hold?.cancel();
+    _hold = Timer(_holdDelay, () {
+      _hold = null;
+      unawaited(_start(locked: false));
+    });
   }
 
   void _pointerMove(PointerMoveEvent event) {
     if (event.pointer != _pointer || _origin == null || _locked) return;
+    if (_state == _Recording.idle ||
+        _state == _Recording.stopping ||
+        _state == _Recording.review ||
+        _state == _Recording.sending) {
+      return;
+    }
     final movement = event.position - _origin!;
-    if (movement.dx < -_slideDistance) {
-      _hold?.cancel();
-      _pointer = null;
-      if (_state == _Recording.starting) {
-        _cancelAfterStart = true;
-      } else if (_state == _Recording.recording) {
-        unawaited(_finish(cancel: true));
-      }
-    } else if (movement.dy < -_slideDistance && _state != _Recording.idle) {
+    final cancel = movement.dx < -_slideDistance;
+    if (movement.dy < -_slideDistance && !cancel) {
+      _cancelPending = false;
       setState(() => _locked = true);
       Haptics.tick();
+      return;
+    }
+    if (cancel != _cancelPending) {
+      setState(() => _cancelPending = cancel);
     }
   }
 
   void _pointerUp(PointerEvent event) {
     if (event.pointer != _pointer) return;
+    final cancelPending = _cancelPending;
     _pointer = null;
+    _origin = null;
     _hold?.cancel();
-    if (_locked || _state == _Recording.idle) return;
-    final cancel = event is PointerCancelEvent;
+    _hold = null;
+    if (_locked) return;
+    if (_state == _Recording.idle) {
+      if (cancelPending && mounted) {
+        setState(() => _cancelPending = false);
+      }
+      return;
+    }
+    final cancelled = event is PointerCancelEvent || cancelPending;
+    if (_cancelPending && mounted) {
+      setState(() => _cancelPending = false);
+    } else {
+      _cancelPending = false;
+    }
     if (_state == _Recording.starting) {
-      _stopAfterStart = !cancel;
-      _cancelAfterStart = cancel;
-    } else if (_state == _Recording.recording) {
-      unawaited(_finish(cancel: cancel, send: !cancel));
+      _stopAfterStart = !cancelled;
+      _cancelAfterStart = cancelled;
+    } else if (_state == _Recording.recording ||
+        _state == _Recording.paused) {
+      unawaited(_finish(cancel: cancelled, send: !cancelled));
+    }
+  }
+
+  /// Enter, Space or a screen reader action. The mic starts hands-free and stops
+  /// into review, where Send is shown.
+  void _toggleHandsFree() {
+    if (!widget.enabled) return;
+    if (_state == _Recording.idle) {
+      _keyboardStart = true;
+      unawaited(_start(locked: true));
+    } else if (_state == _Recording.starting) {
+      _cancelAfterStart = false;
+      _stopAfterStart = true;
+    } else if (_state == _Recording.recording ||
+        _state == _Recording.paused) {
+      unawaited(_finish());
     }
   }
 
   Future<void> _start({required bool locked}) async {
     if (!widget.enabled || _state != _Recording.idle) return;
+    final keyboardStart = _keyboardStart;
+    _keyboardStart = false;
     final recorder = widget.recorderFactory();
     _recorder = recorder;
     _locked = locked;
+    _cancelPending = false;
     _stopAfterStart = false;
     _cancelAfterStart = false;
     _levels.clear();
@@ -117,6 +162,7 @@ class _VoiceComposerState extends State<VoiceComposer> {
     try {
       await recorder.start();
       if (!mounted) {
+        if (_recorder == recorder) _recorder = null;
         await recorder.dispose();
         return;
       }
@@ -126,6 +172,16 @@ class _VoiceComposerState extends State<VoiceComposer> {
       }
       setState(() => _state = _Recording.recording);
       Haptics.tick();
+      if (keyboardStart && _locked) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted &&
+              _locked &&
+              (_state == _Recording.recording ||
+                  _state == _Recording.paused)) {
+            _stopFocus.requestFocus();
+          }
+        });
+      }
       _levelsSub = recorder.levels.listen((level) {
         if (!mounted || _state != _Recording.recording) return;
         setState(() {
@@ -148,8 +204,13 @@ class _VoiceComposerState extends State<VoiceComposer> {
     } catch (error) {
       unawaited(recorder.dispose().catchError((Object _) {}));
       _recorder = null;
+      _keyboardStart = false;
       if (mounted) {
-        setState(() => _state = _Recording.idle);
+        setState(() {
+          _state = _Recording.idle;
+          _locked = false;
+          _cancelPending = false;
+        });
         _toast(error is VoiceError ? error.message : VoiceStrings.recordFailed);
       }
     }
@@ -158,9 +219,18 @@ class _VoiceComposerState extends State<VoiceComposer> {
   Future<void> _finish({bool cancel = false, bool send = false}) async {
     final recorder = _recorder;
     if (recorder == null || _state == _Recording.stopping) return;
-    if (mounted) setState(() => _state = _Recording.stopping);
+    if (mounted) {
+      setState(() {
+        _state = _Recording.stopping;
+        _cancelPending = false;
+      });
+    } else {
+      _cancelPending = false;
+    }
     _clock?.cancel();
+    _clock = null;
     _limit?.cancel();
+    _limit = null;
     unawaited(_levelsSub?.cancel());
     _levelsSub = null;
     try {
@@ -173,7 +243,12 @@ class _VoiceComposerState extends State<VoiceComposer> {
           clip.durationMs < minVoiceMs ||
           clip.bytes.isEmpty ||
           clip.bytes.length > maxVoiceBytes) {
-        setState(() => _state = _Recording.idle);
+        setState(() {
+          _state = _Recording.idle;
+          _clip = null;
+          _locked = false;
+          _cancelPending = false;
+        });
         if (!cancel) {
           _toast(
             clip != null && clip.bytes.length > maxVoiceBytes
@@ -186,13 +261,20 @@ class _VoiceComposerState extends State<VoiceComposer> {
       setState(() {
         _clip = clip;
         _state = _Recording.review;
+        _locked = false;
+        _cancelPending = false;
       });
       if (send) await _send();
     } catch (_) {
       unawaited(recorder.dispose().catchError((Object _) {}));
       _recorder = null;
       if (mounted) {
-        setState(() => _state = _Recording.idle);
+        setState(() {
+          _state = _Recording.idle;
+          _clip = null;
+          _locked = false;
+          _cancelPending = false;
+        });
         _toast(VoiceStrings.recordFailed);
       }
     }
@@ -201,15 +283,31 @@ class _VoiceComposerState extends State<VoiceComposer> {
   Future<void> _pauseOrResume() async {
     final recorder = _recorder;
     if (recorder == null) return;
+    final resuming = _state == _Recording.paused;
+    if (!resuming && _state != _Recording.recording) return;
     try {
-      if (_state == _Recording.paused) {
+      if (resuming) {
         await recorder.resume();
-        if (mounted) setState(() => _state = _Recording.recording);
-      } else if (_state == _Recording.recording) {
+        if (!mounted || _recorder != recorder || _state != _Recording.paused) {
+          return;
+        }
+        setState(() => _state = _Recording.recording);
+      } else {
         await recorder.pause();
-        if (mounted) setState(() => _state = _Recording.paused);
+        if (!mounted ||
+            _recorder != recorder ||
+            _state != _Recording.recording) {
+          return;
+        }
+        setState(() => _state = _Recording.paused);
       }
     } catch (_) {
+      // A stop, discard or dispose may have taken the recorder while pausing.
+      if (!mounted ||
+          _recorder != recorder ||
+          (_state != _Recording.recording && _state != _Recording.paused)) {
+        return;
+      }
       _toast(VoiceStrings.recordFailed);
       await _finish(cancel: true);
     }
@@ -264,6 +362,8 @@ class _VoiceComposerState extends State<VoiceComposer> {
       setState(() {
         _clip = null;
         _state = _Recording.idle;
+        _locked = false;
+        _cancelPending = false;
       });
     }
   }
@@ -271,7 +371,10 @@ class _VoiceComposerState extends State<VoiceComposer> {
   Future<void> _send() async {
     final clip = _clip;
     if (clip == null || _state != _Recording.review || !widget.enabled) return;
-    setState(() => _state = _Recording.sending);
+    setState(() {
+      _state = _Recording.sending;
+      _cancelPending = false;
+    });
     await _clearPreview();
     try {
       await widget.onSend(clip);
@@ -279,11 +382,16 @@ class _VoiceComposerState extends State<VoiceComposer> {
         setState(() {
           _clip = null;
           _state = _Recording.idle;
+          _locked = false;
+          _cancelPending = false;
         });
       }
     } catch (error) {
       if (mounted) {
-        setState(() => _state = _Recording.review);
+        setState(() {
+          _state = _Recording.review;
+          _cancelPending = false;
+        });
         _toast(error is ApiException ? error.message : VoiceStrings.sendFailed);
       }
     }
@@ -294,6 +402,11 @@ class _VoiceComposerState extends State<VoiceComposer> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.enabled && !widget.enabled) {
       _hold?.cancel();
+      _hold = null;
+      _pointer = null;
+      _origin = null;
+      _keyboardStart = false;
+      _cancelPending = false;
       if (_state == _Recording.starting) {
         _cancelAfterStart = true;
       } else if (_state == _Recording.recording ||
@@ -308,10 +421,17 @@ class _VoiceComposerState extends State<VoiceComposer> {
     _hold?.cancel();
     _clock?.cancel();
     _limit?.cancel();
+    _stopFocus.dispose();
     unawaited(_levelsSub?.cancel());
     unawaited(_clearPreview());
-    // A permission request can still be pending. _start disposes it once it resolves.
-    if (_state != _Recording.starting) unawaited(_recorder?.dispose().catchError((Object _) {}));
+    // A pending start or finish owns the recorder and disposes it when it resolves.
+    if (_state != _Recording.starting && _state != _Recording.stopping) {
+      final recorder = _recorder;
+      _recorder = null;
+      if (recorder != null) {
+        unawaited(recorder.dispose().catchError((Object _) {}));
+      }
+    }
     super.dispose();
   }
 
@@ -321,16 +441,17 @@ class _VoiceComposerState extends State<VoiceComposer> {
     final recording = _state == _Recording.recording;
     final paused = _state == _Recording.paused;
     final review = _state == _Recording.review;
+    final cancelPending = _cancelPending && !_locked && !review;
     final clip = _clip;
     final elapsed = clip == null
         ? _recorder?.elapsed ?? Duration.zero
         : Duration(milliseconds: clip.durationMs);
     final microphone = Listener(
+      behavior: HitTestBehavior.opaque,
       onPointerDown: _pointerDown,
-      child: IconButton(
-        tooltip: VoiceStrings.record,
-        onPressed: widget.enabled ? () => _start(locked: true) : null,
-        icon: const Icon(Icons.mic_none_rounded),
+      child: _MicButton(
+        enabled: widget.enabled,
+        onActivate: _toggleHandsFree,
       ),
     );
     final Widget body;
@@ -368,8 +489,13 @@ class _VoiceComposerState extends State<VoiceComposer> {
       body = Container(
         padding: const EdgeInsets.all(YapSpace.sm),
         decoration: BoxDecoration(
-          color: colors.surfaceRaised,
+          color: cancelPending
+              ? colors.danger.withValues(alpha: 0.12)
+              : colors.surfaceRaised,
           borderRadius: BorderRadius.circular(YapRadius.lg),
+          border: Border.all(
+            color: cancelPending ? colors.danger : colors.divider,
+          ),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -378,23 +504,34 @@ class _VoiceComposerState extends State<VoiceComposer> {
               children: [
                 LiveGlow(
                   active: recording,
+                  color: cancelPending ? colors.danger : null,
                   child: Icon(
-                    review ? Icons.graphic_eq : Icons.mic,
-                    color: recording ? colors.danger : colors.accent,
+                    cancelPending
+                        ? Icons.delete_outline
+                        : review
+                        ? Icons.graphic_eq
+                        : Icons.mic,
+                    color: cancelPending || recording
+                        ? colors.danger
+                        : colors.accent,
                   ),
                 ),
                 const SizedBox(width: YapSpace.sm),
                 Expanded(
-                  child: VoiceWaveform(
-                    levels: clip == null
-                        ? [
-                            ...List<double>.filled(64 - _levels.length, 0),
-                            ..._levels,
-                          ]
-                        : clip.peaks.map((p) => p / 255).toList(),
-                    color: colors.textMuted,
-                    playedColor: colors.accent,
-                    progress: 1,
+                  child: RepaintBoundary(
+                    child: VoiceWaveform(
+                      levels: clip == null
+                          ? [
+                              ...List<double>.filled(64 - _levels.length, 0),
+                              ..._levels,
+                            ]
+                          : clip.peaks.map((p) => p / 255).toList(),
+                      color: cancelPending ? colors.danger : colors.textMuted,
+                      playedColor: cancelPending
+                          ? colors.danger
+                          : colors.accent,
+                      progress: 1,
+                    ),
                   ),
                 ),
                 const SizedBox(width: YapSpace.sm),
@@ -407,10 +544,18 @@ class _VoiceComposerState extends State<VoiceComposer> {
             if (!_locked && !review)
               Padding(
                 padding: const EdgeInsets.all(YapSpace.xs),
-                child: Text(
-                  VoiceStrings.slideHelp,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.labelMedium,
+                child: Semantics(
+                  liveRegion: cancelPending,
+                  child: Text(
+                    cancelPending
+                        ? VoiceStrings.releaseToCancel
+                        : VoiceStrings.slideHelp,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: cancelPending ? colors.danger : null,
+                      fontWeight: cancelPending ? FontWeight.w600 : null,
+                    ),
+                  ),
                 ),
               )
             else
@@ -442,6 +587,7 @@ class _VoiceComposerState extends State<VoiceComposer> {
                     )
                   else
                     IconButton(
+                      focusNode: _stopFocus,
                       tooltip: VoiceStrings.stop,
                       icon: const Icon(Icons.stop_circle_outlined),
                       onPressed: () => _finish(),
@@ -466,6 +612,81 @@ class _VoiceComposerState extends State<VoiceComposer> {
       onPointerUp: _pointerUp,
       onPointerCancel: _pointerUp,
       child: body,
+    );
+  }
+}
+
+/// The composer's mic. Holding it is handled by the parent's pointer listeners; this
+/// widget adds the keyboard and screen-reader toggle, the tooltip and the focus ring.
+class _MicButton extends StatefulWidget {
+  const _MicButton({required this.enabled, required this.onActivate});
+  final bool enabled;
+  final VoidCallback onActivate;
+
+  @override
+  State<_MicButton> createState() => _MicButtonState();
+}
+
+class _MicButtonState extends State<_MicButton> {
+  bool _focusHighlight = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.yap;
+    final enabled = widget.enabled;
+    final visual = SizedBox(
+      width: YapSpace.tapTarget,
+      height: YapSpace.tapTarget,
+      child: Center(
+        child: Container(
+          width: YapSpace.tapTarget - YapSpace.sm,
+          height: YapSpace.tapTarget - YapSpace.sm,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: colors.surfaceRaised,
+            border: _focusHighlight
+                ? Border.all(color: colors.accent, width: 2)
+                : null,
+          ),
+          child: Icon(
+            Icons.mic_none_rounded,
+            color: enabled ? colors.text : colors.textMuted,
+            size: 22,
+          ),
+        ),
+      ),
+    );
+    return FocusableActionDetector(
+      enabled: enabled,
+      onShowFocusHighlight: (show) {
+        if (_focusHighlight != show) {
+          setState(() => _focusHighlight = show);
+        }
+      },
+      actions: <Type, Action<Intent>>{
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            if (enabled) widget.onActivate();
+            return null;
+          },
+        ),
+      },
+      child: Semantics(
+        container: true,
+        explicitChildNodes: true,
+        button: true,
+        enabled: enabled,
+        label: VoiceStrings.record,
+        onTap: enabled ? widget.onActivate : null,
+        // The inner node gives the pointer a non-tappable target so Flutter web
+        // forwards mouse and touch holds as pointer events instead of turning a
+        // quick click into a semantics tap. Screen readers still click the
+        // labelled button above it.
+        child: Tooltip(
+          message: VoiceStrings.record,
+          child: Semantics(container: true, child: visual),
+        ),
+      ),
     );
   }
 }

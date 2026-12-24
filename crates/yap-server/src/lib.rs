@@ -159,6 +159,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/push/muted", axum::routing::put(push::put_muted))
         .route("/api/v1/calls/config", get(calls::config))
         .route("/api/v1/conversations/{id}/call", post(calls::start_call))
+        .route(
+            "/api/v1/conversations/{id}/call/active",
+            get(calls::active_call),
+        )
         // Signalling for the SFU, on this origin. `/rtc/v1` is what the v1 SDK tries first.
         .route("/rtc", get(calls::rtc))
         .route("/rtc/validate", get(calls::rtc_validate))

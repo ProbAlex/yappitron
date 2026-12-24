@@ -5,7 +5,7 @@ part of 'app_state.dart';
 
 extension YapAppVoice on YapApp {
   /// Send a recording as a voice message. The bytes are sealed and uploaded like any other
-  /// attachment, and the message carries the duration and peaks (docs/V3_PLAN.md 10.2). Limits are
+  /// attachment, and the message carries the duration and peaks (docs/CORE_API.md). Limits are
   /// checked before anything goes to the server.
   Future<void> sendVoice(Conversation c, VoiceClip clip) async {
     if (clip.durationMs < minVoiceMs) {

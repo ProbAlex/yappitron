@@ -488,6 +488,15 @@ class ApiClient {
     return (token: j['token'] as String, url: j['url'] as String);
   }
 
+  /// The call id of the active call in [conversationId], or null when the SFU answered and no
+  /// call is active. A 502 means the gateway could not check with the SFU; callers must not treat
+  /// that as "no call".
+  Future<String?> callActive(String conversationId) async {
+    final j = await _send('GET', '/api/v1/conversations/$conversationId/call/active');
+    final id = j['call_id'];
+    return id is String && id.isNotEmpty ? id : null;
+  }
+
   /// [notify]: the server may push to the other people's devices. Only ordinary messages set it.
   Future<int> postMessage(String id, int kind, Uint8List data, {bool notify = false}) async =>
       (await _send('POST', '/api/v1/conversations/$id/messages', {

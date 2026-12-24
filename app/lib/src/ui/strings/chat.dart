@@ -22,17 +22,16 @@ abstract final class ChatStrings {
       '$peer wants to chat. They cannot see when you read this, and live typing stays off until you accept.';
   static const decline = 'Decline';
   static const accept = 'Accept';
-  static const tooManyPastedImages = 'Paste up to 10 photos at once.';
   static const pastedImageTooLarge = 'That photo is too large (100 MB maximum).';
+  static const tooManyAttachments = 'You can send up to 10 files at once.';
+  static const fileTooLarge = 'That file is too large (100 MB maximum).';
+  static const couldNotAttach = 'Could not add that file.';
+  static const couldNotSend = 'Could not send the message.';
   static const couldNotSendFile = 'Could not send the file';
   static const chatMenuTooltip = 'Chat menu';
 
-  // ----- the dialog that asks before files go out -----
-  static String sendTo(String peer) => 'Send to $peer';
-  static String moreFiles(int n) => 'and $n more';
-  static const captionLabel = 'Caption (optional)';
+  // ----- shared dialog buttons -----
   static const cancel = 'Cancel';
-  static const send = 'Send';
 
   // ----- composer -----
   static const readOnlyHint = 'Read-only';

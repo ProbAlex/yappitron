@@ -15,6 +15,7 @@ import 'chat/chat_header.dart';
 import 'chat/chat_timeline.dart';
 import 'chat/composer.dart';
 import 'chat/message_list.dart';
+import 'chat/pinned_messages_sheet.dart';
 import 'chat/voice_playback.dart';
 import 'groups/group_chrome.dart';
 import 'home/chat_actions_ui.dart';
@@ -91,6 +92,7 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
   int _seqWhenLeft = 0;
 
   double _headerHeight = 0;
+  bool _measuringHeader = false;
 
   @override
   void initState() {
@@ -103,7 +105,11 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
       _firstUnread = firstUnreadSeq(visible, c.unread);
       _openMaxSeq = c.messages.isEmpty ? 0 : c.messages.last.seq;
       _seenSeqs.addAll(c.messages.map((m) => m.seq));
-      app.markRead(c);
+      // Marking read notifies the app. On the wide two-pane layout this screen is built inside
+      // the home screen's build, so wait for the frame instead of notifying mid-build.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && c.unread > 0) app.markRead(c);
+      });
     }
     _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -256,7 +262,10 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
   String _dayLabel(DateTime day) => dayLabelFor(day, DateTime.now());
 
   void _measureHeader() {
+    if (_measuringHeader) return;
+    _measuringHeader = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _measuringHeader = false;
       final h = _headerKey.currentContext?.size?.height;
       if (!mounted || h == null || h == _headerHeight) return;
       setState(() => _headerHeight = h);
@@ -334,6 +343,10 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
     final hasRows = entries.isNotEmpty;
     // The server says there are messages but none are held here yet: the history is loading.
     final loading = !hasRows && c.lastSeq > 0;
+    final pins = app.pinnedMessages(c.id);
+    // Wait for the measured header before drawing the bar, so it is never placed at an
+    // unmeasured top for a frame, and the list padding includes the bar exactly when it shows.
+    final showPins = pins.isNotEmpty && _headerHeight > 0;
     _measureHeader();
 
     final messages = loading
@@ -346,12 +359,14 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
             conversation: c,
             controller: _scroll,
             entries: entries,
-            topPadding: _headerHeight,
+            topPadding: _headerHeight + (showPins ? kPinnedBarHeight : 0),
             highlightSeq: _highlightSeq,
             enterSeqs: enter,
             crossfadeSeqs: solidified,
             replyTarget: (seq) => c.messageAt(seq),
             onRetry: (f) => _retry(c, f),
+            // Keep the newest bubble clear of the Sent / Undo pill while it is up.
+            bottomPadding: _undoSeq != null ? YapSpace.tapTarget + YapSpace.sm : 0,
           );
 
     // Count of messages that came in below the view since the person scrolled up.
@@ -371,26 +386,48 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
             Expanded(
               child: Stack(
                 children: [
-                  Positioned.fill(child: messages),
+                  Positioned.fill(child: RepaintBoundary(child: messages)),
                   Positioned(
                     top: 0,
                     left: 0,
                     right: 0,
-                    child: KeyedSubtree(
-                      key: _headerKey,
-                      child: ChatHeader(
-                        app: app,
-                        conversation: c,
-                        embedded: widget.embedded,
-                        typers: typers,
+                    child: RepaintBoundary(
+                      child: KeyedSubtree(
+                        key: _headerKey,
+                        child: ChatHeader(
+                          app: app,
+                          conversation: c,
+                          embedded: widget.embedded,
+                          typers: typers,
+                        ),
                       ),
                     ),
                   ),
+                  if (showPins)
+                    Positioned(
+                      top: _headerHeight,
+                      left: 0,
+                      right: 0,
+                      child: RepaintBoundary(
+                        child: PinnedMessagesBar(
+                          app: app,
+                          conversation: c,
+                          messages: pins,
+                        ),
+                      ),
+                    ),
                   Positioned(
                     right: YapSpace.lg,
                     bottom: YapSpace.md,
                     child: _JumpButton(visible: _showJump, unread: away, onPressed: _jumpToLatest),
                   ),
+                  if (_undoSeq != null)
+                    Positioned(
+                      left: YapSpace.md,
+                      right: YapSpace.md,
+                      bottom: 0,
+                      child: UndoPill(onUndo: () => _undo(c)),
+                    ),
                 ],
               ),
             ),
@@ -410,7 +447,11 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
                   ? const GroupRemovedBanner()
                   : StaleBar(app: app, conversation: c),
             if (c.state == ConversationState.declined) const NoticeBar(text: ChatStrings.declinedBanner),
-            if (app.busy.contains(c.id)) const LinearProgressIndicator(),
+            // Fixed-height slot so the busy bar appearing never moves the composer.
+            SizedBox(
+              height: 4,
+              child: app.busy.contains(c.id) ? const LinearProgressIndicator(minHeight: 4) : null,
+            ),
             ValueListenableBuilder<PendingPreview?>(
               valueListenable: app.pendingPreview,
               builder: (context, pending, _) => pending == null
@@ -420,11 +461,6 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
                       child: PreviewBuildingChip(pending: pending),
                     ),
             ),
-            if (_undoSeq != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(YapSpace.md, 0, YapSpace.md, 0),
-                child: UndoPill(onUndo: () => _undo(c)),
-              ),
             ChatComposer(
               app: app,
               conversation: c,

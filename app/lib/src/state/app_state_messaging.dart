@@ -133,7 +133,7 @@ extension YapAppMessaging on YapApp {
   }
 
   /// Encrypt and post one message and do the local bookkeeping. [ctl] makes it a control message
-  /// (see docs/V2_PLAN.md): `rcpt`, `meta`, `timer` change state on every device and are not
+  /// (see docs/CORE_API.md): `rcpt`, `meta`, `timer` change state on every device and are not
   /// shown; `sys` is a line shown in the chat ("ana added bo").
   Future<ChatMessage> _send(
     Conversation c, {

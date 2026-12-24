@@ -7,10 +7,12 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yappitron/src/api/api_client.dart';
 import 'package:yappitron/src/core/backend.dart';
 import 'package:yappitron/src/core/yap_core.dart';
 import 'package:yappitron/src/data/local_store.dart';
 import 'package:yappitron/src/state/app_state.dart';
+import 'package:yappitron/src/state/ids.dart';
 import 'package:yappitron/src/state/models.dart';
 import 'package:yappitron/src/ui/chat/chat_controller.dart';
 import 'package:yappitron/src/ui/chat/chat_banners.dart';
@@ -483,7 +485,7 @@ void main() {
     sem.dispose();
   });
 
-  testWidgets('Enter sends, and the field clears', (tester) async {
+  testWidgets('Enter keeps the text with a plain error when the send fails', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     final controller = TextEditingController(text: 'hi there');
@@ -498,8 +500,69 @@ void main() {
       offset: controller.text.length,
     );
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
+    expect(controller.text, 'hi there');
+    expect(find.text(ChatStrings.couldNotSend), findsOneWidget);
+    sem.dispose();
+  });
+
+  testWidgets('Enter sends, clears the field, and keeps focus', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final me = _core.deviceNew('enter/me');
+    final bob = _core.deviceNew('enter/bob');
+    addTearDown(() {
+      _core.deviceFree(me);
+      _core.deviceFree(bob);
+    });
+    final convId = newUuid();
+    final gid = uuidBytes(convId);
+    _core.convCreate(me, gid);
+    final added = _core.convAddMembers(me, gid, [_core.keyPackage(bob)]);
+    _core.convJoin(bob, added.welcome);
+    final api = _SendApi();
+    final app = YapApp(
+      core: _core,
+      store: MemoryStore(),
+      serverUrl: 'http://127.0.0.1:9',
+    )..api = api;
+    app.debugSetDevice(me);
+    await app.debugActAs('me');
+    final c = Conversation(
+      id: convId,
+      peer: 'bob',
+      state: ConversationState.joined,
+    );
+    app.debugAddConversation(c);
+    final controller = TextEditingController(text: 'hi there');
+    final focus = FocusNode();
+    addTearDown(controller.dispose);
+    addTearDown(focus.dispose);
+    final sem = await _show(
+      tester,
+      phone,
+      Scaffold(
+        body: _ComposerHarness(
+          app: app,
+          conversation: c,
+          controller: controller,
+          focus: focus,
+        ),
+      ),
+    );
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    controller.selection = TextSelection.collapsed(
+      offset: controller.text.length,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(api.posts, [convId]);
     expect(controller.text, isEmpty);
+    expect(focus.hasFocus, isTrue);
+    expect(find.text(ChatStrings.couldNotSend), findsNothing);
     sem.dispose();
   });
 
@@ -713,20 +776,47 @@ void main() {
   });
 }
 
+class _SendApi implements ApiClient {
+  int _seq = 0;
+  final posts = <String>[];
+
+  @override
+  Future<int> postMessage(String id, int kind, Uint8List data, {bool notify = false}) async {
+    posts.add(id);
+    return ++_seq;
+  }
+
+  @override
+  Future<void> deleteBlob(String id) async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _ComposerHarness extends StatelessWidget {
-  const _ComposerHarness({this.replyTo, this.editing, this.controller});
+  const _ComposerHarness({
+    this.replyTo,
+    this.editing,
+    this.controller,
+    this.app,
+    this.conversation,
+    this.focus,
+  });
   final ChatMessage? replyTo;
   final ChatMessage? editing;
   final TextEditingController? controller;
+  final YapApp? app;
+  final Conversation? conversation;
+  final FocusNode? focus;
 
   @override
   Widget build(BuildContext context) {
-    final c = _chat(messages: const []);
+    final c = conversation ?? _chat(messages: const []);
     return ChatComposer(
-      app: _bareApp(),
+      app: app ?? _bareApp(),
       conversation: c,
       controller: controller ?? TextEditingController(),
-      focus: FocusNode(),
+      focus: focus ?? FocusNode(),
       enabled: true,
       hint: 'Message bob',
       replyTo: replyTo,

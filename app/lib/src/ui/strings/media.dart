@@ -75,7 +75,7 @@ abstract final class MediaStrings {
   static const attachFile = 'File';
   static const attachCamera = 'Camera';
   static const removeAttachment = 'Remove';
-  static const chooseAtLeastOne = 'Choose at least one file to send.';
+  static String removeAttachmentNamed(String name) => 'Remove $name';
 
   // Files
   static String fileLabel(String name, String size) => 'File $name, $size. Save';

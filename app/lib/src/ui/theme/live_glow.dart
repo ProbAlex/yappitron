@@ -89,8 +89,10 @@ class _LiveGlowState extends State<LiveGlow>
             boxShadow: [
               BoxShadow(
                 color: color.withValues(alpha: 0.16 + 0.20 * t),
-                blurRadius: widget.spread * (0.7 + 0.3 * t),
-                spreadRadius: 1 + 2 * t,
+                // Static mid-strength geometry: only the shadow opacity animates, so the blur is
+                // not re-rasterized every frame.
+                blurRadius: widget.spread * 0.85,
+                spreadRadius: 2,
               ),
             ],
           ),

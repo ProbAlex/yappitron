@@ -44,13 +44,23 @@ type Upstream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 pub const MAX_PARTICIPANTS: u32 = 10;
 /// Access tokens one account may request per hour.
 const TOKENS_PER_HOUR: u32 = 60;
+/// Active-call lookups one account may make per hour.
+const ACTIVE_PER_HOUR: u32 = 120;
 const TOKEN_TTL_SECS: u64 = 600;
+/// Short-lived token granting only room listing for the single `ListRooms` call.
+const LIST_ROOMS_TOKEN_TTL_SECS: u64 = 60;
 const CALL_ID_MIN: usize = 16;
 const CALL_ID_MAX: usize = 32;
 /// Largest WebSocket message or frame relayed in either direction.
 const MAX_RELAY_BYTES: usize = 1024 * 1024;
 /// Largest validate response the gateway will pass on.
 const MAX_VALIDATE_BYTES: usize = 64 * 1024;
+/// Largest room-list response accepted from the SFU.
+const MAX_LIST_ROOMS_BYTES: usize = 4 * 1024 * 1024;
+/// Version prefix of room metadata that maps an SFU room back to one call.
+const ROOM_METADATA_VERSION: &str = "v1";
+/// Domain separation for the conversation tag in room metadata.
+const ROOM_TAG_DOMAIN: &[u8] = b"yappitron call room tag v1";
 
 /// Runtime state for calls: the SFU credentials and where to reach it.
 pub struct Calls {
@@ -84,15 +94,30 @@ impl Calls {
         }
     }
 
-    /// An HS256 LiveKit access token for one room and one identity.
-    fn token(&self, room: &str, identity: &str) -> String {
-        let now = SystemTime::now()
+    fn now_secs() -> u64 {
+        SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
-            .unwrap_or(0);
+            .unwrap_or(0)
+    }
+
+    /// Sign an HS256 JWT with the LiveKit API secret.
+    fn sign(&self, payload: Value) -> String {
         let b64 = |v: Value| B64.encode(v.to_string());
         let header = b64(json!({ "alg": "HS256", "typ": "JWT" }));
-        let payload = b64(json!({
+        let payload = b64(payload);
+        let signing_input = format!("{header}.{payload}");
+        let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.secret).expect("any key length");
+        mac.update(signing_input.as_bytes());
+        let sig = B64.encode(mac.finalize().into_bytes());
+        format!("{signing_input}.{sig}")
+    }
+
+    /// An HS256 LiveKit access token for one room and one identity. `roomConfig` is applied by
+    /// the SFU when the first participant creates the room, tagging it with opaque metadata.
+    fn token(&self, room: &str, identity: &str, metadata: &str) -> String {
+        let now = Self::now_secs();
+        self.sign(json!({
             "iss": self.key,
             "sub": identity,
             "nbf": now.saturating_sub(10),
@@ -104,12 +129,51 @@ impl Calls {
                 "canSubscribe": true,
                 "canPublishData": false,
             },
-        }));
-        let signing_input = format!("{header}.{payload}");
+            "roomConfig": {
+                "name": room,
+                "metadata": metadata,
+            },
+        }))
+    }
+
+    /// A short-lived token that may only list rooms on the SFU.
+    fn list_rooms_token(&self) -> String {
+        let now = Self::now_secs();
+        self.sign(json!({
+            "iss": self.key,
+            "sub": "yap-server",
+            "nbf": now.saturating_sub(10),
+            "exp": now + LIST_ROOMS_TOKEN_TTL_SECS,
+            "video": {
+                "roomList": true,
+            },
+        }))
+    }
+
+    /// An opaque tag for one conversation: the first 128 bits of HMAC-SHA256 over a fixed domain
+    /// prefix plus the conversation UUID bytes, keyed by the LiveKit API secret, as 32 hex chars.
+    /// The SFU stores it in room metadata, which lets the gateway recognise a call after a
+    /// restart without ever putting the conversation id itself in a room name or metadata.
+    fn conversation_tag(&self, conversation: &[u8]) -> String {
         let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.secret).expect("any key length");
-        mac.update(signing_input.as_bytes());
-        let sig = B64.encode(mac.finalize().into_bytes());
-        format!("{signing_input}.{sig}")
+        mac.update(ROOM_TAG_DOMAIN);
+        mac.update(conversation);
+        let digest = mac.finalize().into_bytes();
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut out = String::with_capacity(32);
+        for b in &digest[..16] {
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+        out
+    }
+
+    /// Opaque room metadata for one call: `v1:<conversation_tag>:<call_id>`.
+    fn room_metadata(&self, conversation: &[u8], call_id: &str) -> String {
+        format!(
+            "{ROOM_METADATA_VERSION}:{}:{call_id}",
+            self.conversation_tag(conversation)
+        )
     }
 
     /// `base` with the given path and the caller's raw query string.
@@ -142,6 +206,36 @@ struct StartCall {
     call_id: String,
 }
 
+/// Decode a base64url call id of 16 to 32 bytes.
+fn decode_call_id(s: &str) -> Option<Vec<u8>> {
+    B64.decode(s.as_bytes())
+        .ok()
+        .filter(|b| (CALL_ID_MIN..=CALL_ID_MAX).contains(&b.len()))
+}
+
+/// Whether the account's device is a joined member of the conversation.
+async fn joined_member(
+    st: &AppState,
+    conversation: Uuid,
+    account: Uuid,
+    device: Uuid,
+) -> ApiResult<bool> {
+    // The device must be an MLS member of the conversation too: a joined account whose device was
+    // never added to the group cannot decrypt the call's keys.
+    let member: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM conversation_members m
+             JOIN device_cursors dc ON dc.conversation_id = m.conversation_id AND dc.device_id = $3
+             WHERE m.conversation_id = $1 AND m.account_id = $2 AND m.state = 'joined')",
+    )
+    .bind(conversation)
+    .bind(account)
+    .bind(device)
+    .fetch_one(&st.db)
+    .await?;
+    Ok(member)
+}
+
 /// `POST /api/v1/conversations/{id}/call`: a join token for one call. Every member who joins
 /// with the same `call_id` lands in the same room.
 pub async fn start_call(
@@ -161,28 +255,12 @@ pub async fn start_call(
     }
     let req: StartCall =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("expected {call_id}"))?;
-    let call_id = B64
-        .decode(req.call_id.as_bytes())
-        .ok()
-        .filter(|b| (CALL_ID_MIN..=CALL_ID_MAX).contains(&b.len()))
-        .ok_or(ApiError::BadRequest(
-            "call_id must be 16 to 32 bytes, base64url",
-        ))?;
+    let call_id = decode_call_id(&req.call_id).ok_or(ApiError::BadRequest(
+        "call_id must be 16 to 32 bytes, base64url",
+    ))?;
+    let call_id_text = B64.encode(&call_id);
 
-    // The device must be an MLS member of the conversation too: a joined account whose device was
-    // never added to the group cannot decrypt the call's keys.
-    let member: bool = sqlx::query_scalar(
-        "SELECT EXISTS (
-             SELECT 1 FROM conversation_members m
-             JOIN device_cursors dc ON dc.conversation_id = m.conversation_id AND dc.device_id = $3
-             WHERE m.conversation_id = $1 AND m.account_id = $2 AND m.state = 'joined')",
-    )
-    .bind(conversation)
-    .bind(me.account)
-    .bind(me.device)
-    .fetch_one(&st.db)
-    .await?;
-    if !member {
+    if !joined_member(&st, conversation, me.account, me.device).await? {
         return Err(ApiError::Forbidden(
             "only joined members can start or join a call",
         ));
@@ -194,15 +272,186 @@ pub async fn start_call(
     }
 
     let room = st.secrets.call_room(conversation.as_bytes(), &call_id);
+    let metadata = calls.room_metadata(conversation.as_bytes(), &call_id_text);
     let identity = me.device.to_string();
     Ok(axum::Json(json!({
-        "token": calls.token(&room, &identity),
+        "token": calls.token(&room, &identity, &metadata),
         "room": room,
         "identity": identity,
         // The SDK appends `/rtc/v1` (or `/rtc`) to this path itself, so the origin root is the
         // base. `/rtc` here would make it request `/rtc/rtc/v1`.
         "url": "/",
     })))
+}
+
+#[derive(Deserialize)]
+struct ListRoomsResponse {
+    #[serde(default)]
+    rooms: Option<Vec<LiveKitRoom>>,
+}
+
+#[derive(Deserialize)]
+struct LiveKitRoom {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    metadata: String,
+    #[serde(default, alias = "numParticipants")]
+    num_participants: Value,
+    #[serde(default, alias = "creationTime")]
+    creation_time: Value,
+}
+
+/// A protobuf-JSON integer, which LiveKit may send as a number or a string.
+fn json_u64(v: &Value) -> u64 {
+    match v {
+        Value::Number(n) => n.as_u64().unwrap_or(0),
+        Value::String(s) => s.parse().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// The call id from our room metadata, if it is for this conversation tag.
+fn call_id_from_metadata<'a>(metadata: &'a str, tag: &str) -> Option<&'a str> {
+    let mut parts = metadata.split(':');
+    if parts.next()? != ROOM_METADATA_VERSION {
+        return None;
+    }
+    if parts.next()? != tag {
+        return None;
+    }
+    let call_id = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    decode_call_id(call_id)?;
+    Some(call_id)
+}
+
+/// Among rooms tagged for this conversation, pick the active one. Rooms with no participants are
+/// ignored. The room with the most participants wins; ties go to the newest room, then to the
+/// lexicographically smallest room name so the choice is deterministic.
+fn active_call_id(rooms: &[LiveKitRoom], tag: &str) -> Option<String> {
+    let mut best: Option<(u64, u64, &str, &str)> = None;
+    for room in rooms {
+        let participants = json_u64(&room.num_participants);
+        if participants == 0 || room.name.is_empty() {
+            continue;
+        }
+        let Some(call_id) = call_id_from_metadata(&room.metadata, tag) else {
+            continue;
+        };
+        let created = json_u64(&room.creation_time);
+        let better = match best {
+            None => true,
+            Some((best_participants, best_created, best_name, _)) => {
+                participants > best_participants
+                    || (participants == best_participants
+                        && (created > best_created
+                            || (created == best_created && room.name.as_str() < best_name)))
+            }
+        };
+        if better {
+            best = Some((participants, created, &room.name, call_id));
+        }
+    }
+    best.map(|(_, _, _, call_id)| call_id.to_owned())
+}
+
+enum ActiveError {
+    Api(ApiError),
+    Unavailable,
+}
+
+impl From<ApiError> for ActiveError {
+    fn from(e: ApiError) -> Self {
+        Self::Api(e)
+    }
+}
+
+async fn list_active_call(calls: &Calls, tag: &str) -> Result<Option<String>, ActiveError> {
+    let url = Calls::at(
+        &calls.http_base,
+        "/twirp/livekit.RoomService/ListRooms",
+        None,
+    );
+    let resp = calls
+        .client
+        .post(url)
+        .header(
+            header::AUTHORIZATION,
+            format!("Bearer {}", calls.list_rooms_token()),
+        )
+        .header(header::CONTENT_TYPE, "application/json")
+        .body("{}")
+        .send()
+        .await
+        .map_err(|_| ActiveError::Unavailable)?;
+    if !resp.status().is_success() {
+        return Err(ActiveError::Unavailable);
+    }
+    let declared = resp
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    if declared.is_some_and(|len| len > MAX_LIST_ROOMS_BYTES as u64) {
+        return Err(ActiveError::Unavailable);
+    }
+    let mut body =
+        Vec::with_capacity(declared.unwrap_or(0).min(MAX_LIST_ROOMS_BYTES as u64) as usize);
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| ActiveError::Unavailable)?;
+        if body.len().saturating_add(chunk.len()) > MAX_LIST_ROOMS_BYTES {
+            return Err(ActiveError::Unavailable);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let list: ListRoomsResponse =
+        serde_json::from_slice(&body).map_err(|_| ActiveError::Unavailable)?;
+    Ok(active_call_id(&list.rooms.unwrap_or_default(), tag))
+}
+
+async fn find_active_call(
+    st: &AppState,
+    conversation: Uuid,
+    headers: &HeaderMap,
+) -> Result<Option<String>, ActiveError> {
+    let calls = st.calls.clone().ok_or_else(disabled)?;
+    let me = caller(st, headers).await?;
+    if !st.limiter.allow(
+        &format!("call_active:{}", me.account),
+        ACTIVE_PER_HOUR,
+        Duration::from_secs(3600),
+    ) {
+        return Err(ApiError::TooManyRequests.into());
+    }
+    if !joined_member(st, conversation, me.account, me.device).await? {
+        return Err(ApiError::Forbidden("only joined members can see an active call").into());
+    }
+    let tag = calls.conversation_tag(conversation.as_bytes());
+    list_active_call(&calls, &tag).await
+}
+
+/// `GET /api/v1/conversations/{id}/call/active`: discover the ongoing call for a conversation
+/// from the SFU's tagged rooms, so a client that missed the original ring can join it. Returns
+/// `{call_id: null}` only when the SFU answered and has no active room for this conversation.
+pub async fn active_call(
+    State(st): State<AppState>,
+    Path(conversation): Path<Uuid>,
+    headers: HeaderMap,
+) -> Response {
+    match find_active_call(&st, conversation, &headers).await {
+        Ok(Some(call_id)) => axum::Json(json!({ "call_id": call_id })).into_response(),
+        Ok(None) => axum::Json(json!({ "call_id": null })).into_response(),
+        Err(ActiveError::Api(e)) => e.into_response(),
+        Err(ActiveError::Unavailable) => (
+            StatusCode::BAD_GATEWAY,
+            axum::Json(json!({ "error": "calls service unavailable" })),
+        )
+            .into_response(),
+    }
 }
 
 /// `GET /rtc` and `/rtc/v1`: the SFU's WebSocket signalling, relayed to the same path upstream.

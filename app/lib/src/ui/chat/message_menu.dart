@@ -12,6 +12,7 @@ import '../receipts/seen_by.dart';
 import '../strings/chat.dart';
 import '../strings/media.dart';
 import '../strings/menu.dart';
+import '../strings/pins.dart';
 import '../widgets/action_menu.dart';
 import 'chat_controller.dart';
 
@@ -86,6 +87,14 @@ List<YapMenuEntry> messageMenu(
         onPick: (emoji) => actions.react(message, emoji),
       ),
       YapMenuAction(label: MenuStrings.reply, icon: Icons.reply, onTap: () => actions.startReply(message)),
+      if (message.ctl == null)
+        YapMenuAction(
+          label: message.pinned ? PinStrings.unpin : PinStrings.pin,
+          icon: message.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+          onTap: () => run(
+            () => app.setMessagePinned(conversation.id, message.seq, !message.pinned),
+          ),
+        ),
     ],
     if (text != null) ...[
       YapMenuAction(label: MenuStrings.copyText, icon: Icons.copy, onTap: () => copy(text)),

@@ -26,6 +26,12 @@ test('hold to record, send, and play a voice note', async ({ browser }) => {
     await expect(mic).toBeEnabled();
     const rect = await mic.boundingBox();
     if (!rect) throw new Error('Microphone control not visible');
+    // A click is not a hold: it must not open the recorder.
+    await mic.click();
+    await alice.page.mouse.move(0, 0);
+    await alice.page.waitForTimeout(600);
+    await expect(alice.page.getByRole('button', { name: 'Stop recording' })).toHaveCount(0);
+    await expect(button(alice.page, 'Record voice message')).toBeVisible();
     await alice.page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
     await alice.page.mouse.down();
     await alice.page.waitForTimeout(2200);

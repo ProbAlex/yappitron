@@ -24,11 +24,15 @@ class GroupChatTile extends StatelessWidget {
     required this.conversation,
     required this.selected,
     required this.onTap,
+    this.onDeleted,
   });
   final YapApp app;
   final Conversation conversation;
   final bool selected;
   final VoidCallback onTap;
+
+  /// Called after deleting or leaving this chat, so a wide layout can clear the open pane.
+  final VoidCallback? onDeleted;
 
   @override
   Widget build(BuildContext context) {
@@ -36,7 +40,7 @@ class GroupChatTile extends StatelessWidget {
     final preview = chatPreview(c, blocked: app.blockedUsernames);
     final last = lastVisibleMessage(c, blocked: app.blockedUsernames);
     final pref = app.settings.prefOf(c.id);
-    final acts = chatActions(context, app, c);
+    final acts = chatActions(context, app, c, onDeleted: onDeleted);
     final now = DateTime.now();
     return ChatRow(
       selected: selected,

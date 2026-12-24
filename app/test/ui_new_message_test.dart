@@ -12,6 +12,7 @@ import 'package:yappitron/src/ui/new_message/new_message_model.dart';
 import 'package:yappitron/src/ui/new_message/new_message_sheet.dart';
 import 'package:yappitron/src/ui/strings/new_message.dart';
 import 'package:yappitron/src/ui/theme/glow_send_button.dart';
+import 'package:yappitron/src/ui/theme/theme.dart';
 
 import 'ui_test_harness.dart';
 
@@ -21,8 +22,16 @@ class FakeActions implements NewMessageActions {
   @override
   String? me = 'alice';
 
+  List<Conversation> _chats = [];
+  int chatReads = 0;
+
   @override
-  List<Conversation> chats = [];
+  List<Conversation> get chats {
+    chatReads++;
+    return _chats;
+  }
+
+  set chats(List<Conversation> value) => _chats = value;
 
   /// Names the server knows, and the canonical name it answers with.
   final directory = <String, String>{
@@ -776,4 +785,274 @@ void main() {
     expect(s.recent, ['bob']);
     expect(s.fromGroups, isEmpty);
   });
+
+  testWidgets(
+    'the prompt lives inside the To field and chips flow on the same row as the input',
+    (tester) async {
+      final actions = FakeActions();
+      await _open(tester, desktop, actions);
+      expect(
+        find.descendant(
+          of: _to,
+          matching: find.text(NewMessageStrings.toLabel),
+        ),
+        findsOneWidget,
+        reason: 'the prompt is the field hint, not a layer drawn over it',
+      );
+      await _add(tester, 'bob');
+      final remove = find.byTooltip(NewMessageStrings.removeChip('bob'));
+      expect(remove, findsOneWidget);
+      final input = tester.getRect(_to);
+      final chip = tester.getRect(remove);
+      expect(
+        (input.center.dy - chip.center.dy).abs(),
+        lessThan(YapSpace.sm),
+        reason: 'with room left, the input stays on the chip row',
+      );
+      expect(input.left, greaterThan(chip.left));
+      expect(find.text(NewMessageStrings.toLabel), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'the composer and group name keep their exact accessible names while holding text',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      final actions = FakeActions();
+      await _open(tester, phone, actions);
+      await _add(tester, 'bob');
+      final composer = _field(NewMessageStrings.messageTo('bob'));
+      expect(
+        tester.getSemantics(composer),
+        isSemantics(
+          isTextField: true,
+          label: NewMessageStrings.messageTo('bob'),
+        ),
+      );
+      await tester.enterText(composer, 'hi there');
+      await _settle(tester);
+      expect(
+        tester.getSemantics(composer),
+        isSemantics(
+          isTextField: true,
+          label: NewMessageStrings.messageTo('bob'),
+        ),
+      );
+
+      await _add(tester, 'carol');
+      final groupName = _field(NewMessageStrings.groupName);
+      expect(
+        tester.getSemantics(groupName),
+        isSemantics(
+          isTextField: true,
+          label: NewMessageStrings.groupName,
+        ),
+      );
+      await tester.enterText(groupName, 'Trio');
+      await _settle(tester);
+      expect(
+        tester.getSemantics(groupName),
+        isSemantics(
+          isTextField: true,
+          label: NewMessageStrings.groupName,
+        ),
+      );
+      semantics.dispose();
+    },
+  );
+
+  testWidgets(
+    'the To input keeps focus when a chip is added by Enter, comma or space, and when removed',
+    (tester) async {
+      final actions = FakeActions();
+      await _open(tester, phone, actions);
+      expect(tester.widget<TextField>(_to).focusNode?.hasFocus, isTrue);
+
+      await _type(tester, 'bob');
+      await _enter(tester);
+      await _settle(tester);
+      expect(tester.widget<TextField>(_to).focusNode?.hasFocus, isTrue);
+      expect(
+        find.byTooltip(NewMessageStrings.removeChip('bob')),
+        findsOneWidget,
+      );
+
+      await _type(tester, 'carol,');
+      await _settle(tester);
+      expect(tester.widget<TextField>(_to).focusNode?.hasFocus, isTrue);
+      expect(
+        find.byTooltip(NewMessageStrings.removeChip('carol')),
+        findsOneWidget,
+      );
+
+      await _type(tester, 'dan ');
+      await _settle(tester);
+      expect(tester.widget<TextField>(_to).focusNode?.hasFocus, isTrue);
+      expect(
+        find.byTooltip(NewMessageStrings.removeChip('dan')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byTooltip(NewMessageStrings.removeChip('dan')));
+      await _settle(tester);
+      expect(
+        find.byTooltip(NewMessageStrings.removeChip('dan')),
+        findsNothing,
+      );
+      expect(tester.widget<TextField>(_to).focusNode?.hasFocus, isTrue);
+    },
+  );
+
+  testWidgets(
+    'typing in the body updates Send without rebuilding the To field or suggestions',
+    (tester) async {
+      final actions = FakeActions()
+        ..chats = [
+          _dm('bob', at: DateTime(2026, 12, 17)),
+          _dm('carol', at: DateTime(2026, 12, 16)),
+        ];
+      await _open(tester, phone, actions);
+      await tester.tap(
+        find.descendant(of: find.byType(InkWell), matching: find.text('bob')),
+      );
+      await _settle(tester);
+      expect(find.text('carol'), findsOneWidget);
+      final readsBefore = actions.chatReads;
+      final toElement = tester.element(find.byKey(const ValueKey('to-field')));
+      final suggestionElement = tester.element(find.text('carol'));
+
+      await tester.enterText(
+        _field(NewMessageStrings.messageTo('bob')),
+        'hello',
+      );
+      await _settle(tester);
+
+      expect(actions.chatReads, readsBefore);
+      expect(
+        tester.element(find.byKey(const ValueKey('to-field'))),
+        same(toElement),
+      );
+      expect(tester.element(find.text('carol')), same(suggestionElement));
+      expect(_sendButton(tester).onPressed, isNotNull);
+    },
+  );
+
+  testWidgets('the To field and composer keep their border width on focus', (
+    tester,
+  ) async {
+    final actions = FakeActions();
+    await _open(tester, phone, actions);
+
+    Border toBorder() {
+      final container = tester.widget<Container>(
+        find.byKey(const ValueKey('to-field')),
+      );
+      final decoration = container.decoration! as BoxDecoration;
+      return decoration.border! as Border;
+    }
+
+    final focusedWidth = toBorder().top.width;
+    expect(focusedWidth, 2);
+
+    final composer = _field(NewMessageStrings.messageGeneric);
+    final decoration = tester.widget<TextField>(composer).decoration!;
+    final enabledSide = (decoration.enabledBorder! as OutlineInputBorder)
+        .borderSide;
+    final focusedSide = (decoration.focusedBorder! as OutlineInputBorder)
+        .borderSide;
+    expect(enabledSide.width, focusedSide.width);
+    expect(focusedSide.width, 2);
+
+    await tester.enterText(composer, 'hi');
+    await _settle(tester);
+    expect(toBorder().top.width, focusedWidth);
+    expect(tester.widget<TextField>(_to).focusNode?.hasFocus, isFalse);
+  });
+
+  for (final brightness in [Brightness.light, Brightness.dark]) {
+    testWidgets(
+      'fits at 360x800 with 200% text in ${brightness.name} mode through empty, error and group',
+      (tester) async {
+        final actions = FakeActions()
+          ..chats = [
+            _dm('dan', at: DateTime(2026, 12, 17)),
+            _dm('erin', at: DateTime(2026, 12, 16)),
+          ];
+        await pumpAt(
+          tester,
+          const Size(360, 800),
+          Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showNewMessageSheet(context, actions),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+          brightness: brightness,
+          mode: brightness == Brightness.dark
+              ? ThemeMode.dark
+              : ThemeMode.light,
+          textScale: 2.0,
+        );
+        await tester.tap(find.text('open'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(tester.takeException(), isNull);
+
+        await _add(tester, 'bob');
+        expect(find.text(NewMessageStrings.requestNote), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await _type(tester, 'nobody999');
+        await _enter(tester);
+        await _settle(tester);
+        expect(find.text(NewMessageStrings.notFound), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await _type(tester, 'carol');
+        await _enter(tester);
+        await _settle(tester);
+        expect(find.text(NewMessageStrings.count(3, 10)), findsOneWidget);
+        await tester.enterText(_field(NewMessageStrings.groupName), 'Trio');
+        await _settle(tester);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final brightness in [Brightness.light, Brightness.dark]) {
+    testWidgets(
+      'fits at 1280x800 with 200% text in ${brightness.name} mode',
+      (tester) async {
+        final actions = FakeActions();
+        await pumpAt(
+          tester,
+          const Size(1280, 800),
+          Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showNewMessageSheet(context, actions),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+          brightness: brightness,
+          mode: brightness == Brightness.dark
+              ? ThemeMode.dark
+              : ThemeMode.light,
+          textScale: 2.0,
+        );
+        await tester.tap(find.text('open'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        await _add(tester, 'bob');
+        await _add(tester, 'carol');
+        await tester.enterText(_field(NewMessageStrings.groupName), 'Trio');
+        await _settle(tester);
+        expect(find.text(NewMessageStrings.groupTitle), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }
