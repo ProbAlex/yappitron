@@ -21,6 +21,7 @@ abstract final class VoiceStrings {
   static const finishing = 'Finishing recording…';
   static const sending = 'Sending voice message…';
   static const slideHelp = 'Slide left to cancel · slide up to lock';
+  static const releaseToCancel = 'Release to cancel';
   static const discard = 'Discard recording';
   static const resume = 'Resume recording';
   static const pauseRecording = 'Pause recording';
