@@ -115,17 +115,32 @@ class _ChatComposerState extends State<ChatComposer> {
     // Take focus inside the tap before anything clears or rebuilds, so the keyboard stays up.
     widget.focus.requestFocus();
     if (editing != null) {
+      setState(() {
+        _sending = true;
+        _error = null;
+      });
       try {
         await app.editMessage(c.id, editing.seq, text);
         if (!mounted) return;
-        widget.controller.clear();
+        final current = widget.controller.text;
+        final changedDuringEdit = current != text;
+        final remaining = changedDuringEdit ? (_draftAfterSent(current, text) ?? current) : null;
         widget.onCancelEdit();
+        if (changedDuringEdit) {
+          // Keep what was typed during the edit even if exiting edit mode restored an older draft.
+          _setDraft(remaining!);
+        } else if (widget.controller.text == text) {
+          widget.controller.clear();
+        }
       } on MessageActionException catch (e) {
         if (mounted) setState(() => _error = e.message);
       } catch (_) {
         if (mounted) setState(() => _error = ChatStrings.couldNotSend);
       } finally {
-        if (mounted) widget.focus.requestFocus();
+        if (mounted) {
+          setState(() => _sending = false);
+          widget.focus.requestFocus();
+        }
       }
       return;
     }
@@ -139,15 +154,15 @@ class _ChatComposerState extends State<ChatComposer> {
       if (staged.isEmpty) {
         await app.sendMessage(c, body, replyToSeq: reply?.seq);
         if (!mounted) return;
-        // A new draft typed while the send was in flight is kept.
-        if (widget.controller.text == text) widget.controller.clear();
+        // Keep anything typed while the send was in flight; take out only the sent text.
+        _consumeSentText(text);
         if (reply != null) widget.onCancelReply();
         final sent = _latestOwn(body);
         if (sent != null && app.canUndo(sent)) widget.onSentUndoable(sent.seq);
       } else {
         final seq = await app.sendFiles(c, staged, caption: text);
         if (!mounted) return;
-        if (widget.controller.text == text) widget.controller.clear();
+        _consumeSentText(text);
         setState(() {
           // Clear only what was sent; anything staged meanwhile stays.
           _staged = [
@@ -170,6 +185,32 @@ class _ChatComposerState extends State<ChatComposer> {
         setState(() => _sending = false);
         widget.focus.requestFocus();
       }
+    }
+  }
+
+  /// The draft left after taking the sent [sent] text out of [current], or null when the person
+  /// changed the text so it no longer starts with what was sent.
+  String? _draftAfterSent(String current, String sent) {
+    if (current == sent) return '';
+    if (!current.startsWith(sent)) return null;
+    return current.substring(sent.length);
+  }
+
+  void _setDraft(String text) {
+    widget.controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  /// Remove the sent text from the draft, keeping anything typed around it while in flight.
+  void _consumeSentText(String sent) {
+    final remaining = _draftAfterSent(widget.controller.text, sent);
+    if (remaining == null) return;
+    if (remaining.isEmpty) {
+      widget.controller.clear();
+    } else {
+      _setDraft(remaining);
     }
   }
 

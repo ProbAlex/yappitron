@@ -3,8 +3,9 @@
 // sending, the mic/send swap, the hint/caret geometry and the largest text size.
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yappitron/src/api/api_client.dart';
@@ -31,6 +32,7 @@ class _FakeApi implements ApiClient {
   final posts = <({String conv, Uint8List data, bool notify})>[];
   bool failUploads = false;
   bool failPosts = false;
+  int postCalls = 0;
   Completer<void>? postStarted;
   Completer<void>? postGate;
 
@@ -43,6 +45,7 @@ class _FakeApi implements ApiClient {
 
   @override
   Future<int> postMessage(String id, int kind, Uint8List data, {bool notify = false}) async {
+    postCalls++;
     if (failPosts) throw ApiException(500, 'Send failed');
     final started = postStarted;
     if (started != null && !started.isCompleted) started.complete();
@@ -64,6 +67,14 @@ final _png = base64Decode(
 );
 final _pdf = Uint8List.fromList(utf8.encode('%PDF-1.4\n% fixture\n'));
 
+ChatMessage _editable(String text) => ChatMessage(
+  seq: 7,
+  mine: true,
+  time: DateTime.now(),
+  text: text,
+  sender: 'alice',
+);
+
 void main() {
   late YapCore core;
   late int alice;
@@ -80,7 +91,7 @@ void main() {
   late _FakeApi api;
   late String convId;
 
-  Future<void> setUpChat() async {
+  Future<void> setUpChat({List<ChatMessage>? messages}) async {
     convId = newUuid();
     final gid = uuidBytes(convId);
     core.convCreate(alice, gid);
@@ -91,7 +102,7 @@ void main() {
     app.api = api;
     app.debugSetDevice(alice);
     await app.debugActAs('alice');
-    conv = Conversation(id: convId, peer: 'bob', state: ConversationState.joined);
+    conv = Conversation(id: convId, peer: 'bob', state: ConversationState.joined, messages: messages);
     app.debugAddConversation(conv);
   }
 
@@ -100,15 +111,18 @@ void main() {
     return jsonDecode(utf8.decode(out.plaintext)) as Map<String, dynamic>;
   }
 
-  Future<({TextEditingController controller, FocusNode focus, List<int> undo})> pumpComposer(
+  Future<({TextEditingController controller, FocusNode focus, List<int> undo, List<int> cancelEdit})> pumpComposer(
     WidgetTester tester, {
     PickFiles? pick,
     Size size = phone,
     double textScale = 1.0,
+    ChatMessage? editing,
+    VoidCallback? onCancelEdit,
   }) async {
     final controller = TextEditingController();
     final focus = FocusNode();
     final undo = <int>[];
+    final cancelEdit = <int>[];
     addTearDown(controller.dispose);
     addTearDown(focus.dispose);
     await pumpAt(
@@ -125,9 +139,12 @@ void main() {
             enabled: true,
             hint: 'Message bob',
             replyTo: null,
-            editing: null,
+            editing: editing,
             onCancelReply: () {},
-            onCancelEdit: () {},
+            onCancelEdit: () {
+              cancelEdit.add(1);
+              onCancelEdit?.call();
+            },
             onChanged: (_) {},
             onFailed: (_, _) {},
             onSentUndoable: undo.add,
@@ -137,7 +154,7 @@ void main() {
       ),
       textScale: textScale,
     );
-    return (controller: controller, focus: focus, undo: undo);
+    return (controller: controller, focus: focus, undo: undo, cancelEdit: cancelEdit);
   }
 
   Future<void> pickFromMenu(WidgetTester tester) async {
@@ -350,6 +367,123 @@ void main() {
       expect(find.byType(AttachmentChip), findsNothing);
       expect(h.focus.hasFocus, isTrue);
       expect(tester.widget<PopupMenuButton<AttachKind>>(find.byType(PopupMenuButton<AttachKind>)).enabled, isTrue);
+    });
+
+    testWidgets('text appended during a slow send keeps only the new suffix', (tester) async {
+      await setUpChat();
+      api.postStarted = Completer<void>();
+      api.postGate = Completer<void>();
+      final h = await pumpComposer(tester);
+      await tester.enterText(find.byType(TextField), 'hello');
+      await tester.pump();
+      await tester.tap(find.byType(GlowSendButton));
+      await pumpUntil(tester, () => api.postStarted!.isCompleted);
+
+      // Append while the first send is in flight and try to send again.
+      await tester.enterText(find.byType(TextField), 'hello world');
+      await tester.pump();
+      await tester.tap(find.byType(GlowSendButton), warnIfMissed: false);
+      await tester.pump();
+
+      api.postGate!.complete();
+      await settleSend(tester);
+
+      expect(api.posts, hasLength(1));
+      expect(readByBob(api.posts.single.data)['body'], 'hello');
+      expect(h.controller.text, ' world');
+      expect(h.controller.selection.baseOffset, 6);
+      expect(h.controller.selection.extentOffset, 6);
+      expect(h.focus.hasFocus, isTrue);
+    });
+
+    testWidgets('double Enter during an edit sends one edit', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final original = _editable('typo');
+      await setUpChat(messages: [original]);
+      api.postStarted = Completer<void>();
+      api.postGate = Completer<void>();
+      final h = await pumpComposer(tester, editing: original);
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'fixed');
+      await tester.pump();
+      h.controller.selection = TextSelection.collapsed(offset: h.controller.text.length);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await pumpUntil(tester, () => api.postStarted!.isCompleted);
+      expect(api.postCalls, 1);
+
+      api.postGate!.complete();
+      await settleSend(tester);
+
+      expect(api.postCalls, 1);
+      expect(api.posts, hasLength(1));
+      final payload = readByBob(api.posts.single.data);
+      expect(payload['ctl'], 'edit');
+      expect((payload['cd'] as Map)['b'], 'fixed');
+      expect(h.controller.text, isEmpty);
+      expect(h.cancelEdit, hasLength(1));
+      expect(h.focus.hasFocus, isTrue);
+    });
+
+    testWidgets('text typed during a slow edit is preserved', (tester) async {
+      final original = _editable('typo');
+      await setUpChat(messages: [original]);
+      api.postStarted = Completer<void>();
+      api.postGate = Completer<void>();
+      late TextEditingController field;
+      final h = await pumpComposer(
+        tester,
+        editing: original,
+        // Like the screen's cancel edit: restore the draft from before the edit began.
+        onCancelEdit: () => field.text = 'draft before edit',
+      );
+      field = h.controller;
+      await tester.enterText(find.byType(TextField), 'typo');
+      await tester.pump();
+      await tester.tap(find.byType(GlowSendButton));
+      await pumpUntil(tester, () => api.postStarted!.isCompleted);
+
+      await tester.enterText(find.byType(TextField), 'typo next draft');
+      await tester.pump();
+      expect(h.focus.hasFocus, isTrue);
+      expect(tester.widget<PopupMenuButton<AttachKind>>(find.byType(PopupMenuButton<AttachKind>)).enabled, isFalse);
+
+      api.postGate!.complete();
+      await settleSend(tester);
+
+      expect(api.posts, hasLength(1));
+      expect(readByBob(api.posts.single.data)['ctl'], 'edit');
+      expect(h.controller.text, ' next draft');
+      expect(h.cancelEdit, hasLength(1));
+      expect(h.focus.hasFocus, isTrue);
+    });
+
+    testWidgets('a stale error clears on a successful edit and keeps focus', (tester) async {
+      final original = _editable('typo');
+      await setUpChat(messages: [original]);
+      api.failPosts = true;
+      final h = await pumpComposer(tester, editing: original);
+      await tester.enterText(find.byType(TextField), 'fixed');
+      await tester.pump();
+      await tester.tap(find.byType(GlowSendButton));
+      await settleSend(tester);
+
+      expect(find.text(ChatStrings.couldNotSend), findsOneWidget);
+      expect(h.controller.text, 'fixed');
+      expect(h.cancelEdit, isEmpty);
+
+      api.failPosts = false;
+      await tester.tap(find.byType(GlowSendButton));
+      await settleSend(tester);
+
+      expect(find.text(ChatStrings.couldNotSend), findsNothing);
+      expect(api.posts, hasLength(1));
+      expect((readByBob(api.posts.single.data)['cd'] as Map)['b'], 'fixed');
+      expect(h.controller.text, isEmpty);
+      expect(h.cancelEdit, hasLength(1));
+      expect(h.focus.hasFocus, isTrue);
     });
 
     testWidgets('the hint sits at the same left edge as the caret, and names the field', (tester) async {
