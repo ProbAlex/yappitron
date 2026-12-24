@@ -81,62 +81,6 @@ Future<OutgoingFile> prepareOutgoingFile(String name, Uint8List bytes, {String? 
   return OutgoingFile(name: name, mime: mime, bytes: bytes, width: w, height: h);
 }
 
-/// Ask for a caption and confirmation before sending [files]. Returns the caption, or null.
-///
-/// The person can take files out before sending. That changes [files] in place: the caller sends
-/// the same list after this returns (see ChatScreen._attach). Sending with nothing left is not
-/// possible: the button is off, and the dialog returns null.
-Future<String?> confirmSend(BuildContext context, List<OutgoingFile> files, String peer, String initialCaption) {
-  final caption = TextEditingController(text: initialCaption);
-  return showDialog<String>(
-    context: context,
-    builder: (context) => StatefulBuilder(
-      builder: (context, setDialog) => AlertDialog(
-        title: Text(ChatStrings.sendTo(peer)),
-        content: SizedBox(
-          width: 420,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (files.isEmpty)
-                Text(MediaStrings.chooseAtLeastOne)
-              else
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 260),
-                  child: SingleChildScrollView(
-                    child: Wrap(
-                      spacing: YapSpace.sm,
-                      runSpacing: YapSpace.sm,
-                      children: [
-                        for (final f in files)
-                          AttachmentChip(file: f, onRemove: () => setDialog(() => files.remove(f))),
-                      ],
-                    ),
-                  ),
-                ),
-              const SizedBox(height: YapSpace.sm),
-              TextField(
-                controller: caption,
-                decoration: const InputDecoration(labelText: ChatStrings.captionLabel),
-                maxLines: 3,
-                minLines: 1,
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text(ChatStrings.cancel)),
-          FilledButton(
-            onPressed: files.isEmpty ? null : () => Navigator.pop(context, caption.text),
-            child: const Text(ChatStrings.send),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
 /// A chosen file, waiting on the message bar: a thumbnail for a picture, the kind's badge for any
 /// other file, its name and size, and a button to take it out. [progress] (0 to 1) or [uploading]
 /// draws an upload bar along the bottom.
