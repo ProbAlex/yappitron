@@ -5,6 +5,7 @@
 
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -191,6 +192,9 @@ void main() {
     });
 
     testWidgets('the backdrop blur keeps a fixed radius through dismissal', (tester) async {
+      // Blur is a desktop effect; phones use a solid backdrop (see GlassBar.blurAllowed).
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       final log = _Log();
       await pumpAt(tester, phone, _target(log));
       await _longPress(tester, find.text('Bea'));
