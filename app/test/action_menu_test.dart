@@ -110,7 +110,7 @@ void main() {
       await pumpAt(tester, phone, _target(log));
       await _longPress(tester, find.text('Bea'));
       expect(find.text('Mute'), findsOneWidget);
-      expect(find.byType(BackdropFilter), findsWidgets, reason: 'the backdrop is blurred');
+      expect(find.byType(BackdropFilter), findsNothing, reason: 'touch backdrops are solid, not blurred');
       await tester.tap(find.text('Delete chat'));
       await tester.pumpAndSettle();
       expect(log.taken, ['delete']);
