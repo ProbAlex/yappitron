@@ -78,6 +78,7 @@ abstract final class CallText {
   static const errBrokenLink = 'This call link is damaged.';
   static const errNoScreen = 'There is no screen to share.';
   static const errCheckCall = "Couldn't check for an active call. Try again.";
+  static const errCallEnded = 'This call has ended.';
 
   /// Android: the notification shown while the screen is shared (required by the system).
   static const androidShareTitle = 'Screen sharing';

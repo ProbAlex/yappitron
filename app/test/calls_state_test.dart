@@ -189,14 +189,19 @@ void main() {
       expect(busy.incomingCall, isNull);
     });
 
-    test('only the starter can clear a ring with end; dismissing it is local', () {
+    test('any member can clear a ring and ongoing call with end; dismissing it is local', () {
       final app = appFor(1);
       final c = chat();
       app.callsOnControl(c, ring(), live: true);
-      app.callsOnControl(c, ring(e: 'end', sender: 'mallory'), live: true);
-      expect(c.incomingCall, isNotNull, reason: 'someone else cannot end it');
+      expect(app.ongoingCallFor(c.id)?.callId, ring().data!['id']);
+      app.callsOnControl(c, ring(e: 'end', sender: 'carl'), live: true);
+      expect(c.incomingCall, isNull);
+      expect(app.ongoingCallFor(c.id), isNull);
+
+      app.callsOnControl(c, ring(), live: true);
       app.callsOnControl(c, ring(e: 'end'), live: true);
       expect(c.incomingCall, isNull);
+      expect(app.ongoingCallFor(c.id), isNull);
 
       app.callsOnControl(c, ring(), live: true);
       app.dismissIncomingCall(c);
@@ -258,11 +263,30 @@ void main() {
       expect(app.ongoingCallFor(c.id)?.callId, id);
       expect(c.incomingCall, isNull, reason: 'busy in another call, so no ring');
 
-      // A stranger cannot end it; the starter can.
       app.callsOnControl(c, control('end', sender: 'mallory'), live: true);
-      expect(app.ongoingCallFor(c.id)?.callId, id);
-      app.callsOnControl(c, control('end'), live: true);
       expect(app.ongoingCallFor(c.id), isNull);
+    });
+
+    test('another member end clears the ring and ongoing call after the starter left with leave', () {
+      final app = appFor(1);
+      final c = chat();
+      app.callsOnControl(c, control('start', sender: 'bea'), live: true);
+      app.callsOnControl(c, control('hello', sender: 'bea', extra: {'dev': 'dev-bea'}), live: true);
+      expect(app.ongoingCallFor(c.id)?.callId, id);
+      expect(c.incomingCall?.callId, id);
+      expect(app.calls.namesByCall[id], isNotNull);
+
+      // The starter leaves while another member remains: the call and ring stay.
+      app.callsOnControl(c, control('leave', sender: 'bea', extra: {'dev': 'dev-bea'}), live: true);
+      expect(app.ongoingCallFor(c.id)?.callId, id);
+      expect(c.incomingCall?.callId, id);
+      expect(app.calls.namesByCall[id], isNotNull);
+
+      // The last remaining member ends it; end is valid from anyone authenticated.
+      app.callsOnControl(c, control('end', sender: 'carl'), live: true);
+      expect(app.ongoingCallFor(c.id), isNull);
+      expect(c.incomingCall, isNull);
+      expect(app.calls.namesByCall[id], isNull);
     });
 
     test('a device leaving keeps the ongoing call and only removes that device name', () {

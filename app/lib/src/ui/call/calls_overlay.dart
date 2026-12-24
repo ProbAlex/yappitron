@@ -49,8 +49,10 @@ class _CallsOverlayState extends State<CallsOverlay> {
 
   void _onAppChanged() {
     if (!mounted) return;
-    // Rebuild the Overlay itself, not just mark the entry: the entry's builder is what reads
-    // the app state (the call, the ring, the failed panel).
+    // Both are needed: setState makes the Overlay widget rebuild, and markNeedsBuild marks the
+    // entry builder dirty. Real-browser call tests showed either one alone can leave the call
+    // layer stale (for example a ring or the call screen not painting) when the overlay sits
+    // inside MaterialApp.builder.
     setState(() {});
     _entry.markNeedsBuild();
   }

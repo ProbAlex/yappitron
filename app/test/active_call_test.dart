@@ -1,6 +1,7 @@
 // Active-call discovery: the API call, the state cache and its failure rule, starting a call
 // when one is already running in the chat, and leaving without ending the call for the others.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -14,6 +15,7 @@ import 'package:yappitron/src/core/backend.dart';
 import 'package:yappitron/src/core/yap_core.dart';
 import 'package:yappitron/src/data/local_store.dart';
 import 'package:yappitron/src/state/app_state.dart';
+import 'package:yappitron/src/state/call_session.dart';
 import 'package:yappitron/src/state/ids.dart';
 import 'package:yappitron/src/state/models.dart';
 import 'package:yappitron/src/ui/strings/calls.dart';
@@ -32,6 +34,14 @@ class _FakeCallApi implements ApiClient {
   int activeStatus = 502;
   String activeError = 'calls service unavailable';
   int activeCalls = 0;
+  bool deferActive = false;
+  final List<Completer<String?>> pendingActive = [];
+  bool callsConfigFails = false;
+  int callsConfigCalls = 0;
+  Completer<Map<String, dynamic>>? callsConfigGate;
+  bool postMessageThrows = false;
+  Completer<({String token, String url})>? tokenGate;
+  Object? tokenError;
   final List<String> tokens = [];
   final List<_Posted> posted = [];
   int _seq = 0;
@@ -47,11 +57,30 @@ class _FakeCallApi implements ApiClient {
   Future<String?> callActive(String conversationId) async {
     activeCalls++;
     if (activeFails) throw ApiException(activeStatus, activeError);
+    if (deferActive) {
+      final c = Completer<String?>();
+      pendingActive.add(c);
+      return c.future;
+    }
     return active;
   }
 
   @override
+  Future<Map<String, dynamic>> callsConfig() async {
+    callsConfigCalls++;
+    if (callsConfigGate case final gate?) return gate.future;
+    if (callsConfigFails) throw ApiException(0, 'offline');
+    return {'enabled': true, 'max_participants': 10};
+  }
+
+  @override
   Future<({String token, String url})> callToken(String conversationId, String callId) async {
+    if (tokenError case final error?) throw error;
+    if (tokenGate case final gate?) {
+      final t = await gate.future;
+      tokens.add(callId);
+      return t;
+    }
     if (failTokenStatus case final status?) throw ApiException(status, 'token refused');
     tokens.add(callId);
     return (token: 'fake-token', url: '/');
@@ -59,6 +88,7 @@ class _FakeCallApi implements ApiClient {
 
   @override
   Future<int> postMessage(String id, int kind, Uint8List data, {bool notify = false}) async {
+    if (postMessageThrows) throw StateError('post failed');
     posted.add(_Posted(id, data));
     return ++_seq;
   }
@@ -68,6 +98,23 @@ class _FakeCallApi implements ApiClient {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _GatedCallMedia extends FakeCallMedia {
+  final Completer<void> connectGate = Completer<void>();
+  bool connectStarted = false;
+
+  @override
+  Future<void> connect({
+    required Uri url,
+    required String token,
+    required Uint8List key,
+    required int keyIndex,
+  }) async {
+    connectStarted = true;
+    await connectGate.future;
+    return super.connect(url: url, token: token, key: key, keyIndex: keyIndex);
+  }
 }
 
 void main() {
@@ -228,6 +275,81 @@ void main() {
       app.dispose();
     });
 
+    test('startCall rechecks a cached ongoing call: a null result starts a new call', () async {
+      final h = harness('00000000-0000-4000-8000-0000000000c8', 'cached-ended');
+      final app = h.app;
+      final api = h.api;
+      final chatId = h.chatId;
+      final chat = app.conversation(chatId)!;
+      app.calls.ongoingByChat[chatId] = OngoingCall(
+        callId: callA,
+        updatedAt: DateTime.now(),
+      );
+      api.active = null;
+
+      await app.startCall(chat, video: false);
+
+      expect(api.activeCalls, 1, reason: 'the cached call was rechecked');
+      expect(api.tokens, hasLength(1));
+      final created = api.tokens.single;
+      expect(created, isNot(callA));
+      expect(app.activeCall?.callId, created);
+      expect(app.ongoingCallFor(chatId)?.callId, created);
+      final start = controlsOf(api, h.bob, h.gid).firstWhere((c) => c['ctl'] == 'call');
+      expect((start['cd'] as Map)['id'], created);
+      app.dispose();
+    });
+
+    test('startCall joins the server id even when a different cached call id exists', () async {
+      final h = harness('00000000-0000-4000-8000-0000000000c9', 'cached-other');
+      final app = h.app;
+      final api = h.api;
+      final chatId = h.chatId;
+      final chat = app.conversation(chatId)!;
+      app.calls.ongoingByChat[chatId] = OngoingCall(
+        callId: callA,
+        updatedAt: DateTime.now(),
+      );
+      api.active = callB;
+
+      await app.startCall(chat, video: false);
+
+      expect(api.activeCalls, 1);
+      expect(api.tokens, [callB]);
+      expect(app.activeCall?.callId, callB);
+      expect(app.ongoingCallFor(chatId)?.callId, callB);
+      expect(api.posted, isEmpty);
+      app.dispose();
+    });
+
+    test('startCall refuses when the lookup fails even with a cached ongoing call', () async {
+      final h = harness('00000000-0000-4000-8000-0000000000ca', 'cached-fail');
+      final app = h.app;
+      final api = h.api;
+      final chatId = h.chatId;
+      final chat = app.conversation(chatId)!;
+      app.calls.ongoingByChat[chatId] = OngoingCall(
+        callId: callA,
+        updatedAt: DateTime.now(),
+      );
+      api.activeFails = true;
+
+      await expectLater(
+        app.startCall(chat, video: false),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.message, 'message', CallText.errCheckCall)
+              .having((e) => e.status, 'status', 0),
+        ),
+      );
+      expect(app.activeCall, isNull);
+      expect(api.tokens, isEmpty);
+      expect(api.posted, isEmpty);
+      expect(app.calls.activeCallLookupFailed, contains(chatId));
+      expect(app.ongoingCallFor(chatId)?.callId, callA, reason: 'cached call stays for the UI');
+      app.dispose();
+    });
+
     test('startCall creates and rings a new call when the server says there is no active one', () async {
       final h = harness('00000000-0000-4000-8000-0000000000c6', 'start-new');
       final app = h.app;
@@ -295,6 +417,249 @@ void main() {
       expect(ended, hasLength(1));
       expect((ended.single['cd'] as Map)['e'], 'end');
       app.dispose();
+    });
+
+    test('refreshActiveCall ignores an older out-of-order response', () async {
+      final h = harness('00000000-0000-4000-8000-0000000000cb', 'out-of-order');
+      final app = h.app;
+      final api = h.api;
+      final chatId = h.chatId;
+      api.deferActive = true;
+
+      final first = app.refreshActiveCall(chatId, force: true);
+      final second = app.refreshActiveCall(chatId, force: true);
+      expect(api.pendingActive, hasLength(2));
+
+      api.pendingActive[1].complete(callB);
+      await second;
+      expect(app.ongoingCallFor(chatId)?.callId, callB);
+
+      api.pendingActive[0].completeError(ApiException(502, 'old failure'));
+      await first;
+      expect(app.ongoingCallFor(chatId)?.callId, callB);
+      expect(app.calls.activeCallLookupFailed, isEmpty);
+      app.dispose();
+    });
+
+    test('loadCallsConfig retries after an offline failure with backoff and an in-flight guard', () async {
+      final api = _FakeCallApi();
+      final app = YapApp(core: core, store: MemoryStore(), serverUrl: 'https://yap.test');
+      app.api = api;
+      var now = DateTime(2026, 12, 24, 12);
+      app.clock = () => now;
+      api.callsConfigFails = true;
+
+      await app.loadCallsConfig();
+      expect(api.callsConfigCalls, 1);
+      expect(app.calls.enabled, isNull);
+      expect(app.calls.callsConfigFailures, 1);
+
+      await app.loadCallsConfig();
+      expect(api.callsConfigCalls, 1, reason: 'backoff skips an immediate retry');
+
+      now = now.add(const Duration(seconds: 2));
+      api.callsConfigFails = false;
+      await app.loadCallsConfig();
+      expect(api.callsConfigCalls, 2);
+      expect(app.calls.enabled, isTrue);
+      expect(app.calls.callsConfigFailures, 0);
+
+      final api2 = _FakeCallApi();
+      final gate = Completer<Map<String, dynamic>>();
+      api2.callsConfigGate = gate;
+      final app2 = YapApp(core: core, store: MemoryStore(), serverUrl: 'https://yap.test');
+      app2.api = api2;
+      final a = app2.loadCallsConfig();
+      final b = app2.loadCallsConfig();
+      expect(api2.callsConfigCalls, 1, reason: 'in-flight guard');
+      gate.complete({'enabled': true, 'max_participants': 10});
+      await Future.wait([a, b]);
+      expect(api2.callsConfigCalls, 1);
+      expect(app2.calls.enabled, isTrue);
+      app.dispose();
+      app2.dispose();
+    });
+
+    test('joinCall abandoned while waiting for the token closes media and mutates nothing', () async {
+      final h = harness('00000000-0000-4000-8000-0000000000cc', 'join-token-race');
+      final app = h.app;
+      final api = h.api;
+      final chatId = h.chatId;
+      final chat = app.conversation(chatId)!;
+      final gate = Completer<({String token, String url})>();
+      api.tokenGate = gate;
+
+      final join = app.joinCall(chat, callA, video: false);
+      expect(app.activeCall, isNotNull);
+      final media = h.media();
+      await app.leaveCall();
+      gate.complete((token: 'late-token', url: '/'));
+      await join;
+
+      expect(app.activeCall, isNull);
+      expect(app.ongoingCallFor(chatId), isNull);
+      expect(app.calls.namesByCall[callA], isNull);
+      expect(media.log.where((l) => l.startsWith('connect:')), isEmpty);
+      expect(media.log, contains('close'));
+      app.dispose();
+    });
+
+    test('joinCall abandoned while connecting closes media and never becomes connected', () async {
+      final h = harness('00000000-0000-4000-8000-0000000000cd', 'join-connect-race');
+      final app = h.app;
+      final chatId = h.chatId;
+      final chat = app.conversation(chatId)!;
+      final media = _GatedCallMedia();
+      app.calls.mediaFactory = () => media;
+
+      final join = app.joinCall(chat, callA, video: false);
+      await Future<void>.delayed(Duration.zero);
+      expect(media.connectStarted, isTrue);
+      final session = app.activeCall!;
+      final leave = app.leaveCall();
+      expect(app.activeCall, isNull);
+      media.connectGate.complete();
+      await join;
+      await leave;
+
+      expect(session.state, isNot(CallState.connected));
+      expect(app.activeCall, isNull);
+      expect(app.ongoingCallFor(chatId), isNull);
+      expect(app.calls.namesByCall[callA], isNull);
+      expect(media.log, contains('close'));
+      expect(media.log.where((l) => l.startsWith('mic:')), isEmpty);
+      app.dispose();
+    });
+
+    test('joinCall rolls back token and media setup errors without leaking', () async {
+      final h = harness('00000000-0000-4000-8000-0000000000ce', 'join-token-error');
+      final app = h.app;
+      final api = h.api;
+      final chatId = h.chatId;
+      final chat = app.conversation(chatId)!;
+      api.tokenError = StateError('broken token route');
+
+      await expectLater(
+        app.joinCall(chat, callA, video: false),
+        throwsA(isA<ApiException>()),
+      );
+      final media = h.media();
+      expect(app.activeCall, isNull);
+      expect(media.log, contains('close'));
+      expect(app.ongoingCallFor(chatId), isNull);
+      expect(app.calls.namesByCall[callA], isNull);
+      app.dispose();
+    });
+
+    test('joinCall rolls back a media connect error and disposes media', () async {
+      final h = harness('00000000-0000-4000-8000-0000000000d2', 'join-connect-error');
+      final app = h.app;
+      final api = h.api;
+      final chatId = h.chatId;
+      final chat = app.conversation(chatId)!;
+      final media = FakeCallMedia()..failConnect = true;
+      app.calls.mediaFactory = () => media;
+
+      await expectLater(
+        app.joinCall(chat, callA, video: false),
+        throwsA(
+          isA<ApiException>().having((e) => e.message, 'message', CallText.errConnect),
+        ),
+      );
+      expect(app.activeCall, isNull);
+      expect(app.calls.failed?.failure, CallFailure.connect);
+      expect(media.log, contains('close'));
+      expect(app.ongoingCallFor(chatId), isNull);
+      expect(app.calls.namesByCall[callA], isNull);
+      expect(api.posted.where((p) => p.conversationId == chatId), isEmpty);
+      app.dispose();
+    });
+
+    test('leaveCall closes the UI before the control send and still disposes if sending throws', () async {
+      final h = harness('00000000-0000-4000-8000-0000000000cf', 'leave-race');
+      final app = h.app;
+      final api = h.api;
+      final chatId = h.chatId;
+      final chat = app.conversation(chatId)!;
+      await app.joinCall(chat, callA, video: false);
+      final media = h.media();
+      api.postMessageThrows = true;
+      var notified = 0;
+      app.addListener(() => notified++);
+
+      final leaving = app.leaveCall();
+      expect(app.activeCall, isNull);
+      expect(notified, greaterThan(0));
+      await leaving;
+      expect(media.log, contains('close'));
+      expect(app.ongoingCallFor(chatId), isNull);
+      app.dispose();
+    });
+
+    test('media toggles clear notices and serialise rapid double taps', () async {
+      final h = harness('00000000-0000-4000-8000-0000000000d0', 'toggles');
+      final app = h.app;
+      final chatId = h.chatId;
+      final chat = app.conversation(chatId)!;
+      await app.joinCall(chat, callA, video: false);
+      final session = app.activeCall!;
+      final media = h.media();
+
+      session.notice = CallFailure.unknown;
+      await app.toggleCamera();
+      expect(session.camera, isTrue);
+      expect(session.notice, isNull);
+
+      session.notice = CallFailure.unknown;
+      await app.toggleScreenShare();
+      expect(session.screen, isTrue);
+      expect(session.notice, isNull);
+
+      final micBefore = session.mic;
+      final micStart = media.log.length;
+      await Future.wait([app.toggleMic(), app.toggleMic()]);
+      expect(session.mic, micBefore, reason: 'two toggles return to the starting state');
+      expect(
+        media.log.skip(micStart).where((l) => l.startsWith('mic:')).toList(),
+        ['mic:${!micBefore}', 'mic:$micBefore'],
+      );
+
+      final cameraBefore = session.camera;
+      final cameraStart = media.log.length;
+      await Future.wait([app.toggleCamera(), app.toggleCamera()]);
+      expect(session.camera, cameraBefore);
+      expect(
+        media.log.skip(cameraStart).where((l) => l.startsWith('camera:')).toList(),
+        ['camera:${!cameraBefore}', 'camera:$cameraBefore'],
+      );
+      app.dispose();
+    });
+
+    test('dispose clears ring timers and closes active call media', () async {
+      final h = harness('00000000-0000-4000-8000-0000000000d1', 'dispose');
+      final app = h.app;
+      final chatId = h.chatId;
+      final chat = app.conversation(chatId)!;
+      app.callsOnControl(
+        chat,
+        ChatMessage(
+          seq: 1,
+          mine: false,
+          time: DateTime.now(),
+          text: '',
+          sender: 'bob',
+          ctl: 'call',
+          data: {'id': callB, 'e': 'start'},
+        ),
+        live: true,
+      );
+      expect(app.calls.ringTimers, isNotEmpty);
+      await app.joinCall(chat, callA, video: false);
+      final media = h.media();
+      app.dispose();
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      expect(app.calls.ringTimers, isEmpty);
+      expect(media.log, contains('close'));
     });
   });
 }

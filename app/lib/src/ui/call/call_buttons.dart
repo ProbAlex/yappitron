@@ -30,7 +30,8 @@ class CallHeaderActions extends StatefulWidget {
   State<CallHeaderActions> createState() => _CallHeaderActionsState();
 }
 
-class _CallHeaderActionsState extends State<CallHeaderActions> {
+class _CallHeaderActionsState extends State<CallHeaderActions>
+    with WidgetsBindingObserver {
   Timer? _poll;
   bool _polling = false;
 
@@ -43,10 +44,24 @@ class _CallHeaderActionsState extends State<CallHeaderActions> {
         (c.isGroup || !app.isBlocked(c.peer));
   }
 
+  bool get _visible {
+    if (!mounted) return false;
+    final route = ModalRoute.of(context);
+    final current = route?.isCurrent ?? true;
+    return current && TickerMode.valuesOf(context).enabled;
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.app.addListener(_onAppChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _maybeLoadCallsConfig();
     _syncPolling();
   }
 
@@ -62,20 +77,45 @@ class _CallHeaderActionsState extends State<CallHeaderActions> {
       _poll?.cancel();
       _poll = null;
     }
+    _maybeLoadCallsConfig();
     _syncPolling();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // ReceiptLifecycle updates app.foreground on the same lifecycle change; sync once it has.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _maybeLoadCallsConfig();
+      _syncPolling();
+    });
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.app.removeListener(_onAppChanged);
     _poll?.cancel();
     super.dispose();
   }
 
-  void _onAppChanged() => _syncPolling();
+  void _onAppChanged() {
+    _maybeLoadCallsConfig();
+    _syncPolling();
+  }
+
+  void _maybeLoadCallsConfig() {
+    if (widget.app.foreground && widget.app.calls.enabled == null) {
+      unawaited(widget.app.loadCallsConfig());
+    }
+  }
 
   void _syncPolling() {
-    final shouldPoll = _canCall && widget.app.activeCall == null;
+    if (!mounted) return;
+    final shouldPoll = widget.app.foreground &&
+        _visible &&
+        _canCall &&
+        widget.app.activeCall == null;
     if (!shouldPoll) {
       _polling = false;
       _poll?.cancel();
@@ -84,7 +124,7 @@ class _CallHeaderActionsState extends State<CallHeaderActions> {
     }
     if (!_polling) {
       _polling = true;
-      unawaited(widget.app.refreshActiveCall(widget.conversation.id));
+      unawaited(widget.app.refreshActiveCall(widget.conversation.id, force: true));
     }
     _poll ??= Timer.periodic(_activeCallPollInterval, (_) {
       if (!mounted) return;
@@ -94,6 +134,9 @@ class _CallHeaderActionsState extends State<CallHeaderActions> {
 
   @override
   Widget build(BuildContext context) {
+    // Depend on the route and ticker so covering the chat or disabling its subtree resyncs polling.
+    ModalRoute.of(context);
+    TickerMode.valuesOf(context);
     return ListenableBuilder(
       listenable: widget.app,
       builder: (context, _) {
@@ -111,12 +154,7 @@ class _CallHeaderActionsState extends State<CallHeaderActions> {
             constraints: BoxConstraints(maxWidth: maxButtonWidth),
             child: FilledButton(
               key: const ValueKey('join-call'),
-              onPressed: () => joinOngoingCallFromUi(
-                context,
-                app,
-                c,
-                callId: ongoing.callId,
-              ),
+              onPressed: () => joinOngoingCallFromUi(context, app, c),
               style: FilledButton.styleFrom(
                 backgroundColor: colors.accentSoft,
                 foregroundColor: colors.onAccentSoft,
