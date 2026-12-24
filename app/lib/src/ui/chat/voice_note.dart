@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../audio/voice_player.dart';
@@ -121,6 +122,7 @@ class _VoiceNoteState extends State<VoiceNote> {
         final unplayed = !widget.app.isPlayed(widget.conversationId, m.seq);
         final ink = m.mine ? c.onBubbleMine : c.text;
         final muted = ink.withValues(alpha: 0.65);
+        final canScrub = !unsupported && !downloading && duration > Duration.zero;
         return Semantics(
           container: true,
           label: VoiceStrings.summary,
@@ -199,29 +201,18 @@ class _VoiceNoteState extends State<VoiceNote> {
                                 playedColor: ink,
                                 progress: progress,
                               ),
-                              if (!unsupported &&
-                                  !downloading &&
-                                  duration > Duration.zero)
-                                SliderTheme(
-                                  data: SliderTheme.of(context).copyWith(
-                                    trackHeight: 1,
-                                    activeTrackColor: Colors.transparent,
-                                    inactiveTrackColor: Colors.transparent,
-                                    thumbColor: Colors.transparent,
-                                    overlayColor: Colors.transparent,
-                                  ),
-                                  child: Slider(
-                                    value: progress,
-                                    semanticFormatterCallback: (value) =>
-                                        '${VoiceStrings.scrub} ${voiceTime(Duration(milliseconds: (value * duration.inMilliseconds).round()))}',
-                                    onChanged: (value) async {
+                              if (canScrub)
+                                Positioned.fill(
+                                  child: _VoiceScrubber(
+                                    progress: progress,
+                                    position: active ? position : Duration.zero,
+                                    duration: duration,
+                                    onChanged: (value) {
                                       if (active && !failed) {
-                                        await playback.seek(value);
+                                        unawaited(playback.seek(value));
                                       } else {
-                                        await playback.play(
-                                          m,
-                                          a,
-                                          seekTo: value,
+                                        unawaited(
+                                          playback.play(m, a, seekTo: value),
                                         );
                                       }
                                     },
@@ -286,4 +277,94 @@ class _VoiceNoteState extends State<VoiceNote> {
       },
     );
   }
+}
+
+/// A transparent scrub handle laid over the waveform.
+///
+/// This is deliberately not a Material [Slider]. A Material slider always puts an
+/// `OverlayPortal` in the overlay for its value indicator, and on Flutter web that
+/// portal's semantics node covers the whole viewport and intercepts pointer events,
+/// which makes the play button beside the waveform unclickable when semantics are on.
+/// This handle keeps the slider role, value and increase/decrease actions for screen
+/// readers, and mouse, touch and keyboard scrubbing, without that overlay.
+class _VoiceScrubber extends StatelessWidget {
+  const _VoiceScrubber({
+    required this.progress,
+    required this.position,
+    required this.duration,
+    required this.onChanged,
+  });
+
+  final double progress;
+  final Duration position;
+  final Duration duration;
+  final ValueChanged<double> onChanged;
+
+  static const double _step = 0.05;
+
+  Duration _at(double fraction) => Duration(
+    milliseconds: (duration.inMilliseconds * fraction.clamp(0.0, 1.0)).round(),
+  );
+
+  void _seekBy(double delta) => onChanged((progress + delta).clamp(0.0, 1.0));
+
+  @override
+  Widget build(BuildContext context) {
+    return FocusableActionDetector(
+      shortcuts: const <ShortcutActivator, Intent>{
+        SingleActivator(LogicalKeyboardKey.arrowRight): _SeekForwardIntent(),
+        SingleActivator(LogicalKeyboardKey.arrowUp): _SeekForwardIntent(),
+        SingleActivator(LogicalKeyboardKey.arrowLeft): _SeekBackIntent(),
+        SingleActivator(LogicalKeyboardKey.arrowDown): _SeekBackIntent(),
+      },
+      actions: <Type, Action<Intent>>{
+        _SeekForwardIntent: CallbackAction<_SeekForwardIntent>(
+          onInvoke: (_) {
+            _seekBy(_step);
+            return null;
+          },
+        ),
+        _SeekBackIntent: CallbackAction<_SeekBackIntent>(
+          onInvoke: (_) {
+            _seekBy(-_step);
+            return null;
+          },
+        ),
+      },
+      child: Semantics(
+        container: true,
+        slider: true,
+        label: VoiceStrings.scrub,
+        value: voiceTime(position),
+        increasedValue: voiceTime(_at(progress + _step)),
+        decreasedValue: voiceTime(_at(progress - _step)),
+        onIncrease: () => _seekBy(_step),
+        onDecrease: () => _seekBy(-_step),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            void seek(Offset local) {
+              final width = constraints.maxWidth;
+              if (width <= 0) return;
+              onChanged((local.dx / width).clamp(0.0, 1.0));
+            }
+
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (details) => seek(details.localPosition),
+              onHorizontalDragStart: (details) => seek(details.localPosition),
+              onHorizontalDragUpdate: (details) => seek(details.localPosition),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _SeekForwardIntent extends Intent {
+  const _SeekForwardIntent();
+}
+
+class _SeekBackIntent extends Intent {
+  const _SeekBackIntent();
 }
