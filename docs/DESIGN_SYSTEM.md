@@ -472,11 +472,23 @@ Content-Security-Policy forbids inline scripts). It removes the splash when Flut
 background and the Tidepool accent as the theme colour.
 
 Phone screenshots from the end-to-end run (`e2e/tests/screens.spec.ts`), taken with the palette
-set to Tidepool. The chat screen is not in these; the screenshot run has no conversation to open.
+set to Tidepool.
 
 | Sign in (light) | Chats (light) | Chats (dark) | Settings (dark) |
 |:---:|:---:|:---:|:---:|
 | ![Sign in, light](img/design-v3/sign-in-light.png) | ![Chats, light](img/design-v3/chat-list-light.png) | ![Chats, dark](img/design-v3/chat-list-dark.png) | ![Settings, dark](img/design-v3/settings-dark.png) |
+
+| Chat (light) | Chat (dark) | Typing preview (light) | Typing preview (dark) |
+|:---:|:---:|:---:|:---:|
+| ![Chat, light](img/design-v3/chat-phone-light.png) | ![Chat, dark](img/design-v3/chat-phone-dark.png) | ![Typing preview, light](img/design-v3/chat-typing-phone-light.png) | ![Typing preview, dark](img/design-v3/chat-typing-phone-dark.png) |
+
+| Voice message (light) | Message menu (light) | Chat menu (light) | Chat menu (dark) |
+|:---:|:---:|:---:|:---:|
+| ![Voice note, light](img/design-v3/voice-note-phone-light.png) | ![Message menu, light](img/design-v3/message-menu-phone-light.png) | ![Chat menu, light](img/design-v3/chat-menu-phone-light.png) | ![Chat menu, dark](img/design-v3/chat-menu-phone-dark.png) |
+
+| New message (light) | New message (dark) | New group (light) | New group (dark) |
+|:---:|:---:|:---:|:---:|
+| ![New message, light](img/design-v3/new-message-empty-light.png) | ![New message, dark](img/design-v3/new-message-empty-dark.png) | ![New group, light](img/design-v3/new-message-group-light.png) | ![New group, dark](img/design-v3/new-message-group-dark.png) |
 
 ## 11. Theme builder and tokens (code map)
 
