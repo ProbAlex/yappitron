@@ -55,6 +55,11 @@ class CallSession {
 
   StreamSubscription<void>? mediaSub;
   Timer? switchTimer;
+
+  /// The last media snapshot the UI was told about, and whether a rebuild is queued.
+  String? mediaSignature;
+  bool mediaNotifyQueued = false;
+
   bool get live => state == CallState.connecting || state == CallState.connected;
 }
 
@@ -68,6 +73,18 @@ class IncomingCall {
 
   /// When the start message was written (its timestamp, not the arrival time).
   final DateTime at;
+}
+
+/// A call known to be going on in a chat, from a control message or an active-call lookup.
+class OngoingCall {
+  OngoingCall({required this.callId, required this.updatedAt, this.startedBy});
+  final String callId;
+
+  /// When this device last saw the call active or heard from it.
+  DateTime updatedAt;
+
+  /// Username that started the call, when known from a start message.
+  String? startedBy;
 }
 
 /// Call state held by [YapApp] (one holder so the app state needs one field).
@@ -84,6 +101,19 @@ class CallsState {
   /// callId -> (device id -> username), learned from `hello` control messages. Device ids are
   /// what LiveKit knows; usernames come from MLS, which authenticates the sender.
   final Map<String, Map<String, String>> namesByCall = {};
+
+  /// conversation id -> the call known to be going on in it.
+  final Map<String, OngoingCall> ongoingByChat = {};
+
+  /// Chats whose last active-call lookup failed (502 or network): a known ongoing call is kept,
+  /// and a start without one is refused instead of creating a second room.
+  final Set<String> activeCallLookupFailed = {};
+
+  /// When each chat's active call was last checked, for the lookup throttle.
+  final Map<String, DateTime> activeCallCheckedAt = {};
+
+  /// How long a successful or attempted lookup is reused before asking the server again.
+  Duration activeCallRefresh = const Duration(seconds: 5);
 
   /// Builds the media layer. Tests replace it with a fake.
   CallMedia Function()? mediaFactory;
