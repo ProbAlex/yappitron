@@ -40,11 +40,11 @@ test('profile invite, local search, pasted photo and shared media', async ({ bro
     }, photo);
     await expect(a.getByRole('alertdialog').getByText(`Send to ${bob}`, { exact: true })).toBeVisible();
     await button(a, 'Send').click();
-    await expect(b.getByLabel(/pasted\.png/).first()).toBeVisible();
+    await expect(b.getByLabel(/pasted\.jpg/).first()).toBeVisible();
     await button(a, 'Chat menu').click();
     await button(a, 'Shared media').click();
     await expect(a.getByText('Shared media').first()).toBeVisible();
-    await expect(a.getByLabel(/pasted\.png/).first()).toBeVisible();
+    await expect(a.getByLabel(/pasted\.jpg/).first()).toBeVisible();
   } finally {
     await ctxA.close();
     await ctxB.close();
