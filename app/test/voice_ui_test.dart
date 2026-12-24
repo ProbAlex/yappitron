@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -44,6 +46,21 @@ void main() {
     );
     await tester.pump(wait);
     return gesture;
+  }
+
+
+  Future<void> lockRecording(
+    WidgetTester tester,
+    FakeVoiceRecorder recorder, {
+    Duration recorded = const Duration(seconds: 2),
+  }) async {
+    final gesture = await hold(tester);
+    recorder.advance(recorded);
+    await tester.pump(const Duration(milliseconds: 100));
+    await gesture.moveBy(const Offset(0, -100));
+    await tester.pump();
+    await gesture.up();
+    await tester.pump();
   }
 
   testWidgets('a plain tap does not start recording or open the recorder', (
@@ -344,4 +361,136 @@ void main() {
       expect(find.byTooltip(VoiceStrings.record), findsOneWidget);
     },
   );
+  testWidgets('a delayed pause does not overwrite a stop in progress', (
+    tester,
+  ) async {
+    final recorder = _DelayedVoiceRecorder();
+    final sent = <VoiceClip>[];
+    await show(tester, recorder, sent);
+    await lockRecording(tester, recorder);
+    await tester.tap(find.byTooltip(VoiceStrings.pauseRecording));
+    await tester.pump();
+    expect(recorder.pauseCalls, 1);
+    expect(find.byTooltip(VoiceStrings.pauseRecording), findsOneWidget);
+    await tester.tap(find.byTooltip(VoiceStrings.stop));
+    await tester.pump();
+    expect(find.text(VoiceStrings.finishing), findsOneWidget);
+    recorder.pauseGate.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(find.text(VoiceStrings.finishing), findsOneWidget);
+    expect(find.byTooltip(VoiceStrings.resume), findsNothing);
+    expect(find.byTooltip(VoiceStrings.stop), findsNothing);
+    recorder.stopGate.complete();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip(VoiceStrings.listenBack), findsOneWidget);
+    expect(find.byTooltip(VoiceStrings.send), findsOneWidget);
+    expect(recorder.disposeCalls, 1);
+    expect(recorder.disposed, isTrue);
+    expect(sent, isEmpty);
+    await tester.tap(find.byTooltip(VoiceStrings.discard));
+    await tester.pumpAndSettle();
+    expect(recorder.disposeCalls, 1);
+  });
+
+  testWidgets('a delayed resume does not overwrite a stop in progress', (
+    tester,
+  ) async {
+    final recorder = _DelayedVoiceRecorder();
+    final sent = <VoiceClip>[];
+    await show(tester, recorder, sent);
+    await lockRecording(tester, recorder);
+    await tester.tap(find.byTooltip(VoiceStrings.pauseRecording));
+    await tester.pump();
+    recorder.pauseGate.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(recorder.paused, isTrue);
+    expect(find.byTooltip(VoiceStrings.resume), findsOneWidget);
+    await tester.tap(find.byTooltip(VoiceStrings.resume));
+    await tester.pump();
+    expect(recorder.resumeCalls, 1);
+    expect(find.byTooltip(VoiceStrings.resume), findsOneWidget);
+    await tester.tap(find.byTooltip(VoiceStrings.stop));
+    await tester.pump();
+    expect(find.text(VoiceStrings.finishing), findsOneWidget);
+    recorder.resumeGate.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(find.text(VoiceStrings.finishing), findsOneWidget);
+    expect(find.byTooltip(VoiceStrings.pauseRecording), findsNothing);
+    expect(find.byTooltip(VoiceStrings.resume), findsNothing);
+    recorder.stopGate.complete();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip(VoiceStrings.listenBack), findsOneWidget);
+    expect(find.byTooltip(VoiceStrings.send), findsOneWidget);
+    expect(recorder.disposeCalls, 1);
+    await tester.tap(find.byTooltip(VoiceStrings.discard));
+    await tester.pumpAndSettle();
+    expect(recorder.disposeCalls, 1);
+  });
+
+  testWidgets('disposing while a stop is pending leaves disposal to finish', (
+    tester,
+  ) async {
+    final recorder = _DelayedVoiceRecorder();
+    final sent = <VoiceClip>[];
+    await show(tester, recorder, sent);
+    await lockRecording(tester, recorder);
+    await tester.tap(find.byTooltip(VoiceStrings.stop));
+    await tester.pump();
+    expect(find.text(VoiceStrings.finishing), findsOneWidget);
+    expect(recorder.stopCalls, 1);
+    expect(recorder.disposeCalls, 0);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(recorder.disposeCalls, 0);
+    recorder.stopGate.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(recorder.disposeCalls, 1);
+    expect(recorder.disposed, isTrue);
+  });
+
+}
+
+/// A recorder whose pause, resume and stop wait for the test to release them.
+class _DelayedVoiceRecorder extends FakeVoiceRecorder {
+  final pauseGate = Completer<void>();
+  final resumeGate = Completer<void>();
+  final stopGate = Completer<void>();
+  int pauseCalls = 0;
+  int resumeCalls = 0;
+  int stopCalls = 0;
+  int disposeCalls = 0;
+  bool _disposed = false;
+
+  @override
+  Future<void> pause() async {
+    pauseCalls++;
+    await pauseGate.future;
+    await super.pause();
+  }
+
+  @override
+  Future<void> resume() async {
+    resumeCalls++;
+    await resumeGate.future;
+    await super.resume();
+  }
+
+  @override
+  Future<VoiceClip?> stop() async {
+    stopCalls++;
+    await stopGate.future;
+    return super.stop();
+  }
+
+  @override
+  Future<void> dispose() async {
+    disposeCalls++;
+    if (_disposed) return;
+    _disposed = true;
+    await super.dispose();
+  }
 }
