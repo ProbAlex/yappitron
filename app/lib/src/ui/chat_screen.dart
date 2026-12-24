@@ -15,6 +15,7 @@ import 'chat/chat_header.dart';
 import 'chat/chat_timeline.dart';
 import 'chat/composer.dart';
 import 'chat/message_list.dart';
+import 'chat/pinned_messages_sheet.dart';
 import 'chat/voice_playback.dart';
 import 'groups/group_chrome.dart';
 import 'home/chat_actions_ui.dart';
@@ -342,6 +343,7 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
     final hasRows = entries.isNotEmpty;
     // The server says there are messages but none are held here yet: the history is loading.
     final loading = !hasRows && c.lastSeq > 0;
+    final pins = app.pinnedMessages(c.id);
     _measureHeader();
 
     final messages = loading
@@ -354,7 +356,7 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
             conversation: c,
             controller: _scroll,
             entries: entries,
-            topPadding: _headerHeight,
+            topPadding: _headerHeight + (pins.isEmpty ? 0 : kPinnedBarHeight),
             highlightSeq: _highlightSeq,
             enterSeqs: enter,
             crossfadeSeqs: solidified,
@@ -396,6 +398,19 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
                       ),
                     ),
                   ),
+                  if (pins.isNotEmpty)
+                    Positioned(
+                      top: _headerHeight,
+                      left: 0,
+                      right: 0,
+                      child: RepaintBoundary(
+                        child: PinnedMessagesBar(
+                          app: app,
+                          conversation: c,
+                          messages: pins,
+                        ),
+                      ),
+                    ),
                   Positioned(
                     right: YapSpace.lg,
                     bottom: YapSpace.md,

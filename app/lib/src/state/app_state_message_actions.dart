@@ -138,6 +138,30 @@ extension YapAppMessageActions on YapApp {
     await _send(c, ctl: 'react', data: {'t': seq, 'e': emoji, 'on': true});
   }
 
+  /// Pin or unpin an ordinary message in a chat. Any joined member may pin any message. The
+  /// control is encrypted like any other and every device keeps the newest pin per message.
+  Future<void> setMessagePinned(String conversationId, int seq, bool on) async {
+    final c = _conversationFor(conversationId);
+    final m = _messageFor(c, seq);
+    if (m.retracted) {
+      throw MessageActionException(
+        MessageActionFailure.notFound,
+        ChatStrings.notFound,
+      );
+    }
+    await _send(c, ctl: 'pin', data: {'t': seq, 'on': on});
+  }
+
+  /// The pinned messages of [conversationId] that are still here, newest first.
+  List<ChatMessage> pinnedMessages(String conversationId) {
+    final c = _convs[conversationId];
+    if (c == null) return const [];
+    return [
+      for (final m in c.pinnedMessages)
+        if (!isHiddenFromBlocked(m)) m,
+    ];
+  }
+
   /// Replace the text of one of my messages. Only within [editWindow] of sending it. The text is
   /// trimmed; a message with files may have its text removed.
   Future<void> editMessage(
