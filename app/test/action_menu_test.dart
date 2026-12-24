@@ -229,6 +229,38 @@ void main() {
       expect(log.taken, isEmpty);
     });
 
+    testWidgets('a slow swipe past the distance threshold closes the menu before pointer up', (tester) async {
+      final log = _Log();
+      await pumpAt(tester, phone, _target(log));
+      await _longPress(tester, find.text('Bea'));
+      final g = await tester.startGesture(tester.getCenter(find.text('Mute')));
+      await g.moveBy(const Offset(0, 90));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Mute'), findsNothing, reason: 'the menu closes as soon as the pointer crosses 80 px down');
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(log.taken, isEmpty);
+    });
+
+    testWidgets('a small swipe below the distance threshold closes nothing and a tap still chooses', (tester) async {
+      final log = _Log();
+      await pumpAt(tester, desktop, _target(log));
+      await _secondaryTap(tester, find.text('Bea'));
+      final out = await tester.startGesture(tester.getCenter(find.text('Mute')));
+      await out.moveBy(const Offset(30, 0));
+      await out.up();
+      await tester.pumpAndSettle();
+      expect(find.text('Mute'), findsOneWidget, reason: 'short sideways travel does not dismiss');
+
+      final tap = await tester.startGesture(tester.getCenter(find.text('Mute')));
+      await tap.moveBy(const Offset(10, 10));
+      await tap.up();
+      await tester.pumpAndSettle();
+      expect(log.taken, ['mute']);
+      expect(find.text('Mute'), findsNothing);
+    });
+
     testWidgets('a long menu scrolls instead of dismissing on a vertical drag', (tester) async {
       final log = _Log();
       final many = [
@@ -304,9 +336,12 @@ void main() {
       await pumpAt(tester, phone, _target(log));
       await _longPress(tester, find.text('Bea'));
       expect(tester.widget<BackdropFilter>(find.byType(BackdropFilter)).filter, ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10));
-      await tester.fling(find.text('Mute'), const Offset(0, 300), 1200);
+      // Cross the distance threshold, then look at the first frame of the exit animation.
+      final g = await tester.startGesture(tester.getCenter(find.text('Mute')));
+      await g.moveBy(const Offset(0, 90));
       await tester.pump(const Duration(milliseconds: 25));
       expect(tester.widget<BackdropFilter>(find.byType(BackdropFilter)).filter, ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10));
+      await g.up();
       await tester.pumpAndSettle();
       expect(find.text('Mute'), findsNothing);
     });

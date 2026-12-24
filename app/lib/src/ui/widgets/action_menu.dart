@@ -42,6 +42,10 @@ class YapSwipeGestureScope extends InheritedWidget {
 /// Space between the lifted target and the menu.
 const double _gap = 8;
 
+/// Pointer travel on the menu that dismisses it: sideways out, or down when the menu is at rest.
+const double _dismissSwipeX = 60;
+const double _dismissSwipeDown = 80;
+
 /// Keep the menu this far from the screen edges (on top of the safe area).
 const double _edge = 16;
 
@@ -693,6 +697,12 @@ class _MenuPanelState extends State<_MenuPanel> {
   YapMenuSubmenu? _submenu;
   final ScrollController _scroll = ScrollController();
 
+  // Raw pointer tracking for the distance-based swipe dismissal, so it also sees moves when the
+  // scroll view wins the gesture arena.
+  int? _pointer;
+  Offset? _down;
+  bool _downAtRest = true;
+
   @override
   void initState() {
     super.initState();
@@ -715,6 +725,34 @@ class _MenuPanelState extends State<_MenuPanel> {
   }
 
   List<YapMenuEntry> get _shown => _submenu?.entries ?? widget.entries;
+
+  void _onPointerDown(PointerDownEvent event) {
+    if (_pointer != null) return;
+    _pointer = event.pointer;
+    _down = event.position;
+    _downAtRest = !_scroll.hasClients || _scroll.offset <= 0;
+  }
+
+  void _onPointerMove(PointerMoveEvent event) {
+    if (event.pointer != _pointer) return;
+    final down = _down;
+    if (down == null) return;
+    final delta = event.position - down;
+    final atRest = !_scroll.hasClients || _scroll.offset <= 0;
+    final swipedOut = delta.dx.abs() >= _dismissSwipeX;
+    final swipedDown = delta.dy >= _dismissSwipeDown && _downAtRest && atRest;
+    if (swipedOut || swipedDown) {
+      _pointer = null;
+      _down = null;
+      widget.onDismiss();
+    }
+  }
+
+  void _onPointerEnd(PointerEvent event) {
+    if (event.pointer != _pointer) return;
+    _pointer = null;
+    _down = null;
+  }
 
   void _choose(VoidCallback action) => widget.onChoose(action);
 
@@ -796,20 +834,15 @@ class _MenuPanelState extends State<_MenuPanel> {
       }
     }
 
-    return GestureDetector(
+    return Listener(
       behavior: HitTestBehavior.opaque,
-      // A quick swipe down closes the menu at rest; once the menu has scrolled, a drag belongs
-      // to the list. A quick swipe out to either side always closes it.
-      onVerticalDragEnd: (d) {
-        if (d.primaryVelocity != null &&
-            d.primaryVelocity! > 300 &&
-            (!_scroll.hasClients || _scroll.offset <= 0)) {
-          widget.onDismiss();
-        }
-      },
-      onHorizontalDragEnd: (d) {
-        if (d.primaryVelocity != null && d.primaryVelocity!.abs() > 300) widget.onDismiss();
-      },
+      // A swipe out to either side closes the menu; a downward swipe closes it when the menu is
+      // at rest at pointer-down and still at the top. A drag over a scrolled menu stays with the
+      // list, and a tap with small jitter belongs to the row under it.
+      onPointerDown: _onPointerDown,
+      onPointerMove: _onPointerMove,
+      onPointerUp: _onPointerEnd,
+      onPointerCancel: _onPointerEnd,
       child: Semantics(
         scopesRoute: true,
         namesRoute: true,
