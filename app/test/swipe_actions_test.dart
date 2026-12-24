@@ -7,6 +7,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yappitron/src/api/api_client.dart';
@@ -151,6 +152,43 @@ void main() {
       await tester.tap(rowAction('Bea', ChatActionStrings.deleteConfirmAction));
       await settle(tester);
       expect(calls.delete, ['Bea']);
+    });
+
+    testWidgets('a swipe panel action exposes a semantics tap and fills the row height', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final calls = _Calls();
+      await pumpAt(tester, phone, _rowHarness(calls));
+      await tester.drag(find.text('Bea').first, const Offset(-260, 0));
+      await settle(tester);
+
+      final node = tester.getSemantics(find.bySemanticsLabel(ChatActionStrings.deleteConfirmAction).first);
+      expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+      // The panel tile, not just the text, takes taps over the full row height.
+      final row = tester.getRect(find.byType(ChatRow));
+      await tester.tapAt(Offset(row.right - 40, row.top + 6));
+      await settle(tester);
+      expect(calls.delete, ['Bea']);
+
+      await tester.drag(find.text('Bea').first, const Offset(-260, 0));
+      await settle(tester);
+      final again = tester.getSemantics(find.bySemanticsLabel(ChatActionStrings.deleteConfirmAction).first);
+      again.owner!.performAction(again.id, SemanticsAction.tap);
+      await settle(tester);
+      expect(calls.delete, ['Bea', 'Bea']);
+      semantics.dispose();
+    });
+
+    testWidgets('starting a horizontal swipe clears the pressed row scale', (tester) async {
+      final calls = _Calls();
+      await pumpAt(tester, phone, _rowHarness(calls));
+      final gesture = await tester.startGesture(tester.getCenter(find.text('Bea').first));
+      await tester.pump();
+      expect(tester.widget<AnimatedScale>(find.byType(AnimatedScale)).scale, lessThan(1));
+      await gesture.moveBy(const Offset(-120, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(tester.widget<AnimatedScale>(find.byType(AnimatedScale)).scale, 1);
+      await gesture.up();
+      await settle(tester);
     });
 
     testWidgets('tapping an open row closes the panel instead of opening the chat', (tester) async {

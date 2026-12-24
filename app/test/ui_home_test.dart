@@ -825,7 +825,10 @@ void main() {
         expect(find.text('cal'), findsNothing);
         await tester.tap(find.text(ChatActionStrings.undo));
         await tester.pumpAndSettle();
-        // Let the open-chat receipt debounce fire so no timer is left pending.
+        // The selection was cleared when the chat was deleted, so undoing does not reopen it.
+        expect(find.text(HomeStrings.selectChat), findsOneWidget);
+        expect(find.text('cal'), findsOneWidget);
+        // Let any receipt debounce finish so no timer is left pending.
         await tester.pump(const Duration(seconds: 2));
       },
     );

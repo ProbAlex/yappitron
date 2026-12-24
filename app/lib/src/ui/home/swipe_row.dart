@@ -19,6 +19,7 @@ class SwipeRow extends StatefulWidget {
     this.startActions = const [],
     this.endActions = const [],
     this.enabled = true,
+    this.onDragStart,
   });
 
   final Widget child;
@@ -31,6 +32,9 @@ class SwipeRow extends StatefulWidget {
 
   /// Off on desktop and wide layouts, where the row's menu does the same job.
   final bool enabled;
+
+  /// Called when a horizontal swipe starts, so a pressed row can drop its press feedback.
+  final VoidCallback? onDragStart;
 
   /// Width of one action in a panel.
   static const double actionWidth = 80;
@@ -108,6 +112,7 @@ class _SwipeRowState extends State<SwipeRow> with SingleTickerProviderStateMixin
   }
 
   void _dragStart(DragStartDetails _) {
+    widget.onDragStart?.call();
     _slide.stop();
     _ticked = false;
   }
@@ -155,7 +160,7 @@ class _SwipeRowState extends State<SwipeRow> with SingleTickerProviderStateMixin
                 bottom: 0,
                 width: _startWidth,
                 child: ExcludeSemantics(
-                  excluding: !_open,
+                  excluding: !_open || _slide.value <= 0,
                   child: _Panel(actions: widget.startActions, onAction: _closeImmediately),
                 ),
               ),
@@ -166,7 +171,7 @@ class _SwipeRowState extends State<SwipeRow> with SingleTickerProviderStateMixin
                 bottom: 0,
                 width: _endWidth,
                 child: ExcludeSemantics(
-                  excluding: !_open,
+                  excluding: !_open || _slide.value >= 0,
                   child: _Panel(actions: widget.endActions, onAction: _closeImmediately),
                 ),
               ),
@@ -189,31 +194,36 @@ class _SwipeRowState extends State<SwipeRow> with SingleTickerProviderStateMixin
                   },
                 ),
               },
-              child: AnimatedBuilder(
-                animation: _slide,
-                // The row subtree is built once per rebuild, not once per animation frame.
-                child: RepaintBoundary(
-                  child: Material(
-                    color: canvas,
-                    child: Stack(
-                      children: [
-                        widget.child,
-                        // While open, a tap on the row closes it instead of opening the chat.
-                        if (_open)
-                          Positioned.fill(
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: _close,
-                              child: const SizedBox.expand(),
+              child: ExcludeSemantics(
+                // While open, the panels are the actions on offer; the row and its tap-to-close
+                // overlay stay out of their way for screen readers and browser hit testing.
+                excluding: _open,
+                child: AnimatedBuilder(
+                  animation: _slide,
+                  // The row subtree is built once per rebuild, not once per animation frame.
+                  child: RepaintBoundary(
+                    child: Material(
+                      color: canvas,
+                      child: Stack(
+                        children: [
+                          widget.child,
+                          // While open, a tap on the row closes it instead of opening the chat.
+                          if (_open)
+                            Positioned.fill(
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: _close,
+                                child: const SizedBox.expand(),
+                              ),
                             ),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                ),
-                builder: (context, child) => Transform.translate(
-                  offset: Offset(_slide.value, 0),
-                  child: child,
+                  builder: (context, child) => Transform.translate(
+                    offset: Offset(_slide.value, 0),
+                    child: child,
+                  ),
                 ),
               ),
             ),
@@ -229,10 +239,16 @@ class _Panel extends StatelessWidget {
   final List<YapMenuAction> actions;
   final VoidCallback onAction;
 
+  void _run(YapMenuAction a) {
+    onAction();
+    a.onTap();
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.yap;
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final a in actions)
           SizedBox(
@@ -242,12 +258,10 @@ class _Panel extends StatelessWidget {
               child: Semantics(
                 button: true,
                 label: a.label,
+                onTap: () => _run(a),
                 excludeSemantics: true,
                 child: InkWell(
-                  onTap: () {
-                    onAction();
-                    a.onTap();
-                  },
+                  onTap: () => _run(a),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: YapSpace.xs),
                     child: Column(
