@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../api/api_client.dart';
+import '../../state/models.dart';
 import '../strings/new_message.dart';
 import '../theme/theme.dart';
 import '../theme/glow_send_button.dart';
@@ -17,6 +18,10 @@ import 'new_message_model.dart';
 /// Width from which the sheet is a centred panel.
 const double _panelWidth = 560;
 const double _wideBreakpoint = 600;
+
+/// Outline width for the To: field and the composer. Kept the same at rest and on focus so
+/// focusing never shifts the field's content.
+const double _fieldBorderWidth = 2;
 
 /// Opens the sheet. Completes with the id of the conversation that was sent into, or null when
 /// the sheet was closed without sending. Closing it creates nothing.
@@ -82,7 +87,12 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
   final _groupName = TextEditingController();
   final _body = TextEditingController();
   final _bodyFocus = FocusNode();
+  final _toInputKey = GlobalKey();
   String _typingToken = '';
+  Suggestions? _cachedSuggestions;
+  List<String> _cachedSuggestionNames = const [];
+  String? _cachedSuggestionMe;
+  int? _cachedSuggestionChatsStamp;
 
   @override
   void initState() {
@@ -186,6 +196,69 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
     _toFocus.requestFocus();
   }
 
+  /// The suggestions only change when the people, the chat data or the blocked set change.
+  /// Hashing the chat data is cheaper than sorting and copying it on every rebuild.
+  Suggestions _suggestions() {
+    final actions = model.actions;
+    final names = model.names;
+    final me = actions.me;
+    final chats = actions.chats;
+    final stamp = _chatStamp(chats, actions);
+    final cached = _cachedSuggestions;
+    if (cached != null &&
+        me == _cachedSuggestionMe &&
+        stamp == _cachedSuggestionChatsStamp &&
+        _sameNames(names, _cachedSuggestionNames)) {
+      return cached;
+    }
+    final next = suggestionsFor(
+      chats: chats,
+      me: me,
+      isBlocked: actions.isBlocked,
+      exclude: names.toSet(),
+      limit: _suggestionLimit,
+    );
+    _cachedSuggestions = next;
+    _cachedSuggestionNames = List.of(names);
+    _cachedSuggestionMe = me;
+    _cachedSuggestionChatsStamp = stamp;
+    return next;
+  }
+
+  static int _chatStamp(List<Conversation> chats, NewMessageActions actions) {
+    var stamp = Object.hash(chats.length, actions.me);
+    for (final c in chats) {
+      stamp = Object.hash(
+        stamp,
+        c.id,
+        c.isGroup,
+        c.peer,
+        c.last?.time.microsecondsSinceEpoch,
+      );
+      if (c.isGroup) {
+        for (final m in c.members) {
+          stamp = Object.hash(
+            stamp,
+            m.username,
+            m.active,
+            actions.isBlocked(m.username),
+          );
+        }
+      } else {
+        stamp = Object.hash(stamp, actions.isBlocked(c.peer));
+      }
+    }
+    return stamp;
+  }
+
+  static bool _sameNames(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
   Future<void> _send() async {
     final text = _body.text;
     final pending = _visibleTo.trim();
@@ -216,13 +289,7 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
     final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.6;
     final locked = model.locked;
     final visible = _visibleTo.trim();
-    final suggestions = suggestionsFor(
-      chats: model.actions.chats,
-      me: model.actions.me,
-      isBlocked: model.actions.isBlocked,
-      exclude: model.names.toSet(),
-      limit: _suggestionLimit,
-    );
+    final suggestions = _suggestions();
     final composerLabel = isGroup
         ? NewMessageStrings.messageGroup
         : people.isEmpty
@@ -278,10 +345,14 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
                       ],
                       controller: _to,
                       focusNode: _toFocus,
+                      inputKey: _toInputKey,
                       enabled: !locked,
                       onChanged: _onToChanged,
                       onSubmitted: _onToSubmitted,
-                      onRemove: (name) => model.remove(name),
+                      onRemove: (name) {
+                        model.remove(name);
+                        _toFocus.requestFocus();
+                      },
                     ),
                     if (visible.isNotEmpty || model.checkingInput) ...[
                       const SizedBox(height: YapSpace.sm),
@@ -344,8 +415,7 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
               controller: _body,
               focusNode: _bodyFocus,
               label: composerLabel,
-              canSend: model.canSend(_body.text),
-              onChanged: (_) => setState(() {}),
+              canSend: model.canSend,
               onSend: _send,
             ),
           ],
@@ -438,6 +508,7 @@ class _ToField extends StatelessWidget {
     required this.chips,
     required this.controller,
     required this.focusNode,
+    required this.inputKey,
     required this.enabled,
     required this.onChanged,
     required this.onSubmitted,
@@ -449,6 +520,9 @@ class _ToField extends StatelessWidget {
   final List<_ChipData> chips;
   final TextEditingController controller;
   final FocusNode focusNode;
+
+  /// Keeps the input's element and focus alive while chips move around it between rows.
+  final GlobalKey inputKey;
   final bool enabled;
   final ValueChanged<String> onChanged;
   final ValueChanged<String> onSubmitted;
@@ -521,7 +595,7 @@ class _ToField extends StatelessWidget {
               decoration: BoxDecoration(
                 color: c.surfaceRaised,
                 borderRadius: BorderRadius.circular(YapRadius.md),
-                border: Border.all(color: outline, width: focused ? 2 : 1),
+                border: Border.all(color: outline, width: _fieldBorderWidth),
               ),
               child: LayoutBuilder(
                 builder: (context, constraints) {
@@ -551,6 +625,7 @@ class _ToField extends StatelessWidget {
                   }
 
                   final input = Semantics(
+                    key: inputKey,
                     label: NewMessageStrings.toLabel,
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(
@@ -1033,15 +1108,13 @@ class _Composer extends StatelessWidget {
     required this.focusNode,
     required this.label,
     required this.canSend,
-    required this.onChanged,
     required this.onSend,
   });
 
   final TextEditingController controller;
   final FocusNode focusNode;
   final String label;
-  final bool canSend;
-  final ValueChanged<String> onChanged;
+  final bool Function(String text) canSend;
   final VoidCallback onSend;
 
   @override
@@ -1051,6 +1124,15 @@ class _Composer extends StatelessWidget {
     final pillBorder = OutlineInputBorder(
       borderRadius: BorderRadius.circular(YapRadius.pill),
       borderSide: BorderSide.none,
+    );
+    final enabledBorder = pillBorder.copyWith(
+      borderSide: BorderSide(
+        color: c.border.withAlpha(0x66),
+        width: _fieldBorderWidth,
+      ),
+    );
+    final focusedBorder = pillBorder.copyWith(
+      borderSide: BorderSide(color: c.accent, width: _fieldBorderWidth),
     );
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -1079,7 +1161,6 @@ class _Composer extends StatelessWidget {
                     maxLines: 1,
                     textInputAction: TextInputAction.send,
                     textCapitalization: TextCapitalization.sentences,
-                    onChanged: onChanged,
                     onSubmitted: (_) => onSend(),
                     style: theme.textTheme.bodyLarge?.copyWith(color: c.text),
                     cursorColor: c.accent,
@@ -1101,15 +1182,9 @@ class _Composer extends StatelessWidget {
                         horizontal: YapSpace.lg,
                         vertical: YapSpace.md,
                       ),
-                      border: pillBorder,
-                      enabledBorder: pillBorder.copyWith(
-                        borderSide: BorderSide(
-                          color: c.border.withAlpha(0x66),
-                        ),
-                      ),
-                      focusedBorder: pillBorder.copyWith(
-                        borderSide: BorderSide(color: c.accent, width: 2),
-                      ),
+                      border: enabledBorder,
+                      enabledBorder: enabledBorder,
+                      focusedBorder: focusedBorder,
                       disabledBorder: pillBorder,
                       counterText: '',
                     ),
@@ -1118,12 +1193,18 @@ class _Composer extends StatelessWidget {
               ),
             ),
             const SizedBox(width: YapSpace.sm),
-            GlowSendButton(
-              icon: Icons.arrow_upward,
-              active: canSend,
-              onPressed: canSend ? onSend : null,
-              tooltip: NewMessageStrings.send,
-              semanticLabel: NewMessageStrings.send,
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller,
+              builder: (context, value, _) {
+                final send = canSend(value.text);
+                return GlowSendButton(
+                  icon: Icons.arrow_upward,
+                  active: send,
+                  onPressed: send ? onSend : null,
+                  tooltip: NewMessageStrings.send,
+                  semanticLabel: NewMessageStrings.send,
+                );
+              },
             ),
           ],
         ),
