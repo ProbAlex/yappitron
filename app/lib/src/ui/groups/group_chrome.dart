@@ -16,6 +16,7 @@ import '../settings/chat_settings_sheet.dart';
 import '../strings/groups.dart';
 import 'group_info_screen.dart';
 import '../strings/chat.dart';
+import '../theme/theme.dart';
 
 /// The title of a group's chat: its name, and how many people are in it. Tapping it opens the
 /// group's info.
@@ -41,7 +42,12 @@ class GroupAppBarTitle extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ChatTimerTitle(name: c.title, seconds: app.timerSecondsFor(c)),
-            Text(GroupStrings.membersCount(count), style: Theme.of(context).textTheme.labelSmall),
+            Text(
+              GroupStrings.membersCount(count),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
           ],
         ),
       ),
@@ -112,12 +118,31 @@ class GroupInviteBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = conversation;
     final creator = c.creator ?? c.peer;
-    return MaterialBanner(
-      content: Text(GroupStrings.inviteBanner(creator, c.title)),
-      actions: [
-        TextButton(onPressed: () => _run(context, () => app.decline(c)), child: const Text(ChatStrings.decline)),
-        FilledButton(onPressed: () => _run(context, () => app.accept(c)), child: const Text(ChatStrings.accept)),
-      ],
+    return _BannerCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(GroupStrings.inviteBanner(creator, c.title)),
+          const SizedBox(height: YapSpace.sm),
+          Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: YapSpace.xs,
+            runSpacing: YapSpace.xs,
+            children: [
+              TextButton(
+                onPressed: () => _run(context, () => app.decline(c)),
+                child: const Text(ChatStrings.decline),
+              ),
+              FilledButton(
+                onPressed: () => _run(context, () => app.accept(c)),
+                child: const Text(ChatStrings.accept),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -135,8 +160,35 @@ class GroupRemovedBanner extends StatelessWidget {
   const GroupRemovedBanner({super.key});
 
   @override
-  Widget build(BuildContext context) => const MaterialBanner(
-        content: Text(GroupStrings.removedBanner),
-        actions: [SizedBox.shrink()],
+  Widget build(BuildContext context) => const _BannerCard(
+        child: Text(GroupStrings.removedBanner),
       );
+}
+
+/// The banner shell around the group strips: a surface card with a hairline edge, like the
+/// request and stale bars in the chat.
+class _BannerCard extends StatelessWidget {
+  const _BannerCard({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.yap;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(
+        YapSpace.md,
+        YapSpace.xs,
+        YapSpace.md,
+        0,
+      ),
+      padding: const EdgeInsets.all(YapSpace.md),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(YapRadius.md),
+        border: Border.all(color: c.divider),
+      ),
+      child: child,
+    );
+  }
 }
