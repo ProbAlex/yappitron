@@ -401,6 +401,13 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
                     bottom: YapSpace.md,
                     child: _JumpButton(visible: _showJump, unread: away, onPressed: _jumpToLatest),
                   ),
+                  if (_undoSeq != null)
+                    Positioned(
+                      left: YapSpace.md,
+                      right: YapSpace.md,
+                      bottom: 0,
+                      child: UndoPill(onUndo: () => _undo(c)),
+                    ),
                 ],
               ),
             ),
@@ -420,7 +427,11 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
                   ? const GroupRemovedBanner()
                   : StaleBar(app: app, conversation: c),
             if (c.state == ConversationState.declined) const NoticeBar(text: ChatStrings.declinedBanner),
-            if (app.busy.contains(c.id)) const LinearProgressIndicator(),
+            // Fixed-height slot so the busy bar appearing never moves the composer.
+            SizedBox(
+              height: 4,
+              child: app.busy.contains(c.id) ? const LinearProgressIndicator(minHeight: 4) : null,
+            ),
             ValueListenableBuilder<PendingPreview?>(
               valueListenable: app.pendingPreview,
               builder: (context, pending, _) => pending == null
@@ -430,11 +441,6 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
                       child: PreviewBuildingChip(pending: pending),
                     ),
             ),
-            if (_undoSeq != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(YapSpace.md, 0, YapSpace.md, 0),
-                child: UndoPill(onUndo: () => _undo(c)),
-              ),
             ChatComposer(
               app: app,
               conversation: c,

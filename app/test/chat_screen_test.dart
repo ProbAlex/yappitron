@@ -483,7 +483,7 @@ void main() {
     sem.dispose();
   });
 
-  testWidgets('Enter sends, and the field clears', (tester) async {
+  testWidgets('Enter sends, and keeps the text with a plain error when the send fails', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     final controller = TextEditingController(text: 'hi there');
@@ -498,8 +498,10 @@ void main() {
       offset: controller.text.length,
     );
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    expect(controller.text, isEmpty);
+    expect(controller.text, 'hi there');
+    expect(find.text(ChatStrings.couldNotSend), findsOneWidget);
     sem.dispose();
   });
 
