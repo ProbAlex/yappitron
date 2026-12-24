@@ -12,6 +12,7 @@ import '../../state/models.dart';
 import '../settings/chat_settings_sheet.dart';
 import '../strings/chat_actions.dart';
 import '../strings/home.dart';
+import '../strings/menu.dart';
 import '../theme/theme.dart';
 import '../theme/yap_sheet.dart';
 import '../widgets/action_menu.dart';
@@ -39,17 +40,33 @@ ChatActionSet chatActions(BuildContext context, YapApp app, Conversation c, {Voi
   final pin = YapMenuAction(
     label: pinned ? ChatActionStrings.unpin : ChatActionStrings.pin,
     icon: pinned ? Icons.push_pin : Icons.push_pin_outlined,
-    onTap: () => pinned ? app.unpinChat(c.id) : app.pinChat(c.id),
+    onTap: () {
+      unawaited(runChatAction(context, () => pinned ? app.unpinChat(c.id) : app.pinChat(c.id)));
+    },
   );
   final read = YapMenuAction(
     label: unread ? ChatActionStrings.markRead : ChatActionStrings.markUnread,
     icon: unread ? Icons.mark_chat_read_outlined : Icons.mark_chat_unread_outlined,
-    onTap: () => unread ? app.markRead(c) : app.markChatUnread(c.id),
+    onTap: () {
+      unawaited(runChatAction(context, () async {
+        if (unread) {
+          app.markRead(c);
+        } else {
+          await app.markChatUnread(c.id);
+        }
+      }));
+    },
   );
   final mute = YapMenuAction(
     label: muted ? ChatActionStrings.unmute : ChatActionStrings.muteTitle,
     icon: muted ? Icons.notifications_none : Icons.notifications_off_outlined,
-    onTap: () => muted ? app.unmuteChat(c.id) : showMuteSheet(context, app, c),
+    onTap: () {
+      if (muted) {
+        unawaited(runChatAction(context, () => app.unmuteChat(c.id)));
+      } else {
+        unawaited(showMuteSheet(context, app, c));
+      }
+    },
   );
   final settings = YapMenuAction(
     label: ChatActionStrings.chatSettings,
@@ -60,9 +77,11 @@ ChatActionSet chatActions(BuildContext context, YapApp app, Conversation c, {Voi
     label: c.isGroup ? ChatActionStrings.leaveGroup : ChatActionStrings.deleteChat,
     icon: c.isGroup ? Icons.logout : Icons.delete_outline,
     destructive: true,
-    onTap: () async {
-      await confirmAndDeleteChat(context, app, c);
-      if (app.pendingDelete?.conversationId == c.id) onDeleted?.call();
+    onTap: () {
+      unawaited(() async {
+        await confirmAndDeleteChat(context, app, c);
+        if (app.pendingDelete?.conversationId == c.id) onDeleted?.call();
+      }());
     },
   );
   final blocked = !c.isGroup && app.isBlocked(c.peer);
@@ -72,15 +91,19 @@ ChatActionSet chatActions(BuildContext context, YapApp app, Conversation c, {Voi
       ? YapMenuAction(
           label: ChatActionStrings.unblock,
           icon: Icons.lock_open_outlined,
-          onTap: () => unblockFromChat(context, app, c),
+          onTap: () {
+            unawaited(unblockFromChat(context, app, c));
+          },
         )
       : YapMenuAction(
           label: ChatActionStrings.blockAction,
           icon: Icons.block,
           destructive: true,
-          onTap: () async {
-            await confirmAndBlock(context, app, c);
-            if (app.pendingDelete?.conversationId == c.id) onDeleted?.call();
+          onTap: () {
+            unawaited(() async {
+              await confirmAndBlock(context, app, c);
+              if (app.pendingDelete?.conversationId == c.id) onDeleted?.call();
+            }());
           },
         );
   // The swipe panel is narrow, so its delete says just "Delete" (or "Leave" for a group).
@@ -129,21 +152,39 @@ List<YapMenuEntry> requestMenu(BuildContext context, YapApp app, Conversation c)
   ],
 ];
 
-/// Runs a request action; a server refusal is shown as a SnackBar.
-Future<void> runRequestAction(BuildContext context, Future<void> Function() action) async {
+/// Runs a row action and shows a plain SnackBar if the server refuses it or the request fails.
+/// Returns whether it succeeded, so follow-up UI (toasts, callbacks) only runs on success.
+Future<bool> runChatAction(BuildContext context, Future<void> Function() action) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
+  void report(String text) {
+    final target = context.mounted ? (ScaffoldMessenger.maybeOf(context) ?? messenger) : messenger;
+    target
+      ?..clearSnackBars()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
   try {
     await action();
+    return true;
   } on ApiException catch (e) {
-    messenger?.showSnackBar(SnackBar(content: Text(e.message)));
+    report(e.message.trim().isEmpty ? MenuStrings.actionFailed : e.message);
+    return false;
+  } catch (_) {
+    report(MenuStrings.actionFailed);
+    return false;
   }
+}
+
+/// Runs a request action; a server refusal is shown as a SnackBar.
+Future<void> runRequestAction(BuildContext context, Future<void> Function() action) async {
+  await runChatAction(context, action);
 }
 
 /// The duration choice for a mute. The chosen duration is written to the synced chat state.
 Future<void> showMuteSheet(BuildContext context, YapApp app, Conversation c) async {
   final choice = await YapSheet.show<MuteFor>(context, builder: (_) => _MuteChoices(name: c.title));
-  if (choice == null) return;
-  await app.muteChat(c.id, muteDuration(choice));
+  if (choice == null || !context.mounted) return;
+  await runChatAction(context, () => app.muteChat(c.id, muteDuration(choice)));
 }
 
 /// Asks, then deletes the chat for me (a group: leaves it too). A toast offers Undo for the undo window.
@@ -157,8 +198,10 @@ Future<void> confirmAndDeleteChat(BuildContext context, YapApp app, Conversation
     ),
   );
   if (ok != true || !context.mounted) return;
-  await app.deleteChat(c.id);
-  if (context.mounted) showDeleteToast(context, app, c.id);
+  final deleted = await runChatAction(context, () => app.deleteChat(c.id));
+  if (deleted && context.mounted && app.pendingDelete?.conversationId == c.id) {
+    showDeleteToast(context, app, c.id);
+  }
 }
 
 /// The "Chat deleted" toast with Undo. Undo takes back the chat only while it is still waiting.
@@ -195,12 +238,14 @@ Future<void> confirmAndBlockPerson(BuildContext context, YapApp app, String peer
   );
   if (choice == null || !context.mounted) return;
   if (choice == _BlockChoice.blockAndDelete && conversationId != null) {
-    await runRequestAction(context, () => app.blockAndDeleteChat(conversationId));
-    if (context.mounted) showDeleteToast(context, app, conversationId);
+    final done = await runChatAction(context, () => app.blockAndDeleteChat(conversationId));
+    if (done && context.mounted && app.pendingDelete?.conversationId == conversationId) {
+      showDeleteToast(context, app, conversationId);
+    }
     return;
   }
-  await runRequestAction(context, () => app.blockUser(peer));
-  if (!context.mounted) return;
+  final blocked = await runChatAction(context, () => app.blockUser(peer));
+  if (!blocked || !context.mounted) return;
   ScaffoldMessenger.maybeOf(context)
     ?..clearSnackBars()
     ..showSnackBar(
@@ -208,7 +253,9 @@ Future<void> confirmAndBlockPerson(BuildContext context, YapApp app, String peer
         content: Text(ChatActionStrings.blockedToast(peer)),
         action: SnackBarAction(
           label: ChatActionStrings.undo,
-          onPressed: () => unawaited(runRequestAction(context, () => app.unblockUser(peer))),
+          onPressed: () {
+            unawaited(unblockPerson(context, app, peer));
+          },
         ),
       ),
     );
@@ -219,8 +266,8 @@ Future<void> unblockFromChat(BuildContext context, YapApp app, Conversation c) =
 
 /// Unblocks [peer] and says so.
 Future<void> unblockPerson(BuildContext context, YapApp app, String peer) async {
-  await runRequestAction(context, () => app.unblockUser(peer));
-  if (!context.mounted) return;
+  final done = await runChatAction(context, () => app.unblockUser(peer));
+  if (!done || !context.mounted) return;
   ScaffoldMessenger.maybeOf(context)
     ?..clearSnackBars()
     ..showSnackBar(SnackBar(content: Text(ChatActionStrings.unblockedToast(peer))));

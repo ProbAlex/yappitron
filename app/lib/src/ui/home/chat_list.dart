@@ -32,12 +32,16 @@ class ChatList extends StatefulWidget {
     required this.app,
     required this.selectedId,
     required this.onOpen,
+    this.onDeleted,
   });
   final YapApp app;
 
   /// The chat open in the wide layout's right pane (highlighted), or null.
   final String? selectedId;
   final ValueChanged<Conversation> onOpen;
+
+  /// Called after a chat is deleted or left from a row, to clear a wide layout's open pane.
+  final VoidCallback? onDeleted;
 
   /// How long the skeleton shows before an empty list is taken as empty (offline, or no chats).
   static const Duration loadingLimit = Duration(seconds: 4);
@@ -139,6 +143,7 @@ class _ChatListState extends State<ChatList> {
               conversation: c,
               selected: c.id == widget.selectedId,
               onTap: () => widget.onOpen(c),
+              onDeleted: widget.onDeleted,
             )
           : _chatRow(context, c, now);
       add(ValueKey('chat-${c.id}'), _entrance(items.length, row));
@@ -204,7 +209,7 @@ class _ChatListState extends State<ChatList> {
     final pref = settings.prefOf(c.id);
     final preview = chatPreview(c, blocked: app.blockedUsernames);
     final last = lastVisibleMessage(c, blocked: app.blockedUsernames);
-    final acts = chatActions(context, app, c);
+    final acts = chatActions(context, app, c, onDeleted: widget.onDeleted);
     return ChatRow(
       leading: YapAvatar(name: c.peer, live: preview.typing),
       title: c.title,
