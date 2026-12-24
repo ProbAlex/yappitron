@@ -362,6 +362,8 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
             crossfadeSeqs: solidified,
             replyTarget: (seq) => c.messageAt(seq),
             onRetry: (f) => _retry(c, f),
+            // Keep the newest bubble clear of the Sent / Undo pill while it is up.
+            bottomPadding: _undoSeq != null ? YapSpace.tapTarget + YapSpace.sm : 0,
           );
 
     // Count of messages that came in below the view since the person scrolled up.
