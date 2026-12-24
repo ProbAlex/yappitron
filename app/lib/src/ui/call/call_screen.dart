@@ -249,80 +249,252 @@ class _CallViewState extends State<_CallView> {
       remoteCount: remote.length,
       sharing: sharing != null,
     );
+    final wide = ScreenClass.of(context) != ScreenClass.compact;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size = Size(constraints.maxWidth, constraints.maxHeight);
+        final layout = _layoutFor(
+          context,
+          stage: stage,
+          size: size,
+          wide: wide,
+          local: local,
+          remote: remote,
+          sharing: sharing,
+          all: all,
+        );
+        final contentHeight = math.max(size.height, layout.contentHeight);
+        final scrolls = layout.contentHeight > size.height + 0.5;
+        return SingleChildScrollView(
+          physics: scrolls
+              ? const ClampingScrollPhysics()
+              : const NeverScrollableScrollPhysics(),
+          child: SizedBox(
+            width: size.width,
+            height: contentHeight,
+            // Every tile is a keyed direct child of this one Stack, so changing the stage only
+            // changes a tile's geometry and never reparents or recreates its video renderer.
+            child: Stack(
+              clipBehavior: Clip.hardEdge,
+              children: [
+                if (stage == CallStage.connecting)
+                  Positioned.fill(
+                    key: const ValueKey('slot:connecting'),
+                    child: const _Connecting(),
+                  ),
+                for (final entry in layout.tiles)
+                  Positioned(
+                    key: ValueKey('slot:${entry.key}'),
+                    left: entry.rect.left,
+                    top: entry.rect.top,
+                    width: entry.rect.width,
+                    height: entry.rect.height,
+                    child: _tileFor(entry),
+                  ),
+                if (layout.waiting case final waiting?)
+                  Positioned(
+                    key: const ValueKey('slot:waiting'),
+                    left: 0,
+                    right: 0,
+                    top: waiting.top,
+                    height: waiting.height,
+                    child: Text(
+                      CallText.waitingForOthers,
+                      style: layout.waitingStyle,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  _StageLayout _layoutFor(
+    BuildContext context, {
+    required CallStage stage,
+    required Size size,
+    required bool wide,
+    required CallPeer? local,
+    required List<CallPeer> remote,
+    required CallPeer? sharing,
+    required List<CallPeer> all,
+  }) {
+    final waitingStyle = DefaultTextStyle.of(context).style.merge(
+      TextStyle(color: context.yap.textMuted),
+    );
     switch (stage) {
+      case CallStage.connecting:
+        return _StageLayout(
+          tiles: const [],
+          contentHeight: size.height,
+          waitingStyle: waitingStyle,
+        );
+      case CallStage.alone:
+        final painter = TextPainter(
+          text: TextSpan(
+            text: CallText.waitingForOthers,
+            style: waitingStyle,
+          ),
+          textAlign: TextAlign.center,
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout(maxWidth: size.width);
+        final waitingHeight = painter.height;
+        final tileHeight = math.max(
+          0.0,
+          size.height - waitingHeight - YapSpace.sm,
+        );
+        return _StageLayout(
+          tiles: [
+            if (local != null)
+              _PlacedTile(
+                key: _tileKey(local, screen: false),
+                peer: local,
+                isScreen: false,
+                rect: Rect.fromLTWH(0, 0, size.width, tileHeight),
+              ),
+          ],
+          contentHeight: size.height,
+          waiting: Rect.fromLTWH(
+            0,
+            tileHeight + YapSpace.sm,
+            size.width,
+            waitingHeight,
+          ),
+          waitingStyle: waitingStyle,
+        );
+      case CallStage.split:
+        final peers = <CallPeer>[?local, ...remote];
+        final grid = _gridLayout(peers, size.width, size.height, wide: wide);
+        return _StageLayout(
+          tiles: grid.tiles,
+          contentHeight: grid.height,
+          waitingStyle: waitingStyle,
+        );
+      case CallStage.grid:
+        final grid = _gridLayout(remote, size.width, size.height, wide: wide);
+        final dense = all.length >= 5 && !wide;
+        final pipW = wide ? 200.0 : (dense ? 96.0 : 120.0);
+        final pipH = wide ? 150.0 : (dense ? 128.0 : 160.0);
+        return _StageLayout(
+          tiles: [
+            ...grid.tiles,
+            if (local != null)
+              _PlacedTile(
+                key: _tileKey(local, screen: false),
+                peer: local,
+                isScreen: false,
+                rect: Rect.fromLTWH(
+                  size.width - YapSpace.xs - pipW,
+                  size.height - YapSpace.xs - pipH,
+                  pipW,
+                  pipH,
+                ),
+              ),
+          ],
+          contentHeight: math.max(size.height, grid.height),
+          waitingStyle: waitingStyle,
+        );
       case CallStage.shared:
         final others = [
           for (final p in all)
             if (p != sharing) p,
         ];
-        return Column(
-          children: [
-            Expanded(
-              child: ParticipantTile(
-                name: sharing!.isLocal ? CallText.youLabel : _nameOf(sharing),
-                video: sharing.screen!,
+        final stripHeight = 104.0;
+        final gap = YapSpace.sm;
+        final bigHeight = others.isEmpty
+            ? size.height
+            : math.max(0.0, size.height - stripHeight - gap);
+        const pad = YapSpace.xxs;
+        final cellWidth = others.isEmpty
+            ? 0.0
+            : math.min(150.0, size.width / others.length);
+        return _StageLayout(
+          tiles: [
+            if (sharing != null)
+              _PlacedTile(
+                key: _tileKey(sharing, screen: true),
+                peer: sharing,
                 isScreen: true,
-                isLocal: sharing.isLocal,
+                rect: Rect.fromLTWH(0, 0, size.width, bigHeight),
               ),
-            ),
-            if (others.isNotEmpty) ...[
-              const SizedBox(height: YapSpace.sm),
-              SizedBox(height: 104, child: _strip(others)),
-            ],
-          ],
-        );
-      case CallStage.connecting:
-        return const _Connecting();
-      case CallStage.alone:
-        // Alone in the call: the self view fills the stage, with a line saying why.
-        return Column(
-          children: [
-            if (local != null)
-              Expanded(child: _tile(local))
-            else
-              const Spacer(),
-            const SizedBox(height: YapSpace.sm),
-            Text(
-              CallText.waitingForOthers,
-              style: TextStyle(color: context.yap.textMuted),
-              textAlign: TextAlign.center,
-            ),
-          ],
-        );
-      case CallStage.split:
-        // Two people: both pictures get half the stage, stacked on a phone and side by side on a desktop.
-        return _grid(context, [?local, ...remote]);
-      case CallStage.grid:
-        // Three or more: the others in a grid, and my own picture floats over its bottom corner.
-        final wide = ScreenClass.of(context) != ScreenClass.compact;
-        final dense = all.length >= 5 && !wide;
-        final pipW = wide ? 200.0 : (dense ? 96.0 : 120.0);
-        final pipH = wide ? 150.0 : (dense ? 128.0 : 160.0);
-        return Stack(
-          children: [
-            _grid(context, remote),
-            if (local != null)
-              Positioned(
-                right: YapSpace.xs,
-                bottom: YapSpace.xs,
-                width: pipW,
-                height: pipH,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: ParticipantTile.radius,
-                    boxShadow: [
-                      BoxShadow(
-                        color: context.yap.canvas.withValues(alpha: 0.6),
-                        blurRadius: 12,
-                      ),
-                    ],
-                  ),
-                  child: _tile(local),
+            for (var i = 0; i < others.length; i++)
+              _PlacedTile(
+                key: _tileKey(others[i], screen: false),
+                peer: others[i],
+                isScreen: false,
+                rect: Rect.fromLTWH(
+                  i * cellWidth + pad,
+                  bigHeight + gap,
+                  math.max(0.0, cellWidth - 2 * pad),
+                  stripHeight,
                 ),
               ),
           ],
+          contentHeight: size.height,
+          waitingStyle: waitingStyle,
         );
     }
+  }
+
+  ({List<_PlacedTile> tiles, double height}) _gridLayout(
+    List<CallPeer> peers,
+    double width,
+    double height, {
+    required bool wide,
+  }) {
+    if (peers.isEmpty) return (tiles: const [], height: 0);
+    final cols = callGridColumns(peers.length, wide: wide);
+    final rowCount = (peers.length / cols).ceil();
+    final fits = height / rowCount >= _minRowHeight;
+    final rowHeight = fits ? height / rowCount : _scrollRowHeight;
+    final cellWidth = width / cols;
+    const pad = YapSpace.xxs + 2;
+    return (
+      tiles: [
+        for (var i = 0; i < peers.length; i++)
+          _PlacedTile(
+            key: _tileKey(peers[i], screen: false),
+            peer: peers[i],
+            isScreen: false,
+            rect: Rect.fromLTWH(
+              (i % cols) * cellWidth + pad,
+              (i ~/ cols) * rowHeight + pad,
+              math.max(0.0, cellWidth - 2 * pad),
+              math.max(0.0, rowHeight - 2 * pad),
+            ),
+          ),
+      ],
+      height: fits ? height : rowCount * _scrollRowHeight,
+    );
+  }
+
+  String _tileKey(CallPeer p, {required bool screen}) =>
+      '${p.isLocal ? 'local' : 'remote'}:${p.identity}:${screen ? 'screen' : 'camera'}';
+
+  Widget _tileFor(_PlacedTile entry) {
+    final p = entry.peer;
+    if (entry.isScreen) {
+      return ParticipantTile(
+        key: ValueKey(entry.key),
+        name: p.isLocal ? CallText.youLabel : _nameOf(p),
+        video: p.screen,
+        isScreen: true,
+        isLocal: p.isLocal,
+      );
+    }
+    return ParticipantTile(
+      key: ValueKey(entry.key),
+      name: p.isLocal ? CallText.youLabel : _nameOf(p),
+      video: p.camera,
+      isLocal: p.isLocal,
+      micOn: p.micOn,
+      speaking: p.speaking,
+      decryptFailed: p.decryptFailed,
+    );
   }
 
   /// What went wrong on the call, in plain words. A refused microphone and a refused camera get a
@@ -348,74 +520,37 @@ class _CallViewState extends State<_CallView> {
     return _PermissionCard(body: callFailureText(notice));
   }
 
-  Widget _tile(CallPeer p) => ParticipantTile(
-    name: p.isLocal ? CallText.youLabel : _nameOf(p),
-    video: p.camera,
-    isLocal: p.isLocal,
-    micOn: p.micOn,
-    speaking: p.speaking,
-    decryptFailed: p.decryptFailed,
-  );
-
-  Widget _strip(List<CallPeer> peers) => ListView(
-    scrollDirection: Axis.horizontal,
-    children: [
-      for (final p in peers)
-        SizedBox(
-          width: 150,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: YapSpace.xxs),
-            child: _tile(p),
-          ),
-        ),
-    ],
-  );
-
-  /// The tiles in rows. A row is shared out evenly; when the rows are too short to be useful the
-  /// grid scrolls, and every tile stays in the tree (no lazy list), so a screen reader sees them all.
-  Widget _grid(BuildContext context, List<CallPeer> peers) {
-    final wide = ScreenClass.of(context) != ScreenClass.compact;
-    final cols = callGridColumns(peers.length, wide: wide);
-    final rowCount = (peers.length / cols).ceil();
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final fits = constraints.maxHeight / rowCount >= _minRowHeight;
-        final rows = [
-          for (var i = 0; i < peers.length; i += cols)
-            _row(peers.sublist(i, math.min(i + cols, peers.length)), cols),
-        ];
-        if (fits) {
-          return Column(
-            children: [for (final row in rows) Expanded(child: row)],
-          );
-        }
-        return SingleChildScrollView(
-          child: Column(
-            children: [
-              for (final row in rows)
-                SizedBox(height: _scrollRowHeight, child: row),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _row(List<CallPeer> chunk, int cols) => Row(
-    children: [
-      for (var i = 0; i < cols; i++)
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.all(YapSpace.xxs + 2),
-            child: i < chunk.length ? _tile(chunk[i]) : const SizedBox.shrink(),
-          ),
-        ),
-    ],
-  );
-
   String _nameOf(CallPeer p) =>
       widget.app.callNameFor(widget.session.callId, p.identity) ??
       CallText.participant;
+}
+
+class _PlacedTile {
+  const _PlacedTile({
+    required this.key,
+    required this.peer,
+    required this.isScreen,
+    required this.rect,
+  });
+
+  final String key;
+  final CallPeer peer;
+  final bool isScreen;
+  final Rect rect;
+}
+
+class _StageLayout {
+  const _StageLayout({
+    required this.tiles,
+    required this.contentHeight,
+    required this.waitingStyle,
+    this.waiting,
+  });
+
+  final List<_PlacedTile> tiles;
+  final double contentHeight;
+  final Rect? waiting;
+  final TextStyle waitingStyle;
 }
 
 /// The top bar: minimise, the chat name, the encryption badge, and the call timer.

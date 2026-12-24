@@ -30,14 +30,34 @@ class _CallsOverlayState extends State<CallsOverlay> {
   );
 
   @override
+  void initState() {
+    super.initState();
+    widget.app.addListener(_onAppChanged);
+  }
+
+  @override
   void didUpdateWidget(CallsOverlay old) {
     super.didUpdateWidget(old);
-    // The entry's builder reads the widget, so a new child or app needs a rebuild of the entry.
+    if (old.app != widget.app) {
+      old.app.removeListener(_onAppChanged);
+      widget.app.addListener(_onAppChanged);
+    }
+    // The entry's builder reads the widget and the app state, so a new child or app needs a
+    // rebuild of the entry.
+    _entry.markNeedsBuild();
+  }
+
+  void _onAppChanged() {
+    if (!mounted) return;
+    // Rebuild the Overlay itself, not just mark the entry: the entry's builder is what reads
+    // the app state (the call, the ring, the failed panel).
+    setState(() {});
     _entry.markNeedsBuild();
   }
 
   @override
   void dispose() {
+    widget.app.removeListener(_onAppChanged);
     _entry.remove();
     _entry.dispose();
     super.dispose();
@@ -55,58 +75,53 @@ class _CallLayers extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: app,
-      builder: (context, _) {
-        final session = app.activeCall;
-        final failed = app.calls.failed;
-        final ringing = session == null && failed == null
-            ? app.conversations.where((c) => c.incomingCall != null).firstOrNull
-            : null;
-        final title =
-            app
-                .conversation(
-                  session?.conversationId ?? failed?.conversationId ?? '',
-                )
-                ?.title ??
-            '';
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            child,
-            if (ringing != null)
-              _ringPlacement(
-                context,
-                SafeArea(
-                  child: IncomingCallBanner(app: app, conversation: ringing),
-                ),
-              ),
-            if (failed != null)
-              Positioned.fill(
-                child: _FailedPanel(app: app, session: failed),
-              ),
-            if (session != null && session.screenOpen)
-              Positioned.fill(
-                // Keyed by the call, so its state (the timer, the controls) survives the ring layer changing.
-                child: CallScreen(
-                  key: ValueKey(session.callId),
-                  app: app,
-                  session: session,
-                  title: title,
-                ),
-              ),
-            if (session != null && !session.screenOpen)
-              Positioned(
-                left: YapSpace.sm,
-                right: YapSpace.sm,
-                top: YapSpace.sm,
-                child: SafeArea(
-                  child: _MinimisedBar(app: app, session: session),
-                ),
-              ),
-          ],
-        );
-      },
+    final session = app.activeCall;
+    final failed = app.calls.failed;
+    final ringing = session == null && failed == null
+        ? app.conversations.where((c) => c.incomingCall != null).firstOrNull
+        : null;
+    final title =
+        app
+            .conversation(
+              session?.conversationId ?? failed?.conversationId ?? '',
+            )
+            ?.title ??
+        '';
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        child,
+        if (ringing != null)
+          _ringPlacement(
+            context,
+            SafeArea(
+              child: IncomingCallBanner(app: app, conversation: ringing),
+            ),
+          ),
+        if (failed != null)
+          Positioned.fill(
+            child: _FailedPanel(app: app, session: failed),
+          ),
+        if (session != null && session.screenOpen)
+          Positioned.fill(
+            // Keyed by the call, so its state (the timer, the controls) survives the ring layer changing.
+            child: CallScreen(
+              key: ValueKey(session.callId),
+              app: app,
+              session: session,
+              title: title,
+            ),
+          ),
+        if (session != null && !session.screenOpen)
+          Positioned(
+            left: YapSpace.sm,
+            right: YapSpace.sm,
+            top: YapSpace.sm,
+            child: SafeArea(
+              child: _MinimisedBar(app: app, session: session),
+            ),
+          ),
+      ],
     );
   }
 

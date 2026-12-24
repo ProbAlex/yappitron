@@ -1,5 +1,6 @@
 // One person's picture in a call: their camera, their shared screen, or their initial. A speaker
-// gets an accent ring that glows while they talk (a static ring when motion is reduced).
+// gets an accent ring that glows while they talk (a static ring when motion is reduced). Video
+// tiles keep the ring opacity-only, never a shadow over the video.
 
 import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:material_ui/material_ui.dart';
@@ -43,36 +44,39 @@ class ParticipantTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.yap;
     final still = YapMotion.reduced(context);
+    final hasVideo = video != null;
     final states = [
       if (isScreen) CallText.sharing,
-      if (!isScreen && video != null) CallText.cameraOnState,
+      if (!isScreen && hasVideo) CallText.cameraOnState,
       micOn ? CallText.micOn : CallText.micOff,
       if (speaking) CallText.speaking,
       if (decryptFailed) CallText.cannotDecrypt,
     ];
     final label = isScreen ? '$name, ${CallText.screenTileLabel}' : name;
-    final tile = AnimatedContainer(
-      duration: YapMotion.duration(context, YapMotion.fast),
+    final tile = Container(
       decoration: BoxDecoration(
         color: colors.surfaceRaised,
         borderRadius: radius,
         border: Border.all(
           color: speaking ? colors.accent : colors.divider,
-          width: speaking ? 2.5 : 1,
+          width: 1.5,
         ),
       ),
       clipBehavior: Clip.antiAlias,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (video != null)
-            lk.VideoTrackRenderer(
-              video!,
-              fit: isScreen ? lk.VideoViewFit.contain : lk.VideoViewFit.cover,
-              mirrorMode: isLocal && !isScreen
-                  ? lk.VideoViewMirrorMode.mirror
-                  : lk.VideoViewMirrorMode.off,
-              key: ValueKey(video!.mediaStreamTrack.id),
+          if (hasVideo)
+            RepaintBoundary(
+              // Keyed by the tile, not the track: LiveKit updates the same renderer when the
+              // camera track changes instead of recreating the video element.
+              child: lk.VideoTrackRenderer(
+                video!,
+                fit: isScreen ? lk.VideoViewFit.contain : lk.VideoViewFit.cover,
+                mirrorMode: isLocal && !isScreen
+                    ? lk.VideoViewMirrorMode.mirror
+                    : lk.VideoViewMirrorMode.off,
+              ),
             )
           else
             Center(
@@ -80,6 +84,14 @@ class ParticipantTile extends StatelessWidget {
                 name: name,
                 size: YapAvatar.xl,
                 semanticLabel: name,
+              ),
+            ),
+          if (speaking && hasVideo)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: RepaintBoundary(
+                  child: _SpeakingRing(animate: !still),
+                ),
               ),
             ),
           if (showName)
@@ -141,14 +153,78 @@ class ParticipantTile extends StatelessWidget {
     );
     return Semantics(
       label: '$label, ${states.join(', ')}',
-      child: LiveGlow(
-        // The glow is the live part; a reduced-motion user keeps the static accent ring above.
-        active: speaking && !still,
-        circle: false,
-        borderRadius: radius,
-        color: colors.glow,
-        spread: 12,
-        child: tile,
+      child: hasVideo
+          // No shadow animation over video: the opacity-only ring is the live cue.
+          ? tile
+          : LiveGlow(
+              // The glow is the live part; a reduced-motion user keeps the static accent ring.
+              active: speaking && !still,
+              circle: false,
+              borderRadius: radius,
+              color: colors.glow,
+              spread: 12,
+              child: tile,
+            ),
+    );
+  }
+}
+
+/// An accent ring that fades in and out over a video tile. It changes only opacity, so the video
+/// surface underneath is not re-rasterized or shadowed.
+class _SpeakingRing extends StatefulWidget {
+  const _SpeakingRing({required this.animate});
+  final bool animate;
+
+  @override
+  State<_SpeakingRing> createState() => _SpeakingRingState();
+}
+
+class _SpeakingRingState extends State<_SpeakingRing>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _fade = AnimationController(
+    vsync: this,
+    duration: YapMotion.breath,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.animate) _fade.repeat(reverse: true);
+  }
+
+  @override
+  void didUpdateWidget(_SpeakingRing oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.animate) {
+      if (!_fade.isAnimating) _fade.repeat(reverse: true);
+    } else {
+      _fade.stop();
+      _fade.value = 0.5;
+    }
+  }
+
+  @override
+  void dispose() {
+    _fade.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.yap;
+    final ring = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: ParticipantTile.radius,
+        border: Border.all(color: colors.glow, width: 2.5),
+      ),
+    );
+    if (!widget.animate) return ring;
+    return AnimatedBuilder(
+      animation: _fade,
+      child: ring,
+      builder: (context, child) => Opacity(
+        opacity: 0.45 + 0.55 * Curves.easeInOut.transform(_fade.value),
+        child: child,
       ),
     );
   }

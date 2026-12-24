@@ -3,7 +3,8 @@
 //
 // Ringing and the who-is-who of a call travel as ordinary encrypted control messages:
 //   {ctl:'call', cd:{id, e:'start'}}   a call started in this chat (rings live recipients)
-//   {ctl:'call', cd:{id, e:'end'}}     the starter ended it (clears the ring)
+//   {ctl:'call', cd:{id, e:'end'}}     the last participant ended it (clears the ring)
+//   {ctl:'call', cd:{id, e:'leave', dev}}  one device left while others stay
 //   {ctl:'call', cd:{id, e:'hello', dev}}  a joiner's server device id (LiveKit knows only that)
 // and a `sys` line when a call starts. Control messages are never shown, counted or archived.
 
@@ -21,6 +22,9 @@ extension YapAppCalls on YapApp {
   /// The call this device is in, or null.
   CallSession? get activeCall => calls.session;
 
+  /// The active call known for [conversationId], or null.
+  OngoingCall? ongoingCallFor(String conversationId) => calls.ongoingByChat[conversationId];
+
   /// Asks the server whether calls are on (once per session; a 404 means off).
   Future<void> loadCallsConfig() async {
     if (calls.enabled != null) return;
@@ -35,6 +39,45 @@ extension YapAppCalls on YapApp {
     notifyListeners();
   }
 
+  /// Asks the server for the active call in [conversationId] and updates [calls.ongoingByChat].
+  /// The lookup is cached for a few seconds unless [force]. A failed lookup marks the chat in
+  /// [calls.activeCallLookupFailed] but never clears a known call: the caller cannot mistake it
+  /// for "no call".
+  Future<void> refreshActiveCall(String conversationId, {bool force = false}) async {
+    if (!callsEnabled) return;
+    final now = _now();
+    final checked = calls.activeCallCheckedAt[conversationId];
+    if (!force &&
+        checked != null &&
+        !now.isBefore(checked) &&
+        now.difference(checked) < calls.activeCallRefresh) {
+      return;
+    }
+    calls.activeCallCheckedAt[conversationId] = now;
+    try {
+      final activeId = await api.callActive(conversationId);
+      final hadFailure = calls.activeCallLookupFailed.remove(conversationId);
+      final prev = calls.ongoingByChat[conversationId];
+      var changed = hadFailure;
+      if (activeId == null) {
+        if (prev != null) {
+          calls.ongoingByChat.remove(conversationId);
+          changed = true;
+        }
+      } else if (prev?.callId != activeId) {
+        calls.ongoingByChat[conversationId] = OngoingCall(callId: activeId, updatedAt: _now());
+        changed = true;
+      } else {
+        prev!.updatedAt = _now();
+      }
+      if (changed) notifyListeners();
+    } on ApiException catch (e) {
+      final added = calls.activeCallLookupFailed.add(conversationId);
+      if (e.status == 404) calls.enabled = false;
+      if (added || e.status == 404) notifyListeners();
+    }
+  }
+
   /// The name to show for [deviceId] in [callId]: this device's own username for itself, the
   /// username from its hello for others, or null when no hello has arrived yet (never the id).
   String? callNameFor(String callId, String deviceId) {
@@ -45,8 +88,24 @@ extension YapAppCalls on YapApp {
   // ------------------------------------------------------------------- joining
 
   /// Starts a call in [c] and rings the other members (live ones only). Joins it at once.
+  /// If the chat already has a call going on, joins that call instead of starting a second room.
   Future<void> startCall(Conversation c, {required bool video}) async {
     _checkCallable(c);
+    final known = ongoingCallFor(c.id);
+    if (known != null) {
+      await joinCall(c, known.callId, video: video);
+      return;
+    }
+    await refreshActiveCall(c.id, force: true);
+    if (!callsEnabled) throw ApiException(0, CallText.errDisabled);
+    final active = ongoingCallFor(c.id);
+    if (active != null) {
+      await joinCall(c, active.callId, video: video);
+      return;
+    }
+    if (calls.activeCallLookupFailed.contains(c.id)) {
+      throw ApiException(0, CallText.errCheckCall);
+    }
     final callId = newCallId();
     await joinCall(c, callId, video: video, startedByMe: true);
     final s = calls.session;
@@ -133,6 +192,8 @@ extension YapAppCalls on YapApp {
       ..sendEpoch = epoch
       ..state = CallState.connected;
     calls.namesByCall.putIfAbsent(callId, () => {});
+    calls.ongoingByChat[c.id] = OngoingCall(callId: callId, updatedAt: _now());
+    calls.activeCallLookupFailed.remove(c.id);
     notifyListeners();
 
     // Devices in the call learn who is who from this message, which MLS authenticates.
@@ -181,25 +242,42 @@ extension YapAppCalls on YapApp {
 
   // ------------------------------------------------------------------- leaving
 
-  /// Leaves the call. The starter also tells the chat the call is over.
+  /// Leaves the call. The last person left also tells the chat the call is over; if someone
+  /// remains, this device only announces that it left and keeps the call discoverable.
   Future<void> leaveCall() async {
     final s = calls.session;
     if (s == null) return;
+    final othersRemain = s.media.peers.any((p) => !p.isLocal);
     calls.session = null;
     s.switchTimer?.cancel();
-    calls.namesByCall.remove(s.callId);
-    if (s.startedByMe) {
-      final c = _convs[s.conversationId];
-      if (c != null && !c.stale && c.state == ConversationState.joined) {
-        try {
-          await _send(c, ctl: 'call', data: {'id': s.callId, 'e': 'end'});
-        } on ApiException {
-          // Nothing else to do: the ring expires on its own.
-        }
+    if (othersRemain) {
+      final ongoing = calls.ongoingByChat[s.conversationId];
+      if (ongoing != null && ongoing.callId == s.callId) ongoing.updatedAt = _now();
+    } else {
+      calls.namesByCall.remove(s.callId);
+      if (calls.ongoingByChat[s.conversationId]?.callId == s.callId) {
+        calls.ongoingByChat.remove(s.conversationId);
+      }
+    }
+    final c = _convs[s.conversationId];
+    if (c != null && !c.stale && c.state == ConversationState.joined) {
+      try {
+        await _send(
+          c,
+          ctl: 'call',
+          data: {
+            'id': s.callId,
+            'e': othersRemain ? 'leave' : 'end',
+            if (othersRemain && _deviceId != null) 'dev': _deviceId,
+          },
+        );
+      } on ApiException {
+        // Nothing else to do: the ring expires on its own and the server still knows the room.
       }
     }
     await _disposeMedia(s);
     notifyListeners();
+    await refreshActiveCall(s.conversationId, force: true);
   }
 
   Future<void> _disposeMedia(CallSession s) async {
@@ -272,9 +350,40 @@ extension YapAppCalls on YapApp {
       calls.session = null;
       calls.failed = s;
       unawaited(_disposeMedia(s));
+      notifyListeners();
+      return;
     }
     s.reconnecting = status == CallMediaStatus.reconnecting;
-    notifyListeners();
+    final signature = _callMediaSignature(s);
+    if (signature == s.mediaSignature) return;
+    s.mediaSignature = signature;
+    if (s.mediaNotifyQueued) return;
+    s.mediaNotifyQueued = true;
+    // Coalesce bursts of room events (speaking, tracks, participants) into one rebuild.
+    scheduleMicrotask(() {
+      s.mediaNotifyQueued = false;
+      if (calls.session != s) return;
+      notifyListeners();
+    });
+  }
+
+  /// Everything the call UI reads from the media layer, as one comparable value.
+  String _callMediaSignature(CallSession s) {
+    final out = StringBuffer()
+      ..write(s.media.status.name)
+      ..write(s.reconnecting ? '|r' : '|');
+    for (final p in s.media.peers) {
+      out
+        ..write(p.identity)
+        ..write(p.isLocal ? 'L' : 'R')
+        ..write(p.micOn ? '1' : '0')
+        ..write(p.camera?.mediaStreamTrack.id ?? '-')
+        ..write(p.screen?.mediaStreamTrack.id ?? '-')
+        ..write(p.speaking ? '1' : '0')
+        ..write(p.decryptFailed ? '1' : '0')
+        ..write(';');
+    }
+    return out.toString();
   }
 
   // -------------------------------------------------------------- key rotation
@@ -346,19 +455,60 @@ extension YapAppCalls on YapApp {
     if (callId == null) return;
     switch (d['e']) {
       case 'start':
+        _markOngoing(c.id, callId, startedBy: m.mine ? username : m.sender);
         _onRingStart(c, m, callId, live: live);
       case 'end':
+        var changed = false;
         final ring = c.incomingCall;
         if (ring != null && ring.callId == callId && (m.mine || m.sender == ring.from)) {
           c.incomingCall = null;
-          notifyListeners();
+          changed = true;
         }
+        final ongoing = calls.ongoingByChat[c.id];
+        if (ongoing != null &&
+            ongoing.callId == callId &&
+            (m.mine || ongoing.startedBy == null || ongoing.startedBy == m.sender)) {
+          calls.ongoingByChat.remove(c.id);
+          calls.namesByCall.remove(callId);
+          changed = true;
+        }
+        if (changed) notifyListeners();
       case 'hello':
         final dev = d['dev'];
+        final ongoing = calls.ongoingByChat[c.id];
+        if (ongoing != null && ongoing.callId == callId) ongoing.updatedAt = _now();
         if (dev is String && dev.isNotEmpty && dev.length <= 64 && m.sender.isNotEmpty) {
           (calls.namesByCall[callId] ??= {})[dev] = m.sender;
           notifyListeners();
         }
+      case 'leave':
+        var changed = false;
+        final dev = d['dev'];
+        if (dev is String && dev.isNotEmpty) {
+          final names = calls.namesByCall[callId];
+          if (names != null && names.remove(dev) != null) changed = true;
+        }
+        final ongoing = calls.ongoingByChat[c.id];
+        if (ongoing != null && ongoing.callId == callId) ongoing.updatedAt = _now();
+        // The room may still have other participants; a lookup decides when it is over.
+        if (changed) notifyListeners();
+    }
+  }
+
+  void _markOngoing(String conversationId, String callId, {String? startedBy}) {
+    final prev = calls.ongoingByChat[conversationId];
+    if (prev == null || prev.callId != callId) {
+      calls.ongoingByChat[conversationId] = OngoingCall(
+        callId: callId,
+        updatedAt: _now(),
+        startedBy: (startedBy == null || startedBy.isEmpty) ? null : startedBy,
+      );
+      calls.activeCallLookupFailed.remove(conversationId);
+      notifyListeners();
+    } else {
+      prev
+        ..updatedAt = _now()
+        ..startedBy ??= (startedBy == null || startedBy.isEmpty) ? null : startedBy;
     }
   }
 
