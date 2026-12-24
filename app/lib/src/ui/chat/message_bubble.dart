@@ -16,6 +16,7 @@ import '../receipts/receipt_ticks.dart';
 import '../receipts/seen_by.dart';
 import '../strings/chat.dart';
 import '../strings/groups.dart';
+import '../strings/pins.dart';
 import '../theme/bubble_cluster.dart';
 import '../theme/theme.dart';
 import '../theme/widgets.dart';
@@ -161,7 +162,7 @@ class MessageRow extends StatelessWidget {
 
     final hasText = m.text.isNotEmpty;
     final reactions = reactionCounts(m.reactions);
-    final meta = entry.lastInRun;
+    final meta = entry.lastInRun || m.pinned;
     return Column(
       crossAxisAlignment: mine
           ? CrossAxisAlignment.end
@@ -546,6 +547,13 @@ class _Meta extends StatelessWidget {
         alignment: WrapAlignment.end,
         spacing: YapSpace.xs,
         children: [
+          if (message.pinned)
+            Semantics(
+              label: PinStrings.pinned,
+              child: ExcludeSemantics(
+                child: Icon(Icons.push_pin_rounded, size: 13, color: ink),
+              ),
+            ),
           if (message.edited) Text(ChatStrings.edited, style: style),
           Text(shortTime(message.time), style: style),
           ReceiptTicks(
