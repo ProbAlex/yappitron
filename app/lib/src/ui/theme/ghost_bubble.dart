@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsHitTestBehavior;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'bubble_cluster.dart';
@@ -91,52 +93,60 @@ class _GhostBubbleState extends State<GhostBubble>
       position: widget.position,
     );
 
+    // Flutter web exposes a leaf label as plain text, not an aria-label. Keeping an (empty)
+    // child node makes this a labelled group on the web, while the visual text stays excluded.
     return Semantics(
+      container: true,
+      explicitChildNodes: true,
       label: widget.semanticsLabel ?? text,
       liveRegion: false,
-      child: ExcludeSemantics(
-        child: Align(
-          alignment: widget.mine ? Alignment.centerRight : Alignment.centerLeft,
-          child: LiveGlow(
-            active: text.isNotEmpty,
-            circle: false,
-            borderRadius: radius,
-            spread: 12,
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: 520),
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-              decoration: BoxDecoration(
-                color: fill,
-                borderRadius: radius,
-                border: Border.all(color: edge),
-              ),
-              child: AnimatedBuilder(
-                animation: _ease,
-                builder: (context, _) {
-                  final v = reduced ? 1.0 : _ease.value;
-                  return Text.rich(
-                    TextSpan(
-                      style: base,
-                      children: [
-                        TextSpan(text: prefix),
-                        for (var i = 0; i < fresh.length; i++)
-                          TextSpan(
-                            text: fresh[i],
-                            style: base.copyWith(
-                              color: base.color!.withValues(
-                                alpha: _letterAlpha(v, i),
+      child: Semantics(
+        container: true,
+        hitTestBehavior: SemanticsHitTestBehavior.transparent,
+        child: ExcludeSemantics(
+          child: Align(
+            alignment: widget.mine ? Alignment.centerRight : Alignment.centerLeft,
+            child: LiveGlow(
+              active: text.isNotEmpty,
+              circle: false,
+              borderRadius: radius,
+              spread: 12,
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 520),
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                decoration: BoxDecoration(
+                  color: fill,
+                  borderRadius: radius,
+                  border: Border.all(color: edge),
+                ),
+                child: AnimatedBuilder(
+                  animation: _ease,
+                  builder: (context, _) {
+                    final v = reduced ? 1.0 : _ease.value;
+                    return Text.rich(
+                      TextSpan(
+                        style: base,
+                        children: [
+                          TextSpan(text: prefix),
+                          for (var i = 0; i < fresh.length; i++)
+                            TextSpan(
+                              text: fresh[i],
+                              style: base.copyWith(
+                                color: base.color!.withValues(
+                                  alpha: _letterAlpha(v, i),
+                                ),
                               ),
                             ),
-                          ),
-                        if (widget.caret)
-                          WidgetSpan(
-                            alignment: PlaceholderAlignment.middle,
-                            child: _Caret(color: c.glow, still: reduced),
-                          ),
-                      ],
-                    ),
-                  );
-                },
+                          if (widget.caret)
+                            WidgetSpan(
+                              alignment: PlaceholderAlignment.middle,
+                              child: _Caret(color: c.glow, still: reduced),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
               ),
             ),
           ),
@@ -260,34 +270,41 @@ class _GhostDotsState extends State<GhostDots>
       mine: widget.mine,
       position: widget.position,
     );
+    // See GhostBubble: the empty child gives the label an aria-label on the web.
     return Semantics(
+      container: true,
+      explicitChildNodes: true,
       label: widget.semanticsLabel ?? 'Typing',
-      child: ExcludeSemantics(
-        child: Align(
-          alignment: widget.mine ? Alignment.centerRight : Alignment.centerLeft,
-          child: LiveGlow(
-            active: true,
-            circle: false,
-            borderRadius: radius,
-            spread: 10,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: c.accent.withValues(alpha: 0.10),
-                borderRadius: radius,
-                border: Border.all(color: c.accent.withValues(alpha: 0.32)),
-              ),
-              child: AnimatedBuilder(
-                animation: _wave,
-                builder: (context, _) => Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (var i = 0; i < 3; i++)
-                      Padding(
-                        padding: EdgeInsets.only(right: i == 2 ? 0 : 5),
-                        child: _Dot(color: c.glow, level: _level(i)),
-                      ),
-                  ],
+      child: Semantics(
+        container: true,
+        hitTestBehavior: SemanticsHitTestBehavior.transparent,
+        child: ExcludeSemantics(
+          child: Align(
+            alignment: widget.mine ? Alignment.centerRight : Alignment.centerLeft,
+            child: LiveGlow(
+              active: true,
+              circle: false,
+              borderRadius: radius,
+              spread: 10,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: c.accent.withValues(alpha: 0.10),
+                  borderRadius: radius,
+                  border: Border.all(color: c.accent.withValues(alpha: 0.32)),
+                ),
+                child: AnimatedBuilder(
+                  animation: _wave,
+                  builder: (context, _) => Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (var i = 0; i < 3; i++)
+                        Padding(
+                          padding: EdgeInsets.only(right: i == 2 ? 0 : 5),
+                          child: _Dot(color: c.glow, level: _level(i)),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),

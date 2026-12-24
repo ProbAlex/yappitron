@@ -7,14 +7,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yappitron/src/state/attachment_failure.dart';
 import 'package:yappitron/src/state/diagnostics.dart';
+import 'package:yappitron/src/ui/theme/theme.dart';
 import 'package:yappitron/src/ui/media/image_tile.dart';
 import 'package:yappitron/src/ui/media/media_host.dart';
 import 'package:yappitron/src/state/models.dart';
 import 'package:yappitron/src/ui/strings/media.dart';
 
-Attachment _photo() => Attachment(id: 'p1', key: Uint8List(32), name: 'photo.jpg', mime: 'image/jpeg', size: 1000, width: 40, height: 30);
+Attachment _photo() =>
+    Attachment(id: 'p1', key: Uint8List(32), name: 'photo.jpg', mime: 'image/jpeg', size: 1000, width: 40, height: 30);
 
 Widget _tile(MediaHost host) => MaterialApp(
+  theme: yapTheme(Brightness.light),
   home: Scaffold(
     body: Center(
       child: ImageTile(host: host, attachment: _photo(), size: const Size(260, 220)),
@@ -55,11 +58,10 @@ void main() {
     });
   }
 
-  testWidgets('bytes the renderer cannot show end in the format message, with Try again and a diagnostic', (tester) async {
-    final host = MediaHost(
-      load: (a) async => Uint8List.fromList(List.filled(64, 7)),
-      save: (_, _) async {},
-    );
+  testWidgets('bytes the renderer cannot show end in the format message, with Try again and a diagnostic', (
+    tester,
+  ) async {
+    final host = MediaHost(load: (a) async => Uint8List.fromList(List.filled(64, 7)), save: (_, _) async {});
     await tester.pumpWidget(_tile(host));
     // Decoding runs in the engine: let it finish, then let the retries and their frames run.
     for (var i = 0; i < 20 && find.text(MediaStrings.photoFormatNotShown).evaluate().isEmpty; i++) {

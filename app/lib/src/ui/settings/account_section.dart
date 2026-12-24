@@ -7,6 +7,7 @@ import '../../state/app_state.dart';
 import '../strings/settings.dart';
 import '../theme/theme.dart';
 import 'settings_group.dart';
+import 'profile_link.dart';
 import 'settings_widgets.dart';
 
 class AccountSection extends StatelessWidget {
@@ -27,6 +28,8 @@ class AccountSection extends StatelessWidget {
                 subtitle: '${app.username ?? ''}\n${SettingsStrings.usernameHelp}',
                 icon: Icons.alternate_email,
               ),
+              if (app.username != null)
+                SettingsRow(title: SettingsStrings.myLink, icon: Icons.qr_code, onTap: () => showProfileLink(context, app)),
               SettingsRow(
                 title: SettingsStrings.serverLabel,
                 subtitle: app.serverUrl,

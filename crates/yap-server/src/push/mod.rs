@@ -393,7 +393,8 @@ async fn fan_out(st: &AppState, conversation: Uuid, sender: Uuid, kind: Kind) {
          JOIN devices d ON d.id = ps.device_id AND d.status = 'approved'
          JOIN conversation_members m
            ON m.conversation_id = $1 AND m.account_id = ps.account_id AND m.state = 'joined'
-         WHERE ps.account_id <> $2",
+         WHERE ps.account_id <> $2
+           AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.account_id = ps.account_id AND b.blocked_id = $2)",
     )
     .bind(conversation)
     .bind(sender)

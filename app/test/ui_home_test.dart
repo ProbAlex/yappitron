@@ -3,6 +3,7 @@
 // delete with undo, pin and mute). Run with: flutter test test/ui_home_test.dart
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yappitron/src/core/backend.dart';
@@ -17,9 +18,11 @@ import 'package:yappitron/src/ui/home_screen.dart';
 import 'package:yappitron/src/ui/strings/chat.dart';
 import 'package:yappitron/src/ui/strings/chat_actions.dart';
 import 'package:yappitron/src/ui/strings/home.dart';
+import 'package:yappitron/src/ui/strings/new_message.dart';
 import 'package:yappitron/src/ui/theme/ghost_bubble.dart';
 import 'package:yappitron/src/ui/theme/skeleton.dart';
 import 'package:yappitron/src/ui/theme/widgets.dart';
+import 'package:yappitron/src/ui/widgets/action_menu.dart';
 
 import 'ui_test_harness.dart';
 
@@ -74,6 +77,17 @@ Future<void> tapChip(WidgetTester tester, String label) async {
   await tester.pumpAndSettle();
 }
 
+/// A right-click with the mouse on [finder], as a desktop user makes it.
+Future<void> secondaryTap(WidgetTester tester, Finder finder) async {
+  final gesture = await tester.startGesture(
+    tester.getCenter(finder),
+    kind: PointerDeviceKind.mouse,
+    buttons: kSecondaryMouseButton,
+  );
+  await gesture.up();
+  await tester.pumpAndSettle();
+}
+
 /// A row with fake callbacks, so each test can see which action was asked for.
 class _Calls {
   final pin = <String>[];
@@ -85,6 +99,27 @@ Widget _rowHarness(
   bool typing = false,
   String preview = 'See you at six',
 }) {
+  final pin = YapMenuAction(
+    label: 'Pin',
+    icon: Icons.push_pin_outlined,
+    onTap: () => calls.pin.add('Bea'),
+  );
+  final read = YapMenuAction(
+    label: 'Mark as read',
+    icon: Icons.mark_chat_read_outlined,
+    onTap: () {},
+  );
+  final mute = YapMenuAction(
+    label: 'Mute',
+    icon: Icons.notifications_off_outlined,
+    onTap: () {},
+  );
+  final delete = YapMenuAction(
+    label: 'Delete',
+    icon: Icons.delete_outline,
+    destructive: true,
+    onTap: () => calls.delete.add('Bea'),
+  );
   return Scaffold(
     body: ListView(
       children: [
@@ -100,30 +135,15 @@ Widget _rowHarness(
           markedUnread: false,
           delivery: null,
           onTap: () {},
-          swipeStart: [
-            ChatRowAction(
-              label: 'Pin',
-              icon: Icons.push_pin_outlined,
-              onPressed: () => calls.pin.add('Bea'),
-            ),
-            ChatRowAction(
-              label: 'Mark as read',
-              icon: Icons.mark_chat_read_outlined,
-              onPressed: () {},
-            ),
-          ],
-          swipeEnd: [
-            ChatRowAction(
-              label: 'Mute',
-              icon: Icons.notifications_off_outlined,
-              onPressed: () {},
-            ),
-            ChatRowAction(
-              label: 'Delete',
-              icon: Icons.delete_outline,
-              destructive: true,
-              onPressed: () => calls.delete.add('Bea'),
-            ),
+          swipeStart: [pin, read],
+          swipeEnd: [mute, delete],
+          menu: [
+            read,
+            pin,
+            const YapMenuDivider(),
+            mute,
+            const YapMenuDivider(),
+            delete,
           ],
         ),
       ],
@@ -316,8 +336,7 @@ void main() {
     testWidgets('the row menu runs the action it names', (tester) async {
       final calls = _Calls();
       await pumpAt(tester, desktop, _rowHarness(calls));
-      await tester.tap(find.byTooltip(HomeStrings.moreActions('Bea')));
-      await tester.pumpAndSettle();
+      await secondaryTap(tester, find.text('Bea'));
       await tester.tap(find.text('Pin').last);
       await tester.pumpAndSettle();
       expect(calls.pin, ['Bea']);
@@ -427,6 +446,13 @@ void main() {
       },
     );
 
+    testWidgets('home rows and filters fit 200 percent text at 360 dp', (tester) async {
+      final app = appWith(sample());
+      await pumpHome(tester, app, const Size(360, 800), textScale: 2.0);
+      expect(find.text(HomeStrings.title), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets(
       'the header: large title, account and compose buttons, no floating buttons',
       (tester) async {
@@ -445,25 +471,18 @@ void main() {
       },
     );
 
-    testWidgets('the compose menu offers new message and new group', (
+    testWidgets('the compose button opens the new message sheet', (
       tester,
     ) async {
       final app = appWith(sample());
       await pumpHome(tester, app, phone);
       await tester.tap(find.byTooltip(HomeStrings.composeTooltip));
       await tester.pumpAndSettle();
-      expect(find.text(HomeStrings.menuNewMessage), findsOneWidget);
-      expect(find.text(HomeStrings.menuNewGroup), findsOneWidget);
-      await tester.tap(find.text(HomeStrings.menuNewMessage));
+      expect(find.text(NewMessageStrings.title), findsOneWidget);
+      expect(find.text(NewMessageStrings.toPrefix), findsOneWidget);
+      await tester.tap(find.text(NewMessageStrings.cancel));
       await tester.pumpAndSettle();
-      expect(
-        find.text(HomeStrings.newChatTitle),
-        findsOneWidget,
-        reason: 'the existing new-chat dialog',
-      );
-      await tester.tap(find.text(HomeStrings.cancel));
-      await tester.pumpAndSettle();
-      expect(find.text(HomeStrings.newChatTitle), findsNothing);
+      expect(find.text(NewMessageStrings.title), findsNothing);
     });
 
     testWidgets('filters: unread, groups and requests; requests show a count', (
@@ -562,8 +581,7 @@ void main() {
     ) async {
       final app = appWith(sample());
       await pumpHome(tester, app, desktop);
-      await tester.tap(find.byTooltip(HomeStrings.moreActions('bea')).first);
-      await tester.pumpAndSettle();
+      await secondaryTap(tester, find.text('bea').first);
       await tester.tap(find.text(ChatActionStrings.muteTitle).last);
       await tester.pumpAndSettle();
       await tester.tap(find.text(ChatActionStrings.mute1Hour));

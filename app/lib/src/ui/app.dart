@@ -7,6 +7,7 @@ import 'auth_screen.dart';
 import 'call/calls_overlay.dart';
 import 'call/call_picker.dart';
 import 'home_screen.dart';
+import 'push_open.dart';
 import 'link_screen.dart';
 import 'receipts/receipt_lifecycle.dart';
 import 'settings/app_lock.dart';
@@ -70,7 +71,7 @@ class YapRoot extends StatelessWidget {
                     app: app,
                     child: CallsOverlay(
                       app: app,
-                      child: child ?? const SizedBox.shrink(),
+                      child: PushOpenHandler(app: app, child: child ?? const SizedBox.shrink()),
                     ),
                   ),
                 ),

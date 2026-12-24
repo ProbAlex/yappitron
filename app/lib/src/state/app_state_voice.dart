@@ -93,6 +93,8 @@ extension YapAppVoice on YapApp {
     for (final m in c.messages) {
       if (m.seq <= afterSeq ||
           m.mine ||
+          m.retracted ||
+          isHiddenFromBlocked(m) ||
           m.expiredAt(now) ||
           c.playedVoice.contains(m.seq)) {
         continue;

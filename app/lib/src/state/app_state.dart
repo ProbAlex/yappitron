@@ -13,10 +13,12 @@ import '../calls/call_keys.dart';
 import '../calls/call_media.dart';
 import '../audio/voice_limits.dart';
 import '../audio/voice_recorder.dart';
+import '../audio/message_sounds.dart';
 import '../calls/livekit_media.dart';
 import '../core/codec.dart';
 import '../core/yap_core.dart';
 import '../data/local_store.dart';
+import '../push/push_registrar.dart';
 import '../ui/strings/calls.dart';
 import '../ui/strings/media.dart';
 
@@ -59,6 +61,8 @@ part 'app_state_lookup.dart';
 part 'app_state_chat_actions.dart';
 part 'app_state_blocking.dart';
 part 'app_state_message_actions.dart';
+part 'app_state_push.dart';
+part 'app_state_message_hide.dart';
 
 /// Largest file that can be sent (the server enforces its own limit too).
 const maxAttachmentBytes = 100 * 1024 * 1024;
@@ -158,6 +162,7 @@ class YapApp extends ChangeNotifier {
   /// False while the app is in the background (hidden, paused or detached). Read receipts are only
   /// sent for an open chat while this is true.
   bool foreground = true;
+  final _messageSounds = MessageSounds();
 
   /// Receipt checks wait this long so that a burst of messages makes one receipt.
   final _receiptTimer = Debouncer(const Duration(milliseconds: 1500));
@@ -210,6 +215,9 @@ class YapApp extends ChangeNotifier {
   Timer? _deleteTimer;
 
   final _pushMuteChanges = StreamController<void>.broadcast();
+
+  /// Push notifications for this device (see app_state_push.dart).
+  final PushState push = PushState();
 
   /// The link preview being fetched for the message being sent, if any (shown by the composer).
   final pendingPreview = ValueNotifier<PendingPreview?>(null);
@@ -320,6 +328,8 @@ class YapApp extends ChangeNotifier {
     _expiryTimer?.cancel();
     _deleteTimer?.cancel();
     _pushMuteChanges.close();
+    push.dispose();
+    _messageSounds.dispose();
     _receiptTimer.cancel();
     for (final s in _subs) {
       s.cancel();

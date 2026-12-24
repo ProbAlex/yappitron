@@ -112,6 +112,8 @@ abstract final class SettingsStrings {
   static const dlVideosTitle = 'Download videos automatically';
   static const dlVideosHelp =
       'Videos load on their own. When this is off, you tap each one to download it. Nothing plays by itself.';
+  static const dlVoiceTitle = 'Download voice messages automatically';
+  static const dlVoiceHelp = 'Voice messages are ready to play when you open a chat.';
   static const dlFilesTitle = 'Download files automatically';
   static const dlFilesHelp =
       'Files up to this size load on their own, and so do text and Markdown previews. Larger files wait for a tap.';
@@ -186,6 +188,12 @@ abstract final class SettingsStrings {
   static const callsHelp = 'Applies to the next call you start or join.';
 
   // ---- account
+  static const myLink = 'My link';
+  static const myLinkQr = 'QR code for my profile link';
+  static const copyLink = 'Copy link';
+  static const shareLink = 'Share link';
+  static const linkCopied = 'Link copied';
+  static const myLinkHelp = 'Share your link so people can find you and send a message request.';
   static const usernameLabel = 'Username';
   static const usernameHelp = 'This is how others find you. It cannot be changed here.';
   static const serverLabel = 'Server';

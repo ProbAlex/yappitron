@@ -19,8 +19,6 @@ abstract final class HomeStrings {
 
   // ----- compose -----
   static const composeTooltip = 'New message';
-  static const menuNewMessage = 'New message';
-  static const menuNewGroup = 'New group';
   static const startAChat = 'Start a chat';
 
   // ----- search and filters -----
@@ -53,6 +51,8 @@ abstract final class HomeStrings {
   static const video = 'Video';
   static const voiceMessage = 'Voice message';
   static const audio = 'Audio';
+  static const pinnedChats = 'Pinned chats';
+  static const recentChats = 'Recent';
   static const pinnedLabel = 'Pinned';
   static const mutedLabel = 'Muted';
   static String unreadCount(int n) =>
@@ -89,8 +89,6 @@ abstract final class HomeStrings {
   ];
 
   // ----- new message and new group flows (until the new-message sheet replaces them) -----
-  static const newChatTitle = 'New chat';
-  static const usernameLabel = 'Their username';
   static const startChat = 'Start chat';
 
   // ----- a device waiting to join -----

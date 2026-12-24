@@ -12,4 +12,4 @@ class BrowserPick {
 bool get browserPickSupported => false;
 
 /// Not used on the native apps.
-Future<List<BrowserPick>> pickPhotosInBrowser({required String accept}) async => const [];
+Future<List<BrowserPick>> pickPhotosInBrowser({required String accept, bool camera = false}) async => const [];

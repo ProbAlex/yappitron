@@ -6,6 +6,8 @@ import '../state/models.dart';
 import 'auth_layout.dart';
 import 'chat_screen.dart';
 import 'home/chat_list.dart';
+import 'home/compose.dart';
+import 'settings/profile_link.dart';
 import 'link_screen.dart';
 import 'strings/home.dart';
 import 'theme/theme.dart';
@@ -23,8 +25,15 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   String? _selected;
   bool _recoveryDialogOpen = false;
+  String? _invite;
 
   YapApp get app => widget.app;
+
+  @override
+  void initState() {
+    super.initState();
+    _invite = kIsWeb ? inviteUsername(Uri.base) : null;
+  }
 
   bool _isWide(BuildContext context) =>
       ScreenClass.of(context) == ScreenClass.expanded;
@@ -43,6 +52,13 @@ class _HomeScreenState extends State<HomeScreen> {
             _recoveryDialogOpen = false;
           });
         }
+        final invite = _invite;
+        if (key == null && invite != null) {
+          _invite = null;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) startNewMessage(context, app, initialUsername: invite, onOpened: (c) => _open(c, _isWide(context)));
+          });
+        }
         final wide = _isWide(context);
         final list = ChatList(
           app: app,
@@ -53,9 +69,9 @@ class _HomeScreenState extends State<HomeScreen> {
         // A chat waiting out its undo window is hidden from the list, so its pane is cleared too.
         final pending = app.pendingDelete?.conversationId;
         final selectedId = _selected == pending ? null : _selected;
-        final selected = selectedId == null
-            ? null
-            : app.conversation(selectedId);
+        final candidate = selectedId == null ? null : app.conversation(selectedId);
+        final selected = candidate == null || isChatDeleted(candidate, app.settings.prefOf(candidate.id), blocked: app.blockedUsernames)
+            ? null : candidate;
         return Scaffold(
           body: Row(
             children: [

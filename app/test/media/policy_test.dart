@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yappitron/src/state/models.dart';
 import 'package:yappitron/src/state/settings_device.dart';
 import 'package:yappitron/src/ui/attachments.dart';
+import 'package:yappitron/src/ui/theme/theme.dart';
 import 'package:yappitron/src/ui/media/file_card.dart';
 import 'package:yappitron/src/ui/media/image_tile.dart';
 import 'package:yappitron/src/ui/media/links.dart';
@@ -48,6 +49,7 @@ MediaHost host(
 );
 
 Widget page(Widget child) => MaterialApp(
+  theme: yapTheme(Brightness.light),
   home: Scaffold(
     body: Padding(
       padding: const EdgeInsets.all(16),

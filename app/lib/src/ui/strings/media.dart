@@ -62,12 +62,25 @@ abstract final class MediaStrings {
   static const showingFirstPart = 'Showing the first 200 KB. Save the file to see all of it.';
   static const open = 'Open';
 
+  // Viewer
+  static const photoDetails = 'Details';
+  static const hidePhotoDetails = 'Hide details';
+  static const copyImage = 'Copy';
+  static const imageCopied = 'Image copied';
+  static const imageCopyFailed = 'Could not copy this image';
+  static String photoSize(int w, int h) => '$w × $h';
+
   // Attaching
   static const attachPhotoOrVideo = 'Photo or video';
   static const attachFile = 'File';
+  static const attachCamera = 'Camera';
+  static const removeAttachment = 'Remove';
+  static const chooseAtLeastOne = 'Choose at least one file to send.';
 
   // Files
   static String fileLabel(String name, String size) => 'File $name, $size. Save';
+  static String attachmentLabel(String name, String size) => '$name, $size';
+  static String fileDownloading(String size) => 'Downloading $size…';
   static const saveFile = 'Save file';
   static const couldNotSave = 'Could not save the file';
 }

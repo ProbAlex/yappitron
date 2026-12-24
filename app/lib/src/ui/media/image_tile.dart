@@ -1,5 +1,6 @@
-// One photo: its reserved frame, lazy loading and decoding at the size it is shown. When a photo
-// cannot be downloaded, opened or shown, the frame says which, and offers Try again.
+// One photo: its reserved frame, lazy loading and decoding at the size it is shown. The frame is
+// a skeleton until the picture is decoded, then it fades in. When a photo cannot be downloaded,
+// opened or shown, the frame says which, and offers Try again.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -12,6 +13,9 @@ import '../../state/models.dart';
 import '../../state/mime.dart';
 import '../../state/settings_device.dart';
 import '../strings/media.dart';
+import '../theme/skeleton.dart';
+import '../theme/theme.dart';
+import 'chrome.dart';
 import 'image_viewer.dart';
 import 'layout.dart';
 import 'media_host.dart';
@@ -28,7 +32,7 @@ class ImageTile extends StatefulWidget {
     required this.size,
     this.autoLoad = true,
     this.fit = BoxFit.cover,
-    this.radius = 12,
+    this.radius = kMediaRadius,
     this.onTap,
     this.overlay,
   });
@@ -80,19 +84,20 @@ class _ImageTileState extends State<ImageTile> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final decodeWidth = math.max(1, (widget.size.width * dpr).ceil());
     final bytes = _bytes;
 
     Widget content;
     if (bytes == null) {
-      content = _framed(
-        scheme,
-        TextButton.icon(
-          onPressed: _retry,
-          icon: const Icon(Icons.download_outlined),
-          label: Text(MediaStrings.tapToDownload(formatBytes(a.size))),
+      content = MediaFrame(
+        radius: 0,
+        child: Center(
+          child: TextButton.icon(
+            onPressed: _retry,
+            icon: const Icon(Icons.download_outlined),
+            label: Text(MediaStrings.tapToDownload(formatBytes(a.size))),
+          ),
         ),
       );
     } else {
@@ -103,12 +108,7 @@ class _ImageTileState extends State<ImageTile> {
             return _failure(context, photoLoadMessage(snap.error!), _retry);
           }
           final data = snap.data;
-          if (data == null) {
-            return _framed(
-              scheme,
-              const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
-            );
-          }
+          if (data == null) return _loading(widget.size);
           return _PhotoView(
             key: ValueKey(_generation),
             bytes: data,
@@ -139,26 +139,36 @@ class _ImageTileState extends State<ImageTile> {
   }
 }
 
-Widget _framed(ColorScheme scheme, Widget child) => ColoredBox(
-  color: scheme.surfaceContainerHigh,
-  child: Center(
-    child: Padding(padding: const EdgeInsets.all(8), child: child),
-  ),
-);
+/// The skeleton that holds a photo's place while it loads or decodes. Same size as the frame.
+Widget _loading(Size size) => YapSkeleton(width: size.width, height: size.height, radius: BorderRadius.zero);
 
 Widget _failure(BuildContext context, String message, VoidCallback onRetry) {
-  final scheme = Theme.of(context).colorScheme;
-  return _framed(
-    scheme,
-    // Scrolls rather than overflowing when the frame is a small thumbnail.
-    SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.broken_image_outlined, color: scheme.onSurfaceVariant),
-          Text(message, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall),
-          TextButton(onPressed: onRetry, child: const Text(MediaStrings.tryAgain)),
-        ],
+  final c = context.yap;
+  final text = Theme.of(context).textTheme;
+  return MediaFrame(
+    radius: 0,
+    child: Center(
+      // Scrolls rather than overflowing when the frame is a small thumbnail.
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle),
+              child: Icon(Icons.broken_image_outlined, size: 20, color: c.textMuted),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: text.bodySmall?.copyWith(color: c.textMuted),
+            ),
+            TextButton(onPressed: onRetry, child: const Text(MediaStrings.tryAgain)),
+          ],
+        ),
       ),
     ),
   );
@@ -205,9 +215,22 @@ class _PhotoViewState extends State<_PhotoView> {
     });
   }
 
+  /// The skeleton until the first frame is decoded, then the picture fades in (at once with
+  /// reduced motion, or when the frame was ready synchronously).
+  Widget _fadeIn(BuildContext context, Widget child, int? frame, bool wasSynchronouslyLoaded) {
+    if (frame == null) return _loading(widget.size);
+    if (wasSynchronouslyLoaded) return child;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: YapMotion.duration(context, YapMotion.medium),
+      curve: YapMotion.enter,
+      builder: (context, v, child) => Opacity(opacity: v, child: child),
+      child: child,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final bytes = widget.bytes;
     switch (_step) {
       case 0:
@@ -218,12 +241,10 @@ class _PhotoViewState extends State<_PhotoView> {
           height: widget.size.height,
           cacheWidth: widget.decodeWidth,
           gaplessPlayback: true,
+          frameBuilder: _fadeIn,
           errorBuilder: (context, _, _) {
             _failedAt(0);
-            return _framed(
-              scheme,
-              const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
-            );
+            return _loading(widget.size);
           },
         );
       case 1:
@@ -233,22 +254,17 @@ class _PhotoViewState extends State<_PhotoView> {
           width: widget.size.width,
           height: widget.size.height,
           gaplessPlayback: true,
+          frameBuilder: _fadeIn,
           errorBuilder: (context, _, _) {
             _failedAt(1);
-            return _framed(
-              scheme,
-              const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
-            );
+            return _loading(widget.size);
           },
         );
       case 2:
         final html = htmlPhotoFallback(bytes: bytes, cover: widget.fit == BoxFit.cover, onFailed: () => _failedAt(2));
         if (html == null) {
           _failedAt(2);
-          return _framed(
-            scheme,
-            const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
-          );
+          return _loading(widget.size);
         }
         return html;
       default:
@@ -258,50 +274,68 @@ class _PhotoViewState extends State<_PhotoView> {
 }
 
 /// All photos of one message, laid out as one or a grid. [maxWidth] is the width media may take.
+/// [gallery] is every picture and video of the chat, in order, for paging in the viewer (see
+/// [showImageViewer]); without it the viewer pages through this message's photos only.
 class ImageGroup extends StatelessWidget {
-  const ImageGroup({super.key, required this.host, required this.images, required this.maxWidth});
+  const ImageGroup({super.key, required this.host, required this.images, required this.maxWidth, this.gallery});
   final MediaHost host;
   final List<Attachment> images;
   final double maxWidth;
+  final List<Attachment>? gallery;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final c = context.yap;
     if (images.length == 1) {
       final a = images.first;
       final box = singleImageBox(maxWidth: maxWidth, width: a.width, height: a.height);
-      return ImageTile(host: host, attachment: a, size: box, onTap: () => showImageViewer(context, host, images, 0));
+      return ImageTile(
+        host: host,
+        attachment: a,
+        size: box,
+        onTap: () => showImageViewer(context, host, images, 0, gallery: gallery),
+      );
     }
     final box = gridBox(maxWidth);
     final tiles = gridTiles(images.length, box);
-    return SizedBox(
-      width: box.width,
-      height: box.height,
-      child: Stack(
-        children: [
-          for (final t in tiles)
-            Positioned.fromRect(
-              rect: t.rect,
-              child: ImageTile(
-                host: host,
-                attachment: images[t.index],
-                size: t.rect.size,
-                radius: 8,
-                onTap: () => showImageViewer(context, host, images, t.index),
-                overlay: t.overflow == 0
-                    ? null
-                    : ColoredBox(
-                        color: scheme.inverseSurface.withValues(alpha: 0.6),
-                        child: Center(
-                          child: Text(
-                            '+${t.overflow}',
-                            style: TextStyle(color: scheme.onInverseSurface, fontSize: 22, fontWeight: FontWeight.w600),
+    // One rounded shape for the whole group (iMessage style): the tiles inside keep square corners
+    // and the small gap between them.
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(kMediaRadius),
+      child: SizedBox(
+        width: box.width,
+        height: box.height,
+        child: Stack(
+          children: [
+            for (final t in tiles)
+              Positioned.fromRect(
+                rect: t.rect,
+                child: ImageTile(
+                  host: host,
+                  attachment: images[t.index],
+                  size: t.rect.size,
+                  radius: 0,
+                  onTap: () => showImageViewer(context, host, images, t.index, gallery: gallery),
+                  overlay: t.overflow == 0
+                      ? null
+                      : ColoredBox(
+                          color: c.scrim.withValues(alpha: 0.5),
+                          child: Center(
+                            child: Text(
+                              '+${t.overflow}',
+                              style: TextStyle(
+                                color: YapColors.dark.text,
+                                fontSize: 24,
+                                fontWeight: FontWeight.w600,
+                                shadows: [Shadow(blurRadius: 8, color: Color(0x66000000))],
+                              ),
+                            ),
                           ),
                         ),
-                      ),
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

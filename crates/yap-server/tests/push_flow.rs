@@ -655,6 +655,42 @@ async fn a_muted_chat_gets_no_push_until_unmuted() {
 }
 
 #[tokio::test]
+async fn a_blocked_sender_never_pushes_until_unblocked() {
+    let fake = Fake::new(vec![]);
+    let base = serve_fake(fake.clone()).await;
+    let Some(h) = push_harness(
+        PushOptions {
+            allow_http: true,
+            fcm: None,
+        },
+        None,
+    )
+    .await
+    else {
+        return;
+    };
+    let (alice, bob, conv) = pair(&h).await;
+    let browser = Browser::new();
+    subscribe(
+        &h,
+        &bob,
+        browser.subscription(&format!("{base}/bob"), false, json!({})),
+    )
+    .await;
+    let path = format!("/api/v1/blocks/{}", alice.username);
+    let (status, _) = h.authed(Method::PUT, &path, &bob.token, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    say(&h, &alice, conv, "blocked", Some(true)).await;
+    settle().await;
+    assert!(fake.captured("/bob").is_empty());
+
+    let (status, _) = h.authed(Method::DELETE, &path, &bob.token, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    say(&h, &alice, conv, "unblocked", Some(true)).await;
+    assert_eq!(wait_for(&fake, "/bob", 1, 5000).await.len(), 1);
+}
+
+#[tokio::test]
 async fn a_dead_subscription_is_deleted() {
     let fake = Fake::new(vec![]);
     let base = serve_fake(fake.clone()).await;

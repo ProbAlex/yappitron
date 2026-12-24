@@ -48,6 +48,7 @@ start_gateway() {
   YAP_CODE_LIMIT_PER_IP=1000 \
   YAP_BLOB_DIR="$WORK/blobs" \
   YAP_DEV_LINK_PREVIEW_PRIVATE=1 \
+  YAP_DEV_PUSH_ALLOW_HTTP=1 \
   YAP_WEB_DIR="$ROOT/app/build/web" \
   RUST_LOG=warn \
     ./target/debug/yap-server >"$WORK/gateway.log" 2>&1 &
@@ -120,8 +121,14 @@ if [ "${E2E_ONLY:-all}" != web ]; then
   # The same flows, driven through the Dart app logic on the VM with the real Rust core over FFI.
   command -v flutter >/dev/null || export PATH="$HOME/dev/flutter/bin:$PATH"
   cargo build -p yap-ffi
-  # Every native end-to-end file (test/e2e_*_test.dart) runs against its own fresh gateway.
+  # Each native file owns its database as well as its gateway. Some fixtures simulate older
+  # accounts by changing entire tables; sharing the browser or other native fixtures changes
+  # those tests' starting state.
   for f in app/test/e2e_*_test.dart; do
+    docker exec "$PG" psql -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'DROP DATABASE yape2e WITH (FORCE)' >/dev/null || exit 1
+    docker exec "$PG" psql -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'CREATE DATABASE yape2e' >/dev/null || exit 1
+    rm -rf "$WORK/blobs"
+    : > "$MAIL"
     start_gateway
     (cd app && YAP_E2E_SERVER="http://127.0.0.1:$PORT" YAP_E2E_MAIL_FILE="$MAIL" YAP_E2E_PG="$PG" YAP_E2E_BLOB_DIR="$WORK/blobs" \
       YAP_NATIVE_LIB="$ROOT/target/debug/libyap_ffi.so" flutter test "test/${f#app/test/}") || STATUS=1

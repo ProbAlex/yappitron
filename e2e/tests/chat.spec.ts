@@ -1,6 +1,6 @@
 import { test, expect, Browser, BrowserContext, Page } from '@playwright/test';
 
-import { MAIL_FILE, RESEND_KEY, PASSWORD, emailFor, codeFor, fill, button, openNewChat, signup } from './helpers';
+import { MAIL_FILE, RESEND_KEY, PASSWORD, emailFor, codeFor, fill, button, openNewChat, addPerson, signup } from './helpers';
 
 /** Any request to a host other than the app's own: there must never be one. */
 const foreignRequests: string[] = [];
@@ -46,21 +46,17 @@ test('two people chat end to end, with live typing', async ({ browser }) => {
   const alice = await newUser(browser, 'alice');
   const bob = await newUser(browser, 'bob');
 
-  // Alice starts a chat with Bob.
+  // Alice starts a chat with Bob. Nothing exists until she sends the first message.
   await openNewChat(alice.page);
-  await fill(alice.page, 'Their username', bob.name);
-  await button(alice.page, 'Start chat').click();
-  await expect(alice.page.getByRole('textbox', { name: `Message ${bob.name}` })).toBeVisible();
+  await addPerson(alice.page, bob.name);
 
-  // Bob sees a message request, not an open chat.
-  await expect(bob.page.getByText('Message requests')).toBeVisible();
-  await expect(bob.page.getByRole('button', { name: new RegExp(`${alice.name} wants to chat with you`) })).toBeVisible();
-
-  // Alice sends a first message while it is still a request.
+  // Her first message creates the chat. Bob sees a message request, not an open chat.
   await fill(alice.page, `Message ${bob.name}`, 'hello bob, it is alice');
   await alice.page.keyboard.press('Enter');
   await expect(alice.page.getByLabel('You said: hello bob, it is alice')).toBeVisible();
-  await expect(bob.page.getByRole('button', { name: /hello bob, it is alice/ })).toBeVisible();
+  await expect(bob.page.getByText('Message requests')).toBeVisible();
+  await expect(bob.page.getByRole('button', { name: new RegExp(`${alice.name}.*hello bob, it is alice`) })).toBeVisible();
+  await expect(button(bob.page, `Accept ${alice.name}`)).toBeVisible();
 
   // Bob opens the request and accepts.
   await bob.page.getByRole('button', { name: /hello bob, it is alice/ }).first().click();
@@ -68,21 +64,19 @@ test('two people chat end to end, with live typing', async ({ browser }) => {
   await expect(bob.page.getByRole('textbox', { name: `Message ${alice.name}` })).toBeEnabled();
 
   // LIVE TYPING: Alice types slowly; Bob sees the draft before it is sent.
-  const aliceBox = alice.page.getByRole('textbox', { name: `Message ${bob.name}` });
-  await aliceBox.click();
-  await alice.page.keyboard.type('are you the', { delay: 60 });
+  await fill(alice.page, `Message ${bob.name}`, 'are you the');
   if (process.env.E2E_DEBUG) {
     await bob.page.waitForTimeout(1500);
     const snap = await bob.page.locator('body').ariaSnapshot();
     console.log('[bob] tree while Alice types:\n' + snap.split('\n').filter((l) => /typing|draft|are you|They said|alice/i.test(l)).join('\n'));
   }
-  await expect(bob.page.getByText(`${alice.name} is typing: are you the`).first()).toBeVisible();
+  await expect(bob.page.getByLabel(`${alice.name} is typing: are you the`).first()).toBeVisible();
   await alice.page.keyboard.type('re?', { delay: 60 });
-  await expect(bob.page.getByText(`${alice.name} is typing: are you there?`).first()).toBeVisible();
+  await expect(bob.page.getByLabel(`${alice.name} is typing: are you there?`).first()).toBeVisible();
 
   // Sending clears the draft and delivers the real message.
   await alice.page.keyboard.press('Enter');
-  await expect(bob.page.getByText(/is typing/)).toHaveCount(0);
+  await expect(bob.page.getByLabel(/is typing/)).toHaveCount(0);
   await expect(bob.page.getByLabel('They said: are you there?')).toBeVisible();
 
   // Bob replies.
@@ -92,8 +86,9 @@ test('two people chat end to end, with live typing', async ({ browser }) => {
 
   // Alice reloads the page: she is still logged in and her history is still there.
   await alice.page.reload();
-  await expect(alice.page.getByText(bob.name).first()).toBeVisible();
-  await alice.page.getByText(bob.name).first().click();
+  const row = alice.page.getByRole('button', { name: new RegExp(bob.name) }).first();
+  await expect(row).toBeVisible();
+  await row.click();
   await expect(alice.page.getByLabel('You said: are you there?')).toBeVisible();
   await expect(alice.page.getByLabel('They said: yes, loud and clear')).toBeVisible();
 
@@ -162,8 +157,7 @@ test('a photo and a file are sent through the browser, shown inline / downloadab
 
   // An accepted conversation (same steps as the chat test).
   await openNewChat(alice.page);
-  await fill(alice.page, 'Their username', bob.name);
-  await button(alice.page, 'Start chat').click();
+  await addPerson(alice.page, bob.name);
   await fill(alice.page, `Message ${bob.name}`, 'hi');
   await alice.page.keyboard.press('Enter');
   await bob.page.getByRole('button', { name: /hi/ }).first().click();

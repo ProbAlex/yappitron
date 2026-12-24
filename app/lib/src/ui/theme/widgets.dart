@@ -250,7 +250,7 @@ class YapEmptyState extends StatelessWidget {
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 360),
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(YapSpace.xl),
           child: Column(
             mainAxisSize: MainAxisSize.min,

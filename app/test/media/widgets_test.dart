@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yappitron/src/state/models.dart';
+import 'package:yappitron/src/ui/theme/theme.dart';
 import 'package:yappitron/src/ui/media/document_card.dart';
 import 'package:yappitron/src/ui/media/file_card.dart';
 import 'package:yappitron/src/ui/media/image_tile.dart';
@@ -19,6 +20,7 @@ MediaHost hostWith(Future<Uint8List> Function(Attachment) load) => MediaHost(loa
 
 /// Lays [child] out at [width] dp, the way a chat bubble column gives it space.
 Widget page(Widget child, {double width = 390}) => MaterialApp(
+  theme: yapTheme(Brightness.light),
   home: Scaffold(
     body: Padding(
       padding: const EdgeInsets.all(16),
@@ -157,7 +159,9 @@ void main() {
       await phone(tester);
       final images = [for (var i = 0; i < n; i++) att('p$i.png', 'image/png', 100, w: 400, h: 300, id: '$i')];
       // Never completes: the tiles keep their reserved frames and nothing is decoded in the test.
-      await tester.pumpWidget(page(ImageGroup(host: hostWith((_) => Completer<Uint8List>().future), images: images, maxWidth: 300)));
+      await tester.pumpWidget(
+        page(ImageGroup(host: hostWith((_) => Completer<Uint8List>().future), images: images, maxWidth: 300)),
+      );
       await tester.pump();
       expect(find.byType(ImageTile), findsNWidgets(n < 4 ? n : 4));
       if (n > 4) expect(find.text('+${n - 4}'), findsOneWidget);
@@ -247,7 +251,10 @@ void main() {
       ),
     );
     await tester.pump();
-    final shown = tester.widgetList<Text>(find.byType(Text)).map((t) => t.data ?? '').firstWhere((t) => t.contains('…'), orElse: () => '');
+    final shown = tester
+        .widgetList<Text>(find.byType(Text))
+        .map((t) => t.data ?? '')
+        .firstWhere((t) => t.contains('…'), orElse: () => '');
     expect(shown, isNotEmpty);
     expect(shown, endsWith('.pdf'));
   });

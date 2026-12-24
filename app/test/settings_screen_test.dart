@@ -65,17 +65,17 @@ void main() {
         final app = makeApp();
         await pumpApp(tester, SettingsScreen(app: app));
         expectNoErrors(tester, 'building the section list');
-        for (final s in settingsSections) {
+        for (final s in sectionsFor(app)) {
           expect(find.byKey(ValueKey('settings-${s.id}')), findsOneWidget, reason: s.id);
         }
         app.dispose();
       });
 
       testWidgets('every section lays out at the normal and the largest text size', (tester) async {
-        for (final scale in const [1.0, 1.6]) {
+        for (final scale in const [1.0, 2.0]) {
           await useSize(tester, size);
           final app = makeApp();
-          for (final s in settingsSections) {
+          for (final s in sectionsFor(app)) {
             await pumpApp(
               tester,
               Scaffold(appBar: AppBar(title: Text(s.title)), body: sectionBody(app, s)),
@@ -184,7 +184,9 @@ void main() {
     final app = makeApp();
     await pumpApp(tester, Scaffold(body: sectionBody(app, settingsSectionById('media')!)));
     expect(app.settings.photoQuality, PhotoQuality.standard);
-        await tester.tap(find.byType(ChoiceTile<PhotoQuality>));
+    final quality = find.byType(ChoiceTile<PhotoQuality>);
+    await tester.ensureVisible(quality);
+    await tester.tap(find.text(SettingsStrings.photoQualityTitle));
     await tester.pumpAndSettle();
     await tester.tap(find.text(SettingsStrings.photoOriginal));
     await tester.pumpAndSettle();

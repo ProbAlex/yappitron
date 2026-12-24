@@ -180,6 +180,13 @@ class MediaSection extends StatelessWidget {
                   value: d.autoDownloadVideos,
                   onChanged: (v) => d.setAutoDownloadVideos(v),
                 ),
+                SettingsSwitchRow(
+                  title: SettingsStrings.dlVoiceTitle,
+                  subtitle: SettingsStrings.dlVoiceHelp,
+                  icon: Icons.mic_none,
+                  value: d.autoDownloadVoice,
+                  onChanged: d.setAutoDownloadVoice,
+                ),
                 ChoiceTile<int>(
                   title: SettingsStrings.dlFilesTitle,
                   subtitle: SettingsStrings.dlFilesHelp,

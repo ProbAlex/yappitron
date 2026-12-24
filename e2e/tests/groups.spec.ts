@@ -83,16 +83,18 @@ test('three people in a group: create, accept, talk, see two people typing, rena
   const carol = await newUser(browser, 'carol', PHONE);
   const groupTitle = 'Trio';
 
-  // Alice starts a group from the new-group button, adds Bob and Carol as chips.
+  // Alice opens the sheet, adds Bob and Carol as chips, names the group, and sends the first message.
+  // The group is made by that send.
   await openNewGroup(alice.page);
-  await fill(alice.page, 'Add a username', bob.name);
+  await fill(alice.page, 'Their username', bob.name);
   await alice.page.keyboard.press('Enter');
-  await fill(alice.page, 'Add a username', carol.name);
+  await fill(alice.page, 'Their username', carol.name);
   await alice.page.keyboard.press('Enter');
-  await expect(alice.page.getByText('2 people chosen.')).toBeVisible();
+  await expect(alice.page.getByText('3 of 10')).toBeVisible();
   await shot(alice.page, 'phone-new-group');
   await fill(alice.page, 'Group name (optional)', groupTitle);
-  await button(alice.page, 'Create group').click();
+  await fill(alice.page, 'Message the group', 'hi all, it is alice');
+  await alice.page.keyboard.press('Enter');
   await expect(composer(alice.page)).toBeVisible();
 
   // Bob and Carol get an invitation, and accept it from the request list.
@@ -110,8 +112,6 @@ test('three people in a group: create, accept, talk, see two people typing, rena
 
   // Messages: the sender's avatar sits beside the others' bubbles.
   step('messages');
-  await fill(alice.page, 'Message the group', 'hi all, it is alice');
-  await alice.page.keyboard.press('Enter');
   await expect(bob.page.getByLabel('They said: hi all, it is alice')).toBeVisible();
   await expect(carol.page.getByLabel('They said: hi all, it is alice')).toBeVisible();
   await expect(bob.page.getByRole('img', { name: alice.name }).first()).toBeVisible();
@@ -126,27 +126,23 @@ test('three people in a group: create, accept, talk, see two people typing, rena
 
   // Bob and Carol type at once; Alice sees both, each under their own name.
   step('typing');
-  await composer(bob.page).click();
-  await bob.page.keyboard.type('bob is drafting', { delay: 40 });
-  await composer(carol.page).click();
-  await carol.page.keyboard.type('carol draft', { delay: 40 });
-  await expect(alice.page.getByText(`${bob.name} is typing: bob is drafting`).first()).toBeVisible();
-  await expect(alice.page.getByText(`${carol.name} is typing: carol draft`).first()).toBeVisible();
+  await fill(bob.page, 'Message the group', 'bob is drafting');
+  await fill(carol.page, 'Message the group', 'carol draft');
+  await expect(alice.page.getByLabel(`${bob.name} is typing: bob is drafting`).first()).toBeVisible();
+  await expect(alice.page.getByLabel(`${carol.name} is typing: carol draft`).first()).toBeVisible();
   await shot(alice.page, 'phone-typing-alice');
   await shot(alice.page, 'phone-typing-alice');
 
   // Bob switches to "indicator only" from the chat menu: Alice sees he types, not what.
   await button(bob.page, 'Chat menu').click();
-  await bob.page.getByRole('menuitemcheckbox', { name: /Share what I type/ }).click();
-  await bob.page.keyboard.press('Escape');
-  await composer(bob.page).click();
-  await bob.page.keyboard.type('secret words', { delay: 40 });
-  await expect(alice.page.getByText(`${bob.name} is typing…`).first()).toBeVisible();
+  await button(bob.page, 'Share what I type').click();
+  await fill(bob.page, 'Message the group', 'secret words');
+  await expect(alice.page.getByLabel(`${bob.name} is typing…`).first()).toBeVisible();
   await expect(alice.page.getByText('secret words')).toHaveCount(0);
 
   // Alice reads the group's details.
   // The app bar title is a heading for screen readers, and opens the group's info.
-  await alice.page.getByRole('heading', { name: new RegExp(`${groupTitle}, 3 members`) }).click();
+  await alice.page.getByRole('button', { name: new RegExp(`${groupTitle}.*Group info`) }).click();
   await expect(alice.page.getByRole('heading', { name: 'Group info' })).toBeVisible();
   await shot(alice.page, 'phone-group-info-alice');
 

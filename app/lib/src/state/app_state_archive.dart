@@ -29,6 +29,8 @@ extension YapAppArchive on YapApp {
   /// Apply one decrypted archive row for [c]. Returns whether anything changed. Rows are replayed
   /// in sequence order, but every handler is order-independent, so the result is the same either way.
   bool _applyArchiveRow(Conversation c, int seq, Map<String, dynamic> j) {
+    // Deleted for me on this device (see app_state_message_hide.dart): not brought back.
+    if (c.isHiddenSeq(seq)) return false;
     final m = ChatMessage(
       seq: seq,
       mine: j['f'] == 'me',

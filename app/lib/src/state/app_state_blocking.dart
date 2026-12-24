@@ -4,7 +4,7 @@
 part of 'app_state.dart';
 
 extension YapAppBlocking on YapApp {
-  bool isBlocked(String input) => blockedUsernames.contains(_canonical(input));
+  bool isBlocked(String input) => blockedUsernames.contains(input.trim().toLowerCase());
 
   /// Messages from a blocked person are kept but not shown, counted or used for previews.
   bool isHiddenFromBlocked(ChatMessage m) =>

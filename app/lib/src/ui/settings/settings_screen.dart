@@ -8,6 +8,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/app_state.dart';
+import '../strings/notifications.dart';
 import '../strings/settings.dart';
 import '../theme/theme.dart';
 import '../theme/widgets.dart';
@@ -15,6 +16,7 @@ import 'about_section.dart';
 import 'account_section.dart';
 import 'appearance_section.dart';
 import 'chats_media_section.dart';
+import 'notifications_section.dart';
 import 'privacy_section.dart';
 import 'security_section.dart';
 import 'settings_group.dart';
@@ -29,6 +31,7 @@ class SettingsSectionInfo {
     required this.icon,
     required this.tone,
     required this.build,
+    this.visible = _always,
   });
 
   /// Stable id. It names the row key (`settings-<id>`) and the screenshots.
@@ -40,9 +43,14 @@ class SettingsSectionInfo {
   final IconData icon;
   final SettingsTone tone;
 
+  /// Whether this row is offered on this device. Notifications is hidden where pushes cannot work.
+  final bool Function(YapApp app) visible;
+
   /// The section body. [largeTitle] is set on phones, where the body is its own page.
   final Widget Function(YapApp app, String? largeTitle) build;
 }
+
+bool _always(YapApp app) => true;
 
 /// Every section, in the order the list shows them.
 final List<SettingsSectionInfo> settingsSections = [
@@ -110,7 +118,21 @@ final List<SettingsSectionInfo> settingsSections = [
     tone: SettingsTone.muted,
     build: (app, t) => AboutSection(app: app, largeTitle: t),
   ),
-  // NOTIFICATIONS: the push client adds its section here, one descriptor, id 'notifications'.
+  SettingsSectionInfo(
+    id: 'notifications',
+    title: NotificationsStrings.navTitle,
+    help: NotificationsStrings.navHelp,
+    icon: Icons.notifications_outlined,
+    tone: SettingsTone.accent,
+    visible: (app) => app.pushSupportedHere,
+    build: (app, t) => NotificationsSection(app: app),
+  ),
+];
+
+/// The rows this device offers, in [settingsSections] order.
+List<SettingsSectionInfo> sectionsFor(YapApp app) => [
+  for (final s in settingsSections)
+    if (s.visible(app)) s,
 ];
 
 /// The section with [id], or null.
@@ -209,13 +231,14 @@ class SettingsProfileCard extends StatelessWidget {
 /// The section rows, in [settingsSections] order. [selected] marks one row (wide layout).
 List<Widget> _sectionRows(
   BuildContext context, {
+  required YapApp app,
   required ValueChanged<SettingsSectionInfo> onTap,
   String? selected,
 }) {
   return [
     SettingsGroup(
       children: [
-        for (final s in settingsSections)
+        for (final s in sectionsFor(app))
           SettingsRow(
             key: ValueKey('settings-${s.id}'),
             title: s.title,
@@ -225,7 +248,6 @@ List<Widget> _sectionRows(
             selected: s.id == selected,
             onTap: () => onTap(s),
           ),
-        // NOTIFICATIONS: the push client's row goes here when it lands (see settingsSections).
       ],
     ),
   ];
@@ -245,7 +267,7 @@ class _PhoneList extends StatelessWidget {
           largeTitle: SettingsStrings.settings,
           children: [
             SettingsProfileCard(username: app.username ?? ''),
-            ..._sectionRows(context, onTap: onOpen),
+            ..._sectionRows(context, app: app, onTap: onOpen),
           ],
         ),
       ),
@@ -276,6 +298,7 @@ class _TwoPane extends StatelessWidget {
                 children: [
                   SettingsProfileCard(username: app.username ?? ''),
                   ..._sectionRows(
+                    app: app,
                     context,
                     selected: selected,
                     onTap: (s) => onSelect(s.id),

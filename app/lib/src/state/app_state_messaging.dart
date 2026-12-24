@@ -47,8 +47,8 @@ extension YapAppMessaging on YapApp {
 
   /// Send files (with an optional caption) as one message. Each file is encrypted on this
   /// device under its own random key and only the ciphertext is uploaded.
-  Future<void> sendFiles(Conversation c, List<OutgoingFile> files, {String caption = '', List<LinkPreview> previews = const []}) async {
-    if (files.isEmpty) return;
+  Future<int?> sendFiles(Conversation c, List<OutgoingFile> files, {String caption = '', List<LinkPreview> previews = const []}) async {
+    if (files.isEmpty) return null;
     if (files.length > maxAttachmentsPerMessage) {
       throw ApiException(0, 'You can send up to $maxAttachmentsPerMessage files at once.');
     }
@@ -63,6 +63,7 @@ extension YapAppMessaging on YapApp {
     final atts = <Attachment>[];
     busy.add(c.id);
     notifyListeners();
+    ChatMessage? sent;
     try {
       for (final f in prepared) {
         final key = randomBytes(32);
@@ -70,7 +71,7 @@ extension YapAppMessaging on YapApp {
         uploaded.add(id);
         atts.add(Attachment(id: id, key: key, name: f.name, mime: f.mime, size: f.bytes.length, width: f.width, height: f.height));
       }
-      await _post(c, caption.trim(), atts, previews);
+      sent = await _post(c, caption.trim(), atts, previews);
     } catch (_) {
       diagnostics.record('send', 'send.failed', 'Files were not sent');
       // Do not leave orphaned ciphertext on the server.
@@ -82,6 +83,7 @@ extension YapAppMessaging on YapApp {
       busy.remove(c.id);
       notifyListeners();
     }
+    return sent.seq;
   }
 
 
@@ -123,10 +125,11 @@ extension YapAppMessaging on YapApp {
     }
   }
 
-  Future<void> _post(Conversation c, String body, List<Attachment> atts, List<LinkPreview> previews,
+  Future<ChatMessage> _post(Conversation c, String body, List<Attachment> atts, List<LinkPreview> previews,
       {int? replyToSeq}) async {
-    await _send(c, body: body, atts: atts, previews: previews, replyToSeq: replyToSeq);
+    final sent = await _send(c, body: body, atts: atts, previews: previews, replyToSeq: replyToSeq);
     clearDraft(c);
+    return sent;
   }
 
   /// Encrypt and post one message and do the local bookkeeping. [ctl] makes it a control message
@@ -187,6 +190,9 @@ extension YapAppMessaging on YapApp {
     notifyListeners();
     _armExpiry();
     unawaited(_flushArchive());
+    if (ctl == null && settings.sounds && foreground && calls.session == null) {
+      unawaited(_messageSounds.play(incoming: false));
+    }
     return m;
   }
 

@@ -4,7 +4,7 @@ A push tells a device that something arrived in a chat. It never carries the mes
 text, or the group's name. The default banner says "New message", and a call says "Incoming call".
 Tapping the banner opens the app, which fetches and decrypts the message as usual.
 
-Pushes go only to a device that has no open connection to the server, has not muted the chat, and
+Pushes go only to a device that has no open connection to the server, has not muted the chat, has not blocked the sender, and
 has a subscription. The sender's own devices never get one. A device gets at most one push per chat
 every 3 seconds, so a burst of messages is one banner. What each party learns is written down in
 [THREAT_MODEL.md](THREAT_MODEL.md#push-notifications).
@@ -12,7 +12,7 @@ every 3 seconds, so a burst of messages is one banner. What each party learns is
 ## Desktop browsers (Web Push)
 
 Nothing to set up. The server makes its VAPID key pair the first time it starts and keeps it sealed in
-the database under `YAP_SERVER_SECRET`, like the login setup. The public key is available at
+the database under `YAP_SERVER_SECRET`, like the login setup. The public key is available to a signed-in device at
 `GET /api/v1/push/config`. Back up `YAP_SERVER_SECRET` as before: losing it loses the VAPID key too,
 and every browser would need to subscribe again.
 
@@ -72,6 +72,28 @@ FCM passes the notification on to Apple (APNs). Everything below is done once, b
 
    Without these values the app shows no push setting and does nothing with FCM.
 
+### App-side steps (iOS and Android)
+
+These are done once in the Xcode and Android projects, after the steps above:
+
+- **iOS capability.** Open `app/ios/Runner.xcworkspace` in Xcode, select the Runner target, and under
+  Signing & Capabilities add **Push Notifications**. Add **Background Modes** and tick **Remote
+  notifications** (the app's `Info.plist` already lists it). Xcode writes the `aps-environment`
+  entitlement into `Runner/Runner.entitlements`, which already holds the app group and is set to
+  `production`. Without this step the target does not sign with push, and no token is issued.
+- **iOS deployment target.** Use the minimum that the Firebase iOS SDK in use requires (see the
+  `firebase_messaging` package's README for the current number). A lower target fails at build time.
+- **Android.** `POST_NOTIFICATIONS` is in the manifest. Android 13 and later asks for it the first time
+  the switch is turned on. The manifest names a default channel `messages`; the app does not create it,
+  so Android shows background pushes in its fallback channel. The Google services Gradle plugin is not
+  applied: Firebase starts from the `--dart-define` values, so no `google-services.json` is needed.
+- **Test a build.** Install a build that has the four `--dart-define` values, sign in, turn the switch on
+  under Settings, Notifications, then send a message from a second account with the app closed.
+
+Builds for the desktop platforms (Windows and macOS) include the Firebase plugins as well, because the
+plugin registrants are generated from the same `pubspec.yaml`. Native desktop apps are not supported, and
+the Firebase code does nothing there, but those builds now depend on the Firebase native SDKs.
+
 ### Checking it works
 
 - `GET /api/v1/push/config` returns `"fcm": true` once the gateway has the service account.
@@ -79,14 +101,15 @@ FCM passes the notification on to Apple (APNs). Everything below is done once, b
   phone. The banner should say "New message". If it does not, check that the app has the
   notification permission, that it registered a push token after sign-in, and that the gateway
   was restarted after the service account was mounted.
-- A dead token (an app that was uninstalled) is removed the next time a push to it fails. That is
-  expected and needs no action.
+- A dead subscription or token is removed when a push to it is rejected as gone: a `404` or `410`
+  from a browser push service, or `UNREGISTERED` from FCM. That is expected and needs no action.
 
 ## What the server logs
 
-The push code writes no log lines at all: no endpoints, no tokens, no usernames, no conversation
+The push code writes no log lines of its own: no endpoints, no tokens, no usernames, no conversation
 ids. Its HTTP errors are dropped before they could be printed, because the error text of an HTTP
-client includes the address it was calling.
+client includes the address it was calling. A database failure in a push route surfaces only as the
+gateway's generic internal error kind.
 
 ## Limits
 

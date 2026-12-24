@@ -173,6 +173,7 @@ but cannot replace your phone. Fixtures: JPEG, PNG, WebP, HEIC, a 12 MP photo, M
 - *Not in this milestone:* the composer gesture, the recorder strip and the player widget (Phase B).
 - *Verified by tests:* peaks (short, long, silence, rounding), attachment JSON round trip and old-shape tolerance, limits, the format order for Safari-like and Chrome-like tables, the played rules, and `sendVoice` through the real core over FFI, including the e2e test against a gateway when it is run.
 - *Unverified:* real microphones and speakers in any browser, iOS Safari recording and playback (the reason Option B needs a check on a phone), the native recorder and player on any device, the Wake Lock effect, and WebM durations in Chrome. None of these ran in this environment.
+- *Phase B (shipped in V3 on `feature/polish`):* the composer's hold-to-record button, the recorder strip with the live waveform, timer, slide-to-cancel and slide-to-lock gestures, pause and listen-back, and the voice bubble player with waveform scrubbing, 1x/1.5x/2x speed, the unplayed dot and automatic playback of the next unplayed note. The "recording a voice message" typing indicator was not built (it needs a new state in the signed typing frames).
 
 ### 4.3 Menus, delete, mute and block
 
@@ -439,49 +440,53 @@ a no-op when unconfigured.
 
 ## 11. Status
 
-| Branch | What | Status |
+V3 is complete. `feature/polish` integrates every V3 branch, is merged into `preproduction` and `main`,
+and is deployed to production. The 2026-12-17 branch-by-branch hand-off is kept in
+[HANDOFF_V3.md](HANDOFF_V3.md) as a historical record.
+
+| Branch / feature | What | Status |
 |:--|:--|:--|
-| `fix/iphone-media` | M0: HEIC and large photos, silent failures, Diagnostics, WebKit lane | merged; shipped to production on 2026-12-17 (web files only, from `release/m0-iphone-media`) |
-| `feature/design-v2` | design system rewrite, tokens, font, palettes, shared widgets, boot screen | merged |
-| `feature/push-server` | push tables, VAPID, Web Push and FCM senders, routes | merged |
-| `feature/user-lookup` | `GET /users/{username}` | merged |
-| `feature/messages-core` | retract, react, edit, reply, undo send (state only) | merged |
-| `feature/chats-core` | delete chat, mute until, pin, mark unread, block state (state only) | merged |
-| `feature/shell-settings` | settings, appearance, sign-in and sign-up, devices | merged |
-| `feature/shell-calls` | call screens | merged |
-| `feature/shell-home` | chats header, compose button, filters, rows, swipe actions | merged |
-| `feature/voice-core` | recorder and player layers, voice attachment, wave peaks (no screens) | merged |
-| `feature/push-client` | service worker, Web Push and FCM client, settings section | committed, not merged (6 commits, 15 behind preproduction). The desktop-browser spec `push.spec.ts` was still failing on its last run; the last two fixes are committed and were not re-run |
-| `feature/shell-chat` | chat screen, composer, bubbles, ghost bubble | committed, not merged (4 commits, 15 behind). Lint and app tests passed on the branch; its final `web e2e` run never started |
-| `feature/shell-media` | media cards, link cards, viewer, receipts | committed, not merged (5 commits, 15 behind). `media.spec.ts` failed on the last run; the later spec fixes are committed and were not re-run. The viewer gallery is not wired in the chat screen yet |
-| `feature/new-message` | iMessage-style New message sheet | committed, not merged (2 commits, 9 behind). 28 widget tests pass. Four e2e specs failed because the To: field had no accessible name in the browser; fixed in `daaa81d` and not re-run. `new-message.spec.ts` never ran |
-| `feature/action-menu` | long-press menu component, chat and people actions, delete for me | committed, not merged (3 commits, 9 behind). 546 app tests pass. `menus.spec.ts` fails, see "Where the work stopped" |
-| later | message menu (needs shell-chat), voice UI, extras (search, gallery, invite links), polish, deploy | not started |
+| `fix/iphone-media` | M0: HEIC and large photos, metadata removal, clear errors, Diagnostics, WebKit lane | merged; shipped to production on 2026-12-17; included in V3 |
+| `feature/design-v2` | design system rewrite, tokens, Figtree, six palettes, shared widgets, boot screen | merged in V3 |
+| `feature/push-server` | push tables, VAPID, Web Push and FCM senders, routes, migration `0006_push.sql` | merged in V3 |
+| `feature/user-lookup` | `GET /api/v1/users/{username}` exact-match lookup | merged in V3 |
+| `feature/messages-core` | retract, react, edit, reply, undo send | merged in V3 |
+| `feature/chats-core` | pin, mute until, mark unread, delete chat with undo, block state | merged in V3 |
+| `feature/voice-core`, `feature/voice-ui` | voice attachment, recorder/player layers, hold-to-record composer, voice bubble player | merged in V3 |
+| `feature/shell-home` | chats header, search, filter chips, compose button, rows, swipe actions | merged in V3 |
+| `feature/shell-settings` | settings, appearance, sign-in and sign-up, devices | merged in V3 |
+| `feature/shell-calls` | call screens | merged in V3 |
+| `feature/shell-chat` | chat screen, grouped bubbles, composer modes, replies, reactions, ghost bubble, undo pill | merged in V3 |
+| `feature/shell-media` | media cards, viewer, link and document cards, seen-by sheet, skeletons | merged in V3 |
+| `feature/new-message` | iMessage-style New message sheet, direct or group created on first send | merged in V3 |
+| `feature/action-menu` | shared long-press/right-click menu, chat, request and group member actions, delete for me | merged in V3 |
+| `feature/message-menu` | message long-press/right-click menu and chat header `...` menu | merged in V3 |
+| `feature/chat-extras` | search in chat, shared media gallery, invite links and local QR, camera capture, image paste | merged in V3 |
+| `feature/polish` | desktop Web Push and native FCM clients, accessibility, keyboard, 200% text and reduced-motion polish, local sounds, native e2e database isolation | merged in V3 |
 
-### Where the work stopped (2026-12-17, on the owner's request)
+### Verification (2026-12-23)
 
-A full hand-off for a new agent, with the original request, the design decisions and the remaining work in order,
-is [HANDOFF_V3.md](HANDOFF_V3.md).
+Run on the V3 integration branch (`feature/polish`, the tree merged into `preproduction`):
 
-Everything is committed on its own branch and every worktree is clean. Nothing from this list is deployed:
-production runs the M0 web files only.
+- `scripts/check.sh lint rust app`: passed (cargo fmt, clippy, flutter analyze, 731 Dart tests passed, 32 skipped).
+- `scripts/check.sh server wasm`: passed (server integration tests, 32 core tests in WASM).
+- `scripts/check.sh web e2e`: passed (20 browser specs in Chromium, 15 native end-to-end tests, database isolation per native test file).
+- `scripts/check.sh webkit`: passed (2 iPhone 14 profile WebKit tests of the iPhone media flows).
+- `scripts/check.sh calls`: passed (5 call tests against a real LiveKit SFU; the 6th test is skipped by the spec because it needs a test hook).
+- Screenshot runs with `E2E_SCREENSHOTS=1` (light and dark) passed and the images were reviewed; the selected ones are in `docs/img/design-v3/` and listed in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) section 10.
+- The four browser failures recorded on 2026-12-20 were fixed: the typing preview is now a semantically named group on Flutter web (ARIA label), the pasted photo spec expects the redrawn JPEG name, and the voice note's waveform scrub handle no longer uses a Material `Slider` (its value-indicator overlay semantics node covered the play button on web). A widget test covers the scrub handle's slider role, value and actions.
+- Contract and privacy review: `app/web/sw.js` handles only `push` and `notificationclick` (no `fetch`); the push setting is hidden on phone and tablet browsers; FCM is loaded only behind the deferred `dart:io` registrar; push and gateway code log no endpoints, tokens, usernames or conversation ids; migration `0006_push.sql` only adds `push_subscriptions` and its index.
 
-- **Merge order I would use:** `new-message`, then `action-menu`, `shell-chat`, `push-client`, `shell-media`.
-  Each of those branches is behind `preproduction` and will need a merge from it (conflicts are likely in
-  `app_state.dart` part lines, `ui_home_test.dart` and the e2e helpers).
-- **Known e2e findings, not yet fixed in the branches:**
-  - Flutter web with semantics on holds back `pointerdown` for 200 ms, so a mouse long-press in Playwright
-    must be held for 1000 ms or more. `menus.spec.ts` holds 500 ms and gets a tap instead of the menu.
-  - `menus.spec.ts` still starts chats with the old "Start chat" button, so it has to follow `new-message`
-    (use `addPerson` and send the first message). Its 900 s test timeout hid a sign-up hang for 15 minutes;
-    keep timeouts at 240 s or less.
-  - A decoration label is dropped from the accessibility tree while the field text is not empty (the To:
-    field holds a hidden character), so such a field needs an explicit `Semantics` label.
-  - `push-client` and `shell-media` last locked runs failed in several older specs (chat, groups, receipts,
-    media, iphone-media). Those branches were cut before `shell-home` merged, so their specs and the UI may not
-    match; the cause was not diagnosed.
-- **Decisions waiting for the owner:** plain Block keeps the chat in the list (only "Block and delete" hides
-  it), because the chat menu has to offer Unblock; the New message sheet shows a separate message for a
-  network failure and for the person's own name; the push client needs the Firebase and Apple setup in
-  [PUSH.md](PUSH.md) before native push can be tested.
-- **Never run in this environment:** real microphones, real iPhones, the native recorder and player, native push.
+### What was not verified
+
+- Real iPhone and iOS Safari, real microphones and speakers, the native recorder and player, the Wake Lock, WebM durations in Chrome, native push, and the iOS, Android, macOS and Windows builds. These are written but cannot be tested on this Linux machine. The owner's phone is the final check for photos, videos, voice and the feel of the design.
+- Native push needs the owner's Firebase project, APNs key and the two server environment variables described in [PUSH.md](PUSH.md).
+- Valid HEIC conversion is covered by unit tests with a fake encoder; the browser end-to-end test covers the refusal of unreadable HEIC bytes and the JPEG, PNG, WebP and MP4 flows.
+
+### Decisions still for the owner
+
+- Plain "Block" keeps the chat in the list; only "Block and delete" hides it, so the chat menu can offer Unblock.
+- The New message sheet shows one message for a network failure and one for the person's own name, rather than one neutral message for everything.
+- The swipe panel says "Delete" or "Leave"; the menu says "Delete chat" or "Leave group".
+- The VPS frp server logs client IPs at its default log level; raising it to `warn` would restart the owner's game tunnels.
+- The optional "recording a voice message" typing indicator was not built; send and receive sounds are built (off by default).

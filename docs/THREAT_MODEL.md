@@ -43,7 +43,14 @@
   Argon2 cost slows guessing, it does not make a short PIN strong. Hashes from the earlier build
   (HKDF) still open the lock and are replaced on the next correct unlock.
 
-- **Voice messages.** A recording is sealed on this device with the same per-file key as any attachment, and the server stores only that ciphertext. Nothing is written to disk unsealed: on native the recorder's temporary file is read into memory and deleted at once; in the browser the recording stays in memory until it is sealed. Playback reads the decrypted bytes from memory (a browser blob URL, revoked when the player is disposed). The microphone is released when a recording stops, is cancelled or its recorder is disposed, and the screen wake lock goes with it. Which voice messages were played is kept in this device's sealed conversation record and is never sent anywhere.
+- **Voice messages.** A recording is sealed on this device with the same per-file key as any attachment, and the server stores only that ciphertext. On native, the recorder writes a temporary audio file on the device while recording, then reads it into memory and deletes it. The temporary file is plaintext until it is deleted. In the browser the recording stays in memory until it is sealed. Playback reads the decrypted bytes from memory (a browser blob URL, revoked when the player is disposed). The microphone is released when a recording stops, is cancelled or its recorder is disposed, and the screen wake lock goes with it. Which voice messages were played is kept in this device's sealed conversation record and is never sent anywhere.
+## Local search, shared media and profile links
+
+- Search and shared media use the decrypted history already on the device. Search terms and selected results are never sent to the gateway. Opening a media item uses the normal encrypted attachment download.
+- A profile link contains a public username and the account's server address. The QR code is rendered locally. Sharing the link reveals it to the selected recipient or platform share target. Visiting `/@name` serves the same app and triggers the existing authenticated exact-name lookup after sign-in. A conversation is created when the first message is sent.
+- Images captured from the camera or pasted into the composer go through the same client-side preparation and encryption path as other photos.
+- Optional message sounds are generated and played on the device. They require no network request.
+
 ## Replies, reactions, edits and deletes
 
 - The reply target, the emoji, the edited text and the deleted message are inside the encrypted
