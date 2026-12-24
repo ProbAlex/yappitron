@@ -13,7 +13,7 @@ if [ ! -f "$DIR/livekit.local.yaml" ]; then
 fi
 sed -i "s|^  node_ip: .*|  node_ip: ${NODE_IP}|" "$DIR/livekit.local.yaml"
 docker rm -f "$NAME" >/dev/null 2>&1 || true
-# PUBLISH_UDP=0 leaves 17882/udp unpublished: experiment for "is ICE-TCP alone enough" (docs/spikes/calls.md).
+# PUBLISH_UDP=0 leaves 17882/udp unpublished: experiment for "is ICE-TCP alone enough" (docs/CALLS.md).
 UDP_PUBLISH=(-p 127.0.0.1:17882:17882/udp)
 if [ "${PUBLISH_UDP:-1}" = "0" ]; then UDP_PUBLISH=(); fi
 # Config goes in via env, not a bind mount: a bind mount failed with "permission denied" on this SELinux

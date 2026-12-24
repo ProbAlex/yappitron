@@ -31,7 +31,7 @@ List<int> _peaks([int v = 100]) => List.filled(voicePeakCount, v);
 
 void main() {
   group('Attachment voice fields', () {
-    test('a voice attachment round-trips through JSON with the exact keys of 10.2', () {
+    test('a voice attachment round-trips through JSON with the exact keys of the voice attachment contract', () {
       final a = Attachment(
         id: 'b',
         key: Uint8List(32),
@@ -157,7 +157,7 @@ void main() {
   });
 
   group('limits', () {
-    test('the numbers are the ones in docs/V3_PLAN.md 10.2', () {
+    test('the numbers are the ones in docs/CORE_API.md', () {
       expect(minVoiceMs, 1000);
       expect(maxVoiceMs, 5 * 60 * 1000);
       expect(maxVoiceBytes, 8 * 1024 * 1024);

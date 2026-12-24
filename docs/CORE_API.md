@@ -124,7 +124,7 @@ arrive both through the live log and through the archive.
 | `react` | `{t: seq, e: emoji, on: bool}` | One reaction per person. `e` is a single emoji, at most 16 UTF-16 units. For one (target, reactor) pair the highest sequence number wins. |
 | `edit` | `{t: seq, b: newText}` | Author only, ordinary target only, and `ts(edit) - ts(target) <= 900` seconds. The highest edit sequence number wins; link previews are dropped. |
 | `pin` | `{t: seq, on: bool}` | Any joined member may pin or unpin an ordinary message. For one target the highest sequence number wins; retracting the target clears the pin. |
-| `call` | `{id, e, dev?}` | Call signalling: `start`, `end` by the starter, `leave` by one device, `hello` with the joiner's device id. See [CALLS.md](CALLS.md). |
+| `call` | `{id, e, dev?}` | Call signalling: `start`, `end` by the last remaining participant (starter or not), `leave` by a device that leaves while others remain, `hello` with the joiner's device id. See [CALLS.md](CALLS.md). |
 
 Receivers treat every control as untrusted input: `t` must be a positive integer, emoji and text
 are capped, malformed values are ignored.

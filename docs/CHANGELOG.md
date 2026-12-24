@@ -117,7 +117,7 @@ to production after a backup; a plain Block keeps the chat in the list while "Bl
 hides it (unconfirmed by the owner).
 
 Verification on 2026-12-23: `scripts/check.sh lint rust app` (731 Dart tests), `server wasm`
-(32 core tests in WASM), `web e2e` (20 browser specs in Chromium plus the native e2e files),
+(32 core tests in WASM), `web e2e` (20 browser tests in Chromium plus the native e2e files),
 `webkit` (2 iPhone 14 profile WebKit tests), `calls` (5 tests against a real LiveKit SFU, 1
 spec-skipped test), plus screenshot runs in light and dark. Real iPhone, real microphones, native
 builds and native push remain unverified here.
@@ -165,8 +165,7 @@ Production deployment (2026-12-23):
 - Paste images, GIFs and any other files.
 - Make links in message text clickable (not only links in embed cards).
 - Stop the website going entirely black when swiping out of a menu.
-- Use swarms of DeepSeek V4.1 Flash 1214 agents for the implementation, with code review and app
-  review at launch.
+- An independent code review and app review before launch.
 
 ### What shipped
 
