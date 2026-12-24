@@ -22,8 +22,16 @@ class FakeActions implements NewMessageActions {
   @override
   String? me = 'alice';
 
+  List<Conversation> _chats = [];
+  int chatReads = 0;
+
   @override
-  List<Conversation> chats = [];
+  List<Conversation> get chats {
+    chatReads++;
+    return _chats;
+  }
+
+  set chats(List<Conversation> value) => _chats = value;
 
   /// Names the server knows, and the canonical name it answers with.
   final directory = <String, String>{
@@ -852,6 +860,114 @@ void main() {
       semantics.dispose();
     },
   );
+
+  testWidgets(
+    'the To input keeps focus when a chip is added by Enter, comma or space, and when removed',
+    (tester) async {
+      final actions = FakeActions();
+      await _open(tester, phone, actions);
+      expect(tester.widget<TextField>(_to).focusNode?.hasFocus, isTrue);
+
+      await _type(tester, 'bob');
+      await _enter(tester);
+      await _settle(tester);
+      expect(tester.widget<TextField>(_to).focusNode?.hasFocus, isTrue);
+      expect(
+        find.byTooltip(NewMessageStrings.removeChip('bob')),
+        findsOneWidget,
+      );
+
+      await _type(tester, 'carol,');
+      await _settle(tester);
+      expect(tester.widget<TextField>(_to).focusNode?.hasFocus, isTrue);
+      expect(
+        find.byTooltip(NewMessageStrings.removeChip('carol')),
+        findsOneWidget,
+      );
+
+      await _type(tester, 'dan ');
+      await _settle(tester);
+      expect(tester.widget<TextField>(_to).focusNode?.hasFocus, isTrue);
+      expect(
+        find.byTooltip(NewMessageStrings.removeChip('dan')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byTooltip(NewMessageStrings.removeChip('dan')));
+      await _settle(tester);
+      expect(
+        find.byTooltip(NewMessageStrings.removeChip('dan')),
+        findsNothing,
+      );
+      expect(tester.widget<TextField>(_to).focusNode?.hasFocus, isTrue);
+    },
+  );
+
+  testWidgets(
+    'typing in the body updates Send without rebuilding the To field or suggestions',
+    (tester) async {
+      final actions = FakeActions()
+        ..chats = [
+          _dm('bob', at: DateTime(2026, 12, 17)),
+          _dm('carol', at: DateTime(2026, 12, 16)),
+        ];
+      await _open(tester, phone, actions);
+      await tester.tap(
+        find.descendant(of: find.byType(InkWell), matching: find.text('bob')),
+      );
+      await _settle(tester);
+      expect(find.text('carol'), findsOneWidget);
+      final readsBefore = actions.chatReads;
+      final toElement = tester.element(find.byKey(const ValueKey('to-field')));
+      final suggestionElement = tester.element(find.text('carol'));
+
+      await tester.enterText(
+        _field(NewMessageStrings.messageTo('bob')),
+        'hello',
+      );
+      await _settle(tester);
+
+      expect(actions.chatReads, readsBefore);
+      expect(
+        tester.element(find.byKey(const ValueKey('to-field'))),
+        same(toElement),
+      );
+      expect(tester.element(find.text('carol')), same(suggestionElement));
+      expect(_sendButton(tester).onPressed, isNotNull);
+    },
+  );
+
+  testWidgets('the To field and composer keep their border width on focus', (
+    tester,
+  ) async {
+    final actions = FakeActions();
+    await _open(tester, phone, actions);
+
+    Border toBorder() {
+      final container = tester.widget<Container>(
+        find.byKey(const ValueKey('to-field')),
+      );
+      final decoration = container.decoration! as BoxDecoration;
+      return decoration.border! as Border;
+    }
+
+    final focusedWidth = toBorder().top.width;
+    expect(focusedWidth, 2);
+
+    final composer = _field(NewMessageStrings.messageGeneric);
+    final decoration = tester.widget<TextField>(composer).decoration!;
+    final enabledSide = (decoration.enabledBorder! as OutlineInputBorder)
+        .borderSide;
+    final focusedSide = (decoration.focusedBorder! as OutlineInputBorder)
+        .borderSide;
+    expect(enabledSide.width, focusedSide.width);
+    expect(focusedSide.width, 2);
+
+    await tester.enterText(composer, 'hi');
+    await _settle(tester);
+    expect(toBorder().top.width, focusedWidth);
+    expect(tester.widget<TextField>(_to).focusNode?.hasFocus, isFalse);
+  });
 
   for (final brightness in [Brightness.light, Brightness.dark]) {
     testWidgets(
