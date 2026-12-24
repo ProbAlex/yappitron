@@ -2,6 +2,8 @@
 // Nothing is created until the first message is sent. On a phone it is a full-height sheet; on
 // wide screens a centred 560 px panel.
 
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -71,19 +73,15 @@ class _NewMessageSheet extends StatefulWidget {
 }
 
 class _NewMessageSheetState extends State<_NewMessageSheet> {
-  /// A zero-width character kept in the To: field while it is empty, so Backspace in an empty field
-  /// still reaches [TextField.onChanged] (and removes the last chip) on hardware and soft keyboards.
-  static const _sentinel = '​';
   static const _suggestionLimit = 8;
 
   late final NewMessageModel model = NewMessageModel(widget.actions)
     ..addListener(_changed);
-  final _to = TextEditingController(text: _sentinel);
+  final _to = TextEditingController();
   final _toFocus = FocusNode();
   final _groupName = TextEditingController();
   final _body = TextEditingController();
   final _bodyFocus = FocusNode();
-  String _previousTo = _sentinel;
   String _typingToken = '';
 
   @override
@@ -103,6 +101,15 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
     if (!mounted || event is! KeyDownEvent || !(ModalRoute.of(context)?.isCurrent ?? false)) return false;
     if (event.logicalKey == LogicalKeyboardKey.escape) {
       Navigator.of(context).pop();
+      return true;
+    }
+    if (_toFocus.hasFocus &&
+        event.logicalKey == LogicalKeyboardKey.backspace &&
+        _to.text.isEmpty &&
+        model.people.isNotEmpty &&
+        !model.locked) {
+      // Backspace in an empty To: field takes off the last chip.
+      model.removeLast();
       return true;
     }
     if (!_bodyFocus.hasFocus || event.logicalKey != LogicalKeyboardKey.enter || HardwareKeyboard.instance.isShiftPressed) return false;
@@ -127,36 +134,24 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
     super.dispose();
   }
 
-  String get _visibleTo => _to.text.replaceAll(_sentinel, '');
+  String get _visibleTo => _to.text;
 
   void _setTo(String text) {
-    final value = text.isEmpty ? _sentinel : text;
     _to.value = TextEditingValue(
-      text: value,
-      selection: TextSelection.collapsed(offset: value.length),
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
     );
-    _previousTo = value;
   }
 
   void _onToChanged(String value) {
-    final previous = _previousTo;
-    _previousTo = value;
-    if (previous == _sentinel && value.isEmpty) {
-      // Backspace in an empty field.
-      model.removeLast();
-      _setTo('');
-      return;
-    }
-    final visible = value.replaceAll(_sentinel, '');
-    final separator = RegExp(r'[,\s]').firstMatch(visible);
+    final separator = RegExp(r'[,\s]').firstMatch(value);
     if (separator != null) {
-      final token = visible.substring(0, separator.start);
-      final rest = visible.substring(separator.end);
+      final token = value.substring(0, separator.start).trim();
+      final rest = value.substring(separator.end);
       _setTo(rest);
       if (token.isNotEmpty) _commitToken(token);
       return;
     }
-    if (visible.isEmpty) _setTo('');
     setState(() {});
   }
 
@@ -168,7 +163,7 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
     final ok = await model.addTyped(token);
     if (!mounted) return ok;
     // Keep what the person typed on a failure, unless they have typed something new since.
-    final typedNow = _visibleTo;
+    final typedNow = _visibleTo.trim();
     if (ok && (typedNow.isEmpty || typedNow == token)) {
       _setTo('');
     } else if (!ok && typedNow.isEmpty) {
@@ -259,14 +254,21 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(
                   YapSpace.lg,
-                  0,
                   YapSpace.lg,
-                  YapSpace.sm,
+                  YapSpace.lg,
+                  YapSpace.md,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _ToField(
+                      label: NewMessageStrings.toPrefix,
+                      countLabel: isGroup
+                          ? NewMessageStrings.count(
+                              people.length + 1,
+                              maxGroupPeople,
+                            )
+                          : null,
                       chips: [
                         for (final p in people)
                           _ChipData(
@@ -281,17 +283,20 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
                       onSubmitted: _onToSubmitted,
                       onRemove: (name) => model.remove(name),
                     ),
-                    if (visible.isNotEmpty || model.checkingInput)
+                    if (visible.isNotEmpty || model.checkingInput) ...[
+                      const SizedBox(height: YapSpace.sm),
                       _AddRow(
                         name: visible.isEmpty ? _typingToken : visible,
                         checking: model.checkingInput,
                         onTap: () => _commitToken(visible),
                       ),
-                    if (isGroup)
+                    ],
+                    if (isGroup && people.any((p) => p.groupCheck != GroupCheck.ok)) ...[
+                      const SizedBox(height: YapSpace.sm),
                       for (final p in people)
                         if (p.groupCheck != GroupCheck.ok)
                           Padding(
-                            padding: const EdgeInsets.only(top: YapSpace.xs),
+                            padding: const EdgeInsets.only(bottom: YapSpace.xxs),
                             child: Text(
                               '${p.name}: ${p.groupCheck == GroupCheck.refused ? NewMessageStrings.refusedInGroup : NewMessageStrings.unknownInGroup}',
                               style: theme.textTheme.bodySmall?.copyWith(
@@ -299,50 +304,18 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
                               ),
                             ),
                           ),
-                    if (isGroup)
-                      Padding(
-                        padding: const EdgeInsets.only(top: YapSpace.xs),
-                        child: Text(
-                          NewMessageStrings.count(
-                            people.length + 1,
-                            maxGroupPeople,
-                          ),
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: c.textMuted,
-                          ),
-                        ),
-                      ),
-                    if (people.length == 1 && !locked) ...[
-                      const SizedBox(height: YapSpace.xs),
-                      Text(
-                        NewMessageStrings.requestNote,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: c.textMuted,
-                        ),
-                      ),
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: TextButton(
-                          onPressed: () => _toFocus.requestFocus(),
-                          child: const Text(NewMessageStrings.addMoreHint),
-                        ),
+                    ],
+                    if (model.notice != null) ...[
+                      const SizedBox(height: YapSpace.sm),
+                      _Notice(
+                        text: model.notice!,
+                        error: model.noticeIsError,
                       ),
                     ],
-                    if (model.notice != null)
-                      Semantics(
-                        liveRegion: true,
-                        child: Padding(
-                          padding: const EdgeInsets.only(top: YapSpace.xs),
-                          child: Text(
-                            model.notice!,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: model.noticeIsError
-                                  ? c.danger
-                                  : c.textMuted,
-                            ),
-                          ),
-                        ),
-                      ),
+                    if (people.length == 1 && !locked) ...[
+                      const SizedBox(height: YapSpace.md),
+                      _RequestNote(onAddMore: () => _toFocus.requestFocus()),
+                    ],
                     if (!locked && !suggestions.isEmpty)
                       _Suggestions(
                         recent: suggestions.recent,
@@ -350,30 +323,23 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
                         onPick: _addSuggestion,
                       ),
                     if (isGroup && !locked) ...[
-                      const SizedBox(height: YapSpace.sm),
-                      TextField(
-                        controller: _groupName,
-                        enabled: !locked,
-                        textCapitalization: TextCapitalization.sentences,
-                        maxLength: 64,
-                        decoration: const InputDecoration(
-                          labelText: NewMessageStrings.groupName,
-                        ),
-                      ),
+                      const SizedBox(height: YapSpace.lg),
+                      _GroupNameField(controller: _groupName, enabled: !locked),
                     ],
                   ],
                 ),
               ),
             ),
-            if (!largeText) Expanded(
-              child: Center(
-                child: YapEmptyState(
-                  scene: YapScene.quiet,
-                  title: NewMessageStrings.emptyTitle,
-                  message: NewMessageStrings.emptyMessage,
+            if (!largeText)
+              Expanded(
+                child: Center(
+                  child: YapEmptyState(
+                    scene: YapScene.quiet,
+                    title: NewMessageStrings.emptyTitle,
+                    message: NewMessageStrings.emptyMessage,
+                  ),
                 ),
               ),
-            ),
             _Composer(
               controller: _body,
               focusNode: _bodyFocus,
@@ -414,20 +380,26 @@ class _Header extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: YapSpace.sm),
+          padding: const EdgeInsets.fromLTRB(
+            YapSpace.lg,
+            YapSpace.xs,
+            YapSpace.md,
+            YapSpace.sm,
+          ),
           child: Row(
             children: [
-              TextButton(
-                onPressed: onCancel,
-                child: const Text(NewMessageStrings.cancel),
-              ),
               Expanded(
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Semantics(
                       header: true,
-                      child: Text(title, style: theme.textTheme.titleMedium),
+                      child: Text(
+                        title,
+                        style: theme.textTheme.titleLarge,
+                      ),
                     ),
+                    const SizedBox(height: YapSpace.xxs),
                     Text(
                       subtitle,
                       style: theme.textTheme.bodySmall?.copyWith(
@@ -437,8 +409,11 @@ class _Header extends StatelessWidget {
                   ],
                 ),
               ),
-              // Balances the Cancel button so the title stays centred.
-              const SizedBox(width: 84),
+              const SizedBox(width: YapSpace.sm),
+              TextButton(
+                onPressed: onCancel,
+                child: const Text(NewMessageStrings.cancel),
+              ),
             ],
           ),
         ),
@@ -454,9 +429,12 @@ class _ChipData {
   final bool refused;
 }
 
-/// The To: row: "To:", the chips, and the field where the next name is typed.
+/// The To: field: a label row with the group count, then one rounded field holding the chosen
+/// people as accent-tinted chips and the inline username input.
 class _ToField extends StatelessWidget {
   const _ToField({
+    required this.label,
+    this.countLabel,
     required this.chips,
     required this.controller,
     required this.focusNode,
@@ -466,6 +444,8 @@ class _ToField extends StatelessWidget {
     required this.onRemove,
   });
 
+  final String label;
+  final String? countLabel;
   final List<_ChipData> chips;
   final TextEditingController controller;
   final FocusNode focusNode;
@@ -478,97 +458,307 @@ class _ToField extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final c = context.yap;
-    return Padding(
-      padding: const EdgeInsets.only(top: YapSpace.md),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: Text(
-              NewMessageStrings.toPrefix,
-              style: theme.textTheme.bodyLarge?.copyWith(color: c.textMuted),
-            ),
+    final labelStyle = theme.textTheme.labelMedium?.copyWith(
+      color: c.textMuted,
+      fontWeight: FontWeight.w600,
+    );
+    final chipStyle = theme.textTheme.labelLarge?.copyWith(
+      color: c.onAccentSoft,
+    );
+    final hintStyle = theme.textTheme.bodyLarge?.copyWith(color: c.textMuted);
+    final textScaler = MediaQuery.textScalerOf(context);
+    final textDirection = Directionality.of(context);
+
+    double measure(String text, TextStyle? style) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: textDirection,
+        textScaler: textScaler,
+        maxLines: 1,
+      )..layout();
+      final width = painter.width;
+      painter.dispose();
+      return width;
+    }
+
+    final promptWidth = measure(NewMessageStrings.toLabel, hintStyle);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(
+            left: YapSpace.xs,
+            right: YapSpace.xs,
+            bottom: YapSpace.xs,
           ),
-          const SizedBox(width: YapSpace.sm),
-          Expanded(
-            child: Wrap(
-              spacing: YapSpace.xs,
-              runSpacing: YapSpace.xs,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                for (final chip in chips)
-                  InputChip(
-                    key: ValueKey('chip-${chip.name}'),
-                    avatar: chip.refused
-                        ? Icon(Icons.error_outline, size: 18, color: c.danger)
-                        : YapAvatar(name: chip.name, size: 22),
-                    label: Text(chip.name),
-                    deleteButtonTooltipMessage: NewMessageStrings.removeChip(
-                      chip.name,
-                    ),
-                    onDeleted: enabled ? () => onRemove(chip.name) : null,
+          child: Row(
+            children: [
+              Expanded(child: Text(label, style: labelStyle)),
+              if (countLabel != null)
+                Text(
+                  countLabel!,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: c.textMuted,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
-                SizedBox(
-                  key: const ValueKey('to-field'),
-                  width: 170,
-                  // The field always holds a hidden character (see the sheet's sentinel), so a
-                  // decoration label would never show and screen readers would find no name. The
-                  // name is set here, and the visible prompt is drawn under the field.
-                  child: Semantics(
+                ),
+            ],
+          ),
+        ),
+        ListenableBuilder(
+          listenable: focusNode,
+          builder: (context, _) {
+            final focused = focusNode.hasFocus;
+            final outline = !enabled
+                ? c.divider
+                : focused
+                ? c.accent
+                : c.border.withAlpha(0x66);
+            return Container(
+              key: const ValueKey('to-field'),
+              padding: const EdgeInsets.all(YapSpace.sm),
+              decoration: BoxDecoration(
+                color: c.surfaceRaised,
+                borderRadius: BorderRadius.circular(YapRadius.md),
+                border: Border.all(color: outline, width: focused ? 2 : 1),
+              ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final maxWidth = constraints.maxWidth;
+                  final chipWidgets = <Widget>[];
+                  final chipWidths = <double>[];
+                  for (final chip in chips) {
+                    final textWidth = measure(chip.name, chipStyle);
+                    final natural =
+                        YapSpace.sm +
+                        24 +
+                        YapSpace.xs +
+                        textWidth +
+                        YapSpace.xs +
+                        YapSpace.tapTarget;
+                    final width = math.min(maxWidth, natural);
+                    chipWidths.add(width);
+                    chipWidgets.add(
+                      _PersonChip(
+                        data: chip,
+                        style: chipStyle,
+                        enabled: enabled,
+                        width: width,
+                        onRemove: () => onRemove(chip.name),
+                      ),
+                    );
+                  }
+
+                  final input = Semantics(
                     label: NewMessageStrings.toLabel,
-                    child: Stack(
-                      alignment: AlignmentDirectional.centerStart,
-                      children: [
-                        ValueListenableBuilder<TextEditingValue>(
-                          valueListenable: controller,
-                          builder: (context, value, _) {
-                            final empty = value.text
-                                .replaceAll('\u200b', '')
-                                .isEmpty;
-                            if (!empty || chips.isNotEmpty) {
-                              return const SizedBox.shrink();
-                            }
-                            return IgnorePointer(
-                              child: ExcludeSemantics(
-                                child: Text(
-                                  NewMessageStrings.toLabel,
-                                  style: theme.textTheme.bodyLarge?.copyWith(
-                                    color: c.textMuted,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: YapSpace.tapTarget,
+                      ),
+                      child: TextField(
+                        controller: controller,
+                        focusNode: focusNode,
+                        enabled: enabled,
+                        autofocus: true,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        keyboardType: TextInputType.visiblePassword,
+                        textInputAction: TextInputAction.done,
+                        onChanged: onChanged,
+                        onSubmitted: onSubmitted,
+                        // Enter adds a person and keeps the cursor here. Without this Flutter
+                        // drops focus on "done".
+                        onEditingComplete: () {},
+                        maxLines: 1,
+                        style: theme.textTheme.bodyLarge?.copyWith(
+                          color: enabled ? c.text : c.textMuted,
+                        ),
+                        cursorColor: c.accent,
+                        decoration: InputDecoration(
+                          hint: chips.isEmpty
+                              ? ExcludeSemantics(
+                                  child: Text(
+                                    NewMessageStrings.toLabel,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: hintStyle,
                                   ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                        TextField(
-                          controller: controller,
-                          focusNode: focusNode,
-                          autofocus: true,
-                          enabled: enabled,
-                          autocorrect: false,
-                          enableSuggestions: false,
-                          keyboardType: TextInputType.visiblePassword,
-                          textInputAction: TextInputAction.done,
-                          onChanged: onChanged,
-                          onSubmitted: onSubmitted,
-                          // Enter adds a person and keeps the cursor here. Without this Flutter
-                          // drops focus on "done".
-                          onEditingComplete: () {},
-                          decoration: const InputDecoration(
-                            border: InputBorder.none,
-                            isDense: true,
-                            contentPadding: EdgeInsets.symmetric(vertical: 10),
+                                )
+                              : null,
+                          filled: false,
+                          isDense: true,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          disabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          errorBorder: InputBorder.none,
+                          focusedErrorBorder: InputBorder.none,
+                          contentPadding: const EdgeInsets.symmetric(
+                            vertical: YapSpace.md,
+                            horizontal: 0,
                           ),
+                          counterText: '',
                         ),
-                      ],
+                      ),
+                    ),
+                  );
+
+                  return _flow(
+                    maxWidth: maxWidth,
+                    chipWidgets: chipWidgets,
+                    chipWidths: chipWidths,
+                    input: input,
+                    minInputWidth: math.min(
+                      maxWidth,
+                      promptWidth + YapSpace.xs,
+                    ),
+                  );
+                },
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  /// Lays the chips out in rows and lets the input take the rest of the last chip row when it has
+  /// room for the prompt, or a full row of its own when it does not.
+  Widget _flow({
+    required double maxWidth,
+    required List<Widget> chipWidgets,
+    required List<double> chipWidths,
+    required Widget input,
+    required double minInputWidth,
+  }) {
+    const gap = YapSpace.xs;
+    final rows = <Widget>[];
+    var current = <Widget>[];
+    var used = 0.0;
+
+    void flush() {
+      if (current.isEmpty) return;
+      rows.add(
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: current,
+        ),
+      );
+      current = <Widget>[];
+      used = 0;
+    }
+
+    for (var i = 0; i < chipWidgets.length; i++) {
+      final width = chipWidths[i];
+      if (current.isNotEmpty && used + gap + width > maxWidth) flush();
+      if (current.isNotEmpty) {
+        current.add(const SizedBox(width: gap));
+        used += gap;
+      }
+      current.add(SizedBox(width: width, child: chipWidgets[i]));
+      used += width;
+    }
+
+    if (current.isEmpty) {
+      current.add(Expanded(child: input));
+    } else if (maxWidth - used - gap >= minInputWidth) {
+      current.add(const SizedBox(width: gap));
+      current.add(Expanded(child: input));
+    } else {
+      flush();
+      current.add(Expanded(child: input));
+    }
+    rows.add(
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: current,
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < rows.length; i++) ...[
+          if (i > 0) const SizedBox(height: gap),
+          rows[i],
+        ],
+      ],
+    );
+  }
+}
+
+class _PersonChip extends StatelessWidget {
+  const _PersonChip({
+    required this.data,
+    required this.style,
+    required this.enabled,
+    required this.width,
+    required this.onRemove,
+  });
+
+  final _ChipData data;
+  final TextStyle? style;
+  final bool enabled;
+  final double width;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.yap;
+    final removeLabel = NewMessageStrings.removeChip(data.name);
+    return SizedBox(
+      width: width,
+      child: Material(
+        color: c.accentSoft,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(YapRadius.pill),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: YapSpace.tapTarget),
+          child: Row(
+            children: [
+              const SizedBox(width: YapSpace.sm),
+              SizedBox(
+                width: 24,
+                height: 24,
+                child: data.refused
+                    ? Icon(Icons.error_outline, size: 20, color: c.danger)
+                    : ExcludeSemantics(
+                        child: YapAvatar(name: data.name, size: 24),
+                      ),
+              ),
+              const SizedBox(width: YapSpace.xs),
+              Expanded(
+                child: Text(
+                  data.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: style,
+                ),
+              ),
+              const SizedBox(width: YapSpace.xs),
+              Tooltip(
+                message: removeLabel,
+                child: YapPressable(
+                  semanticLabel: removeLabel,
+                  onTap: enabled ? onRemove : null,
+                  borderRadius: BorderRadius.circular(YapRadius.pill),
+                  child: SizedBox(
+                    width: YapSpace.tapTarget,
+                    height: YapSpace.tapTarget,
+                    child: Icon(
+                      Icons.close,
+                      size: 18,
+                      color: enabled ? c.onAccentSoft : c.textMuted,
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -587,47 +777,182 @@ class _AddRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final c = context.yap;
     final label = name.isEmpty
         ? NewMessageStrings.checking
         : checking
         ? NewMessageStrings.addRowChecking(name)
         : NewMessageStrings.addRow(name);
-    return Padding(
-      padding: const EdgeInsets.only(top: YapSpace.xs),
-      child: Material(
+    return YapPressable(
+      onTap: checking ? null : onTap,
+      borderRadius: BorderRadius.circular(YapRadius.md),
+      decoration: BoxDecoration(
         color: c.surfaceRaised,
         borderRadius: BorderRadius.circular(YapRadius.md),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(YapRadius.md),
-          onTap: checking ? null : onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: YapSpace.md,
-              vertical: YapSpace.sm,
+      ),
+      padding: const EdgeInsets.symmetric(
+        horizontal: YapSpace.md,
+        vertical: YapSpace.sm,
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.add,
+            size: 20,
+            color: checking ? c.textMuted : c.accent,
+          ),
+          const SizedBox(width: YapSpace.sm),
+          Expanded(
+            child: Text(
+              label,
+              style: theme.textTheme.bodyLarge?.copyWith(
+                color: checking ? c.textMuted : c.accent,
+                fontWeight: FontWeight.w600,
+              ),
             ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      color: c.accent,
-                      fontWeight: FontWeight.w600,
-                    ),
+          ),
+          if (checking)
+            SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: c.accent,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Notice extends StatelessWidget {
+  const _Notice({required this.text, required this.error});
+  final String text;
+  final bool error;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = context.yap;
+    return Semantics(
+      liveRegion: true,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (error) ...[
+            Icon(Icons.error_outline, size: 18, color: c.danger),
+            const SizedBox(width: YapSpace.xs),
+          ],
+          Expanded(
+            child: Text(
+              text,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: error ? c.danger : c.textMuted,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RequestNote extends StatelessWidget {
+  const _RequestNote({required this.onAddMore});
+  final VoidCallback onAddMore;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = context.yap;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(
+        YapSpace.md,
+        YapSpace.md,
+        YapSpace.md,
+        YapSpace.xs,
+      ),
+      decoration: BoxDecoration(
+        color: c.surfaceRaised,
+        borderRadius: BorderRadius.circular(YapRadius.md),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.info_outline, size: 18, color: c.textMuted),
+              const SizedBox(width: YapSpace.xs),
+              Expanded(
+                child: Text(
+                  NewMessageStrings.requestNote,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: c.textMuted,
                   ),
                 ),
-                if (checking)
-                  const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: YapSpace.xs),
+          TextButton(
+            onPressed: onAddMore,
+            style: TextButton.styleFrom(
+              padding: EdgeInsets.zero,
+              minimumSize: const Size(0, YapSpace.tapTarget),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              alignment: Alignment.centerLeft,
+            ),
+            child: const Text(NewMessageStrings.addMoreHint),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GroupNameField extends StatelessWidget {
+  const _GroupNameField({required this.controller, required this.enabled});
+  final TextEditingController controller;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = context.yap;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(
+            left: YapSpace.xs,
+            right: YapSpace.xs,
+            bottom: YapSpace.xs,
+          ),
+          child: Text(
+            NewMessageStrings.groupName,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: c.textMuted,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ),
-      ),
+        Semantics(
+          label: NewMessageStrings.groupName,
+          child: TextField(
+            key: ValueKey(NewMessageStrings.groupName),
+            controller: controller,
+            enabled: enabled,
+            textCapitalization: TextCapitalization.sentences,
+            maxLength: 64,
+            style: theme.textTheme.bodyLarge?.copyWith(color: c.text),
+            cursorColor: c.accent,
+            decoration: const InputDecoration(counterText: ''),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -650,25 +975,42 @@ class _Suggestions extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.only(top: YapSpace.md, bottom: YapSpace.xs),
+          padding: const EdgeInsets.fromLTRB(
+            YapSpace.xs,
+            YapSpace.lg,
+            YapSpace.xs,
+            YapSpace.xs,
+          ),
           child: Text(
             heading,
-            style: theme.textTheme.labelMedium?.copyWith(color: c.textMuted),
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: c.textMuted,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
         for (final name in names)
-          InkWell(
+          YapPressable(
             onTap: () => onPick(name),
             borderRadius: BorderRadius.circular(YapRadius.md),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: YapSpace.xs),
-              child: Row(
-                children: [
-                  YapAvatar(name: name, size: 28),
-                  const SizedBox(width: YapSpace.sm),
-                  Expanded(child: Text(name, overflow: TextOverflow.ellipsis)),
-                ],
-              ),
+            padding: const EdgeInsets.symmetric(
+              horizontal: YapSpace.sm,
+              vertical: YapSpace.xs,
+            ),
+            child: Row(
+              children: [
+                ExcludeSemantics(child: YapAvatar(name: name, size: 28)),
+                const SizedBox(width: YapSpace.sm),
+                Expanded(
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyLarge,
+                  ),
+                ),
+                Icon(Icons.add, size: 20, color: c.textMuted),
+              ],
             ),
           ),
       ],
@@ -705,25 +1047,32 @@ class _Composer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.yap;
-    return Container(
+    final theme = Theme.of(context);
+    final pillBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(YapRadius.pill),
+      borderSide: BorderSide.none,
+    );
+    return DecoratedBox(
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: c.divider)),
       ),
-      padding: const EdgeInsets.fromLTRB(
-        YapSpace.md,
-        YapSpace.sm,
-        YapSpace.sm,
-        YapSpace.sm,
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Semantics(
-              label: label,
-              child: Stack(
-                alignment: Alignment.centerLeft,
-                children: [
-                  TextField(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          YapSpace.lg,
+          YapSpace.sm,
+          YapSpace.lg,
+          YapSpace.md,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                label: label,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minHeight: YapSpace.tapTarget,
+                  ),
+                  child: TextField(
                     key: ValueKey(label),
                     controller: controller,
                     focusNode: focusNode,
@@ -732,33 +1081,52 @@ class _Composer extends StatelessWidget {
                     textCapitalization: TextCapitalization.sentences,
                     onChanged: onChanged,
                     onSubmitted: (_) => onSend(),
+                    style: theme.textTheme.bodyLarge?.copyWith(color: c.text),
+                    cursorColor: c.accent,
                     decoration: InputDecoration(
+                      hint: ExcludeSemantics(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyLarge?.copyWith(
+                            color: c.textMuted,
+                          ),
+                        ),
+                      ),
                       filled: true,
                       fillColor: c.surfaceRaised,
                       isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: YapSpace.lg, vertical: 10),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(YapRadius.bubble), borderSide: BorderSide.none),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: YapSpace.lg,
+                        vertical: YapSpace.md,
+                      ),
+                      border: pillBorder,
+                      enabledBorder: pillBorder.copyWith(
+                        borderSide: BorderSide(
+                          color: c.border.withAlpha(0x66),
+                        ),
+                      ),
+                      focusedBorder: pillBorder.copyWith(
+                        borderSide: BorderSide(color: c.accent, width: 2),
+                      ),
+                      disabledBorder: pillBorder,
+                      counterText: '',
                     ),
                   ),
-                  if (controller.text.isEmpty)
-                    Positioned(
-                      left: YapSpace.lg,
-                      right: YapSpace.lg,
-                      child: IgnorePointer(child: ExcludeSemantics(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: c.textMuted)))),
-                    ),
-                ],
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: YapSpace.xs),
-          GlowSendButton(
-            icon: Icons.arrow_upward,
-            active: canSend,
-            onPressed: canSend ? onSend : null,
-            tooltip: NewMessageStrings.send,
-            semanticLabel: NewMessageStrings.send,
-          ),
-        ],
+            const SizedBox(width: YapSpace.sm),
+            GlowSendButton(
+              icon: Icons.arrow_upward,
+              active: canSend,
+              onPressed: canSend ? onSend : null,
+              tooltip: NewMessageStrings.send,
+              semanticLabel: NewMessageStrings.send,
+            ),
+          ],
+        ),
       ),
     );
   }
