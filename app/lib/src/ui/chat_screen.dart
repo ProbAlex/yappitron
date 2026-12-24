@@ -104,7 +104,11 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
       _firstUnread = firstUnreadSeq(visible, c.unread);
       _openMaxSeq = c.messages.isEmpty ? 0 : c.messages.last.seq;
       _seenSeqs.addAll(c.messages.map((m) => m.seq));
-      app.markRead(c);
+      // Marking read notifies the app. On the wide two-pane layout this screen is built inside
+      // the home screen's build, so wait for the frame instead of notifying mid-build.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && c.unread > 0) app.markRead(c);
+      });
     }
     _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {

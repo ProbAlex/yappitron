@@ -613,6 +613,22 @@ void main() {
     );
 
     testWidgets(
+      'tapping an unread chat on the wide layout marks it read without a build error',
+      (tester) async {
+        final app = appWith(sample());
+        await pumpHome(tester, app, desktop);
+        expect(app.conversation('bea')!.unread, 2);
+        await tester.tap(find.text('bea').first);
+        await settle(tester);
+        expect(tester.takeException(), isNull);
+        expect(app.conversation('bea')!.unread, 0);
+        expect(find.text('Dinner?'), findsWidgets);
+        // Let the receipt debounce finish before the test ends.
+        await tester.pump(const Duration(seconds: 2));
+      },
+    );
+
+    testWidgets(
       'swipe actions work for mute, mark read, mark unread and pin, and update the row at once',
       (tester) async {
         final app = appWith(sample());
