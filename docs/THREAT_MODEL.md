@@ -51,13 +51,13 @@
 - Images captured from the camera or pasted into the composer go through the same client-side preparation and encryption path as other photos.
 - Optional message sounds are generated and played on the device. They require no network request.
 
-## Replies, reactions, edits and deletes
+## Replies, reactions, edits, pins and deletes
 
-- The reply target, the emoji, the edited text and the deleted message are inside the encrypted
-  payload. The server cannot read any of them.
-- The post request carries `notify: true` only for an ordinary message. A reaction, edit, delete or
-  receipt is posted without it. So the server can tell ordinary messages from controls, which it
-  could not before. It cannot tell which control it is.
+- The reply target, the emoji, the edited text, the pinned message's sequence number and the
+  deleted message are inside the encrypted payload. The server cannot read any of them.
+- The post request carries `notify: true` only for an ordinary message. A reaction, edit, pin,
+  delete or receipt is posted without it. So the server can tell ordinary messages from controls,
+  which it could not before. It cannot tell which control it is.
 - A delete also sends `DELETE` requests for the message's files and its archive row. The server
   learns the file ids and the archive sequence number of the deleted message, not what it said.
   This is the same as for expiry.
@@ -108,6 +108,7 @@ See [CALLS.md](CALLS.md) for the flow.
 - **A removed member keeps hearing the call only until the next epoch change.** Its last key still decodes frames until the group's next commit. It has no way to get a newer key after that, and its app ends the call on that device.
 - **The SFU can see who is speaking.** Frame encryption does not cover the audio-level header extension, so the SFU sees speaking activity. This follows from the design; the browser suite does not test it.
 - **Browser state.** A call's keys live only in memory for the length of the call. Nothing about a call is written to local storage, and a ring is never stored.
+- **Active call lookup.** To let a device rejoin a call it left or missed, the gateway asks the SFU's LiveKit `RoomService/ListRooms` with a 60-second token granted only `roomList`. Rooms are tagged with opaque metadata: an HMAC of the conversation id under the LiveKit secret plus the random call id. The SFU stores that metadata but cannot link it to a conversation, and the gateway returns only the call id to a joined member. Empty rooms are ignored. Call records are not stored in the database.
 
 ## Photos and location data (sent by the person, before encryption)
 

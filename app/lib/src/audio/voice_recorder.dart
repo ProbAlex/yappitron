@@ -67,7 +67,7 @@ abstract class VoiceRecorder {
   Future<void> dispose();
 }
 
-/// Recording formats the browser recorder may use, in order of preference (docs/V3_PLAN.md 4.2):
+/// Recording formats the browser recorder may use, in order of preference (docs/MEDIA.md):
 /// AAC in MP4 first (Safari, recent Chrome), then Opus in WebM or Ogg. [isSupported] is the
 /// browser's `MediaRecorder.isTypeSupported`. Returns null when none is supported, which means
 /// the browser picks its own default.

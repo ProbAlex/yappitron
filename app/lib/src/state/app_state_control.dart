@@ -1,12 +1,12 @@
 // Control messages: part of [YapApp] (see app_state.dart).
 //
 // A control message is an ordinary encrypted message whose payload carries `ctl` and `cd`. The
-// server cannot tell it from chat. See docs/V2_PLAN.md for the list:
+// server cannot tell it from chat. See docs/CORE_API.md for the list:
 //   rcpt   {d: N, r: M}   delivered up to N, read up to M (cumulative watermarks)
 //   meta   {n: name}      the group's name (highest sequence number wins)
 //   timer  {s: seconds}   disappearing-message timer for the chat (highest sequence number wins)
 //   sys    {e, u}         a line shown in the chat; its text is already written (body)
-//   retract {t}           the author deletes message t (message_controls.dart, docs/V3_PLAN.md 10.1)
+//   retract {t}           the author deletes message t (message_controls.dart, docs/CORE_API.md)
 //   react   {t, e, on}    a reaction to message t (one per person)
 //   edit    {t, b}        the author's new text for message t
 //   pin     {t, on}      any member pins or unpins message t (highest sequence number wins)

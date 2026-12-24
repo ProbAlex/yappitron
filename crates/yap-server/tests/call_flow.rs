@@ -1,5 +1,5 @@
 //! Calls: the token endpoint (membership, room naming, JWT claims, rate limit) and the `/rtc`
-//! proxy to a fake SFU. No real LiveKit is needed here; see the e2e notes in docs/spikes/calls.md.
+//! proxy to a fake SFU. No real LiveKit is needed here; see the e2e notes in docs/CALLS.md.
 
 mod common;
 

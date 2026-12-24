@@ -24,7 +24,7 @@ call spike is summarised under "Spike results" below.
 4. **Hello.** Each joiner sends `{ctl:'call', cd:{id, e:'hello', dev}}`, where `dev` is the device id
    LiveKit knows it by. MLS authenticates the sender, so the others learn "this LiveKit identity is
    Alex's laptop" and can show a name. Without it, a participant would show as "Participant".
-5. **Leave.** A participant who leaves closes its connection. The starter's leave also sends `end`.
+5. **Leave and rejoin.** A device that leaves while other people remain in the call sends `{ctl:'call', cd:{id, e:'leave', dev}}` and does not end the call; only the last remaining device sends `end`. While the SFU room has participants, the chat header shows **Join call** (and the app can discover the call with `GET /api/v1/conversations/{id}/call/active`, which lists the SFU's tagged rooms). Pressing start while a call is ongoing joins that call's existing room instead of creating a second one. If the lookup fails, the app refuses to start a new call rather than splitting people into two rooms.
 
 Control messages are never shown as bubbles, never counted as unread, never in the chat list
 preview and never archived (the same rules as receipts). They are normal encrypted messages on the

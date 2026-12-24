@@ -1,4 +1,4 @@
-//! Push notifications (docs/PUSH.md, docs/V3_PLAN.md 10.4).
+//! Push notifications (docs/PUSH.md, docs/API.md).
 //!
 //! A push says that something arrived and for which chat, never what it says. It goes to a device
 //! that has a subscription, no live WebSocket, and has not muted the chat. Sending happens in the
