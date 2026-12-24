@@ -162,6 +162,7 @@ class _VoiceComposerState extends State<VoiceComposer> {
     try {
       await recorder.start();
       if (!mounted) {
+        if (_recorder == recorder) _recorder = null;
         await recorder.dispose();
         return;
       }
@@ -282,15 +283,31 @@ class _VoiceComposerState extends State<VoiceComposer> {
   Future<void> _pauseOrResume() async {
     final recorder = _recorder;
     if (recorder == null) return;
+    final resuming = _state == _Recording.paused;
+    if (!resuming && _state != _Recording.recording) return;
     try {
-      if (_state == _Recording.paused) {
+      if (resuming) {
         await recorder.resume();
-        if (mounted) setState(() => _state = _Recording.recording);
-      } else if (_state == _Recording.recording) {
+        if (!mounted || _recorder != recorder || _state != _Recording.paused) {
+          return;
+        }
+        setState(() => _state = _Recording.recording);
+      } else {
         await recorder.pause();
-        if (mounted) setState(() => _state = _Recording.paused);
+        if (!mounted ||
+            _recorder != recorder ||
+            _state != _Recording.recording) {
+          return;
+        }
+        setState(() => _state = _Recording.paused);
       }
     } catch (_) {
+      // A stop, discard or dispose may have taken the recorder while pausing.
+      if (!mounted ||
+          _recorder != recorder ||
+          (_state != _Recording.recording && _state != _Recording.paused)) {
+        return;
+      }
       _toast(VoiceStrings.recordFailed);
       await _finish(cancel: true);
     }
@@ -407,8 +424,14 @@ class _VoiceComposerState extends State<VoiceComposer> {
     _stopFocus.dispose();
     unawaited(_levelsSub?.cancel());
     unawaited(_clearPreview());
-    // A permission request can still be pending. _start disposes it once it resolves.
-    if (_state != _Recording.starting) unawaited(_recorder?.dispose().catchError((Object _) {}));
+    // A pending start or finish owns the recorder and disposes it when it resolves.
+    if (_state != _Recording.starting && _state != _Recording.stopping) {
+      final recorder = _recorder;
+      _recorder = null;
+      if (recorder != null) {
+        unawaited(recorder.dispose().catchError((Object _) {}));
+      }
+    }
     super.dispose();
   }
 
