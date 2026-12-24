@@ -29,10 +29,33 @@ extension YapAppTyping on YapApp {
           notifyListeners();
         });
       }
-      notifyListeners();
+      _notifyTypingChanged();
     } on CoreException {
       // A frame from another epoch, a forged sender, or garbage: drop it.
     }
+  }
+
+  /// Tests only: apply an incoming typing frame the way the sync queue does.
+  @visibleForTesting
+  void debugHandleTyping(String convId, String frameB64) => _handleTyping(convId, frameB64);
+
+  /// Tells the UI about incoming typing at most once per [_typingNotifyGap], with a trailing
+  /// notification so the final preview text is never dropped.
+  void _notifyTypingChanged() {
+    if (_disposed) return;
+    if (_typingNotifyTimer != null) {
+      _typingNotifyPending = true;
+      return;
+    }
+    notifyListeners();
+    _typingNotifyTimer = Timer(_typingNotifyGap, _typingGapElapsed);
+  }
+
+  void _typingGapElapsed() {
+    _typingNotifyTimer = null;
+    if (_disposed || !_typingNotifyPending) return;
+    _typingNotifyPending = false;
+    _notifyTypingChanged();
   }
 
   /// What this device sends while typing in [c]: the chat's own choice, else the global one.

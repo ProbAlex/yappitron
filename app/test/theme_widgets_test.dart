@@ -1,6 +1,8 @@
 // Widget tests for the shared design widgets. Animations here are driven with pump(duration)
 // rather than pumpAndSettle, because several of them loop while live. Runs with:
 //   flutter test test/theme_widgets_test.dart
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -65,7 +67,10 @@ List<String> _recordHaptics(WidgetTester tester) {
 
 void main() {
   group('GlassBar', () {
-    testWidgets('blurs over content by default', (tester) async {
+    testWidgets('blurs over content on desktop by default', (tester) async {
+      // The test platform defaults to Android (touch-first), where bars stay solid.
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       GlassBar.blurEnabled = true;
       addTearDown(() => GlassBar.blurEnabled = true);
       await _pump(tester, const GlassBar(child: Text('Chats')));

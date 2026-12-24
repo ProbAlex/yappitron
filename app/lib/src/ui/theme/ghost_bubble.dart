@@ -93,6 +93,31 @@ class _GhostBubbleState extends State<GhostBubble>
       position: widget.position,
     );
 
+    Widget textSpan(double v) => Text.rich(
+      TextSpan(
+        style: base,
+        children: [
+          TextSpan(text: prefix),
+          for (var i = 0; i < fresh.length; i++)
+            TextSpan(
+              text: fresh[i],
+              style: reduced || v >= 1
+                  ? base
+                  : base.copyWith(
+                      color: base.color!.withValues(
+                        alpha: _letterAlpha(v, i),
+                      ),
+                    ),
+            ),
+          if (widget.caret)
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: _Caret(color: c.glow, still: reduced),
+            ),
+        ],
+      ),
+    );
+
     // Flutter web exposes a leaf label as plain text, not an aria-label. Keeping an (empty)
     // child node makes this a labelled group on the web, while the visual text stays excluded.
     return Semantics(
@@ -119,34 +144,13 @@ class _GhostBubbleState extends State<GhostBubble>
                   borderRadius: radius,
                   border: Border.all(color: edge),
                 ),
-                child: AnimatedBuilder(
-                  animation: _ease,
-                  builder: (context, _) {
-                    final v = reduced ? 1.0 : _ease.value;
-                    return Text.rich(
-                      TextSpan(
-                        style: base,
-                        children: [
-                          TextSpan(text: prefix),
-                          for (var i = 0; i < fresh.length; i++)
-                            TextSpan(
-                              text: fresh[i],
-                              style: base.copyWith(
-                                color: base.color!.withValues(
-                                  alpha: _letterAlpha(v, i),
-                                ),
-                              ),
-                            ),
-                          if (widget.caret)
-                            WidgetSpan(
-                              alignment: PlaceholderAlignment.middle,
-                              child: _Caret(color: c.glow, still: reduced),
-                            ),
-                        ],
+                // Only rebuild while new letters are easing in; settled text is static.
+                child: reduced || fresh.isEmpty
+                    ? textSpan(1)
+                    : AnimatedBuilder(
+                        animation: _ease,
+                        builder: (context, _) => textSpan(_ease.value),
                       ),
-                    );
-                  },
-                ),
               ),
             ),
           ),

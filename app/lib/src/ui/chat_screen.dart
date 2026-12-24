@@ -91,6 +91,7 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
   int _seqWhenLeft = 0;
 
   double _headerHeight = 0;
+  bool _measuringHeader = false;
 
   @override
   void initState() {
@@ -256,7 +257,10 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
   String _dayLabel(DateTime day) => dayLabelFor(day, DateTime.now());
 
   void _measureHeader() {
+    if (_measuringHeader) return;
+    _measuringHeader = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _measuringHeader = false;
       final h = _headerKey.currentContext?.size?.height;
       if (!mounted || h == null || h == _headerHeight) return;
       setState(() => _headerHeight = h);
@@ -371,18 +375,20 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
             Expanded(
               child: Stack(
                 children: [
-                  Positioned.fill(child: messages),
+                  Positioned.fill(child: RepaintBoundary(child: messages)),
                   Positioned(
                     top: 0,
                     left: 0,
                     right: 0,
-                    child: KeyedSubtree(
-                      key: _headerKey,
-                      child: ChatHeader(
-                        app: app,
-                        conversation: c,
-                        embedded: widget.embedded,
-                        typers: typers,
+                    child: RepaintBoundary(
+                      child: KeyedSubtree(
+                        key: _headerKey,
+                        child: ChatHeader(
+                          app: app,
+                          conversation: c,
+                          embedded: widget.embedded,
+                          typers: typers,
+                        ),
                       ),
                     ),
                   ),
