@@ -340,6 +340,9 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
     // The server says there are messages but none are held here yet: the history is loading.
     final loading = !hasRows && c.lastSeq > 0;
     final pins = app.pinnedMessages(c.id);
+    // Wait for the measured header before drawing the bar, so it is never placed at an
+    // unmeasured top for a frame, and the list padding includes the bar exactly when it shows.
+    final showPins = pins.isNotEmpty && _headerHeight > 0;
     _measureHeader();
 
     final messages = loading
@@ -352,7 +355,7 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
             conversation: c,
             controller: _scroll,
             entries: entries,
-            topPadding: _headerHeight + (pins.isEmpty ? 0 : kPinnedBarHeight),
+            topPadding: _headerHeight + (showPins ? kPinnedBarHeight : 0),
             highlightSeq: _highlightSeq,
             enterSeqs: enter,
             crossfadeSeqs: solidified,
@@ -394,7 +397,7 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
                       ),
                     ),
                   ),
-                  if (pins.isNotEmpty)
+                  if (showPins)
                     Positioned(
                       top: _headerHeight,
                       left: 0,

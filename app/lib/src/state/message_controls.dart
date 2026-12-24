@@ -15,6 +15,12 @@ const maxReactionUnits = 16;
 /// attachments that the retraction removed from the target, so the caller can drop them from its
 /// cache. Anything else (another kind, a bad payload, an unknown author) changes nothing.
 List<String> applyMessageControl(Conversation c, ChatMessage m) {
+  if (m.ctl != null) {
+    // Every control message's own sequence number is a control, not an ordinary message.
+    if (m.seq > 0) c.controlSeqs.add(m.seq);
+    // Controls that arrived earlier and targeted this sequence number can never apply.
+    c.targetControls.remove(m.seq);
+  }
   final ctl = m.ctl;
   if (ctl != 'retract' && ctl != 'edit' && ctl != 'react' && ctl != 'pin') {
     return const [];
@@ -61,9 +67,12 @@ List<String> applyMessageControl(Conversation c, ChatMessage m) {
     case 'pin':
       final on = d['on'];
       if (on is! bool) return const [];
-      // Only ordinary messages can be pinned; a control message is never a target.
+      // Only ordinary messages can be pinned; a control message is never a target. Controls are
+      // not kept as messages, so use the recorded control sequence numbers as well.
       final target = c.messageAt(t);
-      if (target != null && target.ctl != null) return const [];
+      if (c.controlSeqs.contains(t) || (target != null && target.ctl != null)) {
+        return const [];
+      }
       c.recordPin(t, controlSeq: m.seq, on: on);
       return const [];
   }

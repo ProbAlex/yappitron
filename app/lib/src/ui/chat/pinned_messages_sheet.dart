@@ -109,6 +109,7 @@ class PinnedMessagesBar extends StatelessWidget {
           border: Border(bottom: BorderSide(color: c.divider)),
         ),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(child: main),
             if (count > 1)
@@ -176,43 +177,42 @@ Future<int?> showPinnedMessages(
   builder: (_) => _PinnedMessagesSheet(app: app, conversation: conversation),
 );
 
-class _PinnedMessagesSheet extends StatelessWidget {
+class _PinnedMessagesSheet extends StatefulWidget {
   const _PinnedMessagesSheet({required this.app, required this.conversation});
   final YapApp app;
   final Conversation conversation;
 
-  Future<void> _unpin(BuildContext context, ChatMessage m) async {
+  @override
+  State<_PinnedMessagesSheet> createState() => _PinnedMessagesSheetState();
+}
+
+class _PinnedMessagesSheetState extends State<_PinnedMessagesSheet> {
+  String? _error;
+
+  Future<void> _unpin(ChatMessage m) async {
     try {
-      await app.setMessagePinned(conversation.id, m.seq, false);
+      await widget.app.setMessagePinned(widget.conversation.id, m.seq, false);
     } on MessageActionException catch (error) {
-      if (context.mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text(error.message)),
-        );
-      }
+      if (mounted) setState(() => _error = error.message);
       return;
     } on ApiException catch (error) {
-      if (context.mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text(error.message)),
-        );
-      }
+      if (mounted) setState(() => _error = error.message);
       return;
     } catch (_) {
-      if (context.mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text(MenuStrings.actionFailed)),
-        );
-      }
+      if (mounted) setState(() => _error = MenuStrings.actionFailed);
       return;
     }
-    if (context.mounted && app.pinnedMessages(conversation.id).isEmpty) {
+    if (!mounted) return;
+    setState(() => _error = null);
+    if (widget.app.pinnedMessages(widget.conversation.id).isEmpty) {
       Navigator.of(context).maybePop();
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final app = widget.app;
+    final conversation = widget.conversation;
     final theme = Theme.of(context);
     final height = MediaQuery.sizeOf(context).height;
     return SizedBox(
@@ -232,6 +232,37 @@ class _PinnedMessagesSheet extends StatelessWidget {
               style: theme.textTheme.titleLarge,
             ),
           ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                YapSpace.lg,
+                0,
+                YapSpace.lg,
+                YapSpace.sm,
+              ),
+              child: Semantics(
+                liveRegion: true,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.error_outline,
+                      size: 18,
+                      color: context.yap.danger,
+                    ),
+                    const SizedBox(width: YapSpace.xs),
+                    Expanded(
+                      child: Text(
+                        _error!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: context.yap.danger,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           Expanded(
             child: ListenableBuilder(
               listenable: app,
@@ -259,7 +290,7 @@ class _PinnedMessagesSheet extends StatelessWidget {
                     return _PinnedRow(
                       message: m,
                       onTap: () => Navigator.pop(context, m.seq),
-                      onUnpin: () => _unpin(context, m),
+                      onUnpin: () => _unpin(m),
                     );
                   },
                 );
@@ -371,7 +402,7 @@ class _PinnedRow extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(right: YapSpace.xs),
           child: IconButton(
-            tooltip: PinStrings.unpin,
+            tooltip: PinStrings.unpinFrom(sender, preview),
             onPressed: onUnpin,
             icon: Icon(Icons.push_pin_outlined, color: c.textMuted),
           ),

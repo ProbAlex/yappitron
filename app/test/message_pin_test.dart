@@ -185,13 +185,30 @@ void main() {
       expect(c.targetControls[3]?.pinSeq ?? 0, 0);
     });
 
-    test('pinning a control message is ignored', () {
-      final c = _chat(
-        messages: [_text(3), _ctl(4, 'bo', 'react', {'t': 3, 'e': '👍', 'on': true})],
+    test('a pin targeting a control sequence is rejected in either arrival order', () {
+      // The control arrives first, then a pin names its sequence number.
+      final controlFirst = _chat();
+      applyMessageControl(
+        controlFirst,
+        _ctl(4, 'bo', 'react', {'t': 99, 'e': '👍', 'on': true}),
       );
-      applyMessageControl(c, _ctl(5, 'cy', 'pin', {'t': 4, 'on': true}));
-      expect(c.messageAt(4)!.pinned, isFalse);
-      expect(c.pinnedMessages, isEmpty);
+      expect(controlFirst.controlSeqs, contains(4));
+      applyMessageControl(controlFirst, _ctl(5, 'cy', 'pin', {'t': 4, 'on': true}));
+      expect(controlFirst.targetControls.containsKey(4), isFalse);
+      expect(controlFirst.pinnedMessages, isEmpty);
+      final mc = controlFirst.metaJson()['mc'] as Map<String, dynamic>?;
+      expect(mc?.containsKey('4') ?? false, isFalse);
+
+      // The pin arrives first, then seq 7 turns out to be a control message.
+      final pinFirst = _chat();
+      applyMessageControl(pinFirst, _ctl(9, 'cy', 'pin', {'t': 7, 'on': true}));
+      expect(pinFirst.targetControls[7]?.pinned, isTrue, reason: 'stored until seq 7 is known');
+      applyMessageControl(pinFirst, _ctl(7, 'bo', 'react', {'t': 99, 'e': '👍', 'on': true}));
+      expect(pinFirst.controlSeqs, contains(7));
+      expect(pinFirst.targetControls.containsKey(7), isFalse);
+      final mc2 = pinFirst.metaJson()['mc'] as Map<String, dynamic>?;
+      expect(mc2?.containsKey('7') ?? false, isFalse);
+      expect(pinFirst.pinnedMessages, isEmpty);
     });
 
     test('retracting the target clears its pin and a deleted message is never shown pinned', () {
@@ -203,11 +220,19 @@ void main() {
       expect(c.messageAt(3)!.retracted, isTrue);
       expect(c.messageAt(3)!.pinned, isFalse);
       expect(c.pinnedMessages, isEmpty);
+      expect(c.targetControls[3]!.pinSeq, 0);
+      expect(c.targetControls[3]!.pinned, isFalse);
+      expect(c.targetControls[3]!.toJson().containsKey('p'), isFalse);
+      final mc = c.metaJson()['mc'] as Map<String, dynamic>;
+      expect((mc['3'] as Map<String, dynamic>).containsKey('p'), isFalse);
 
-      // Even a newer pin control cannot show a retracted message as pinned.
+      // Even a newer pin control cannot show a retracted message as pinned, and it must not
+      // leave stored pin state behind either.
       applyMessageControl(c, _ctl(6, 'cy', 'pin', {'t': 3, 'on': true}));
       expect(c.messageAt(3)!.pinned, isFalse);
       expect(c.pinnedMessages, isEmpty);
+      expect(c.targetControls[3]!.pinSeq, 0);
+      expect(c.targetControls[3]!.toJson().containsKey('p'), isFalse);
     });
 
     test('a retract from someone other than the author does not clear the pin', () {
@@ -265,6 +290,161 @@ void main() {
       expect(afterUnpin.targetControls[3]!.pinSeq, 5);
       applyMessageControl(afterUnpin, _ctl(4, 'di', 'pin', {'t': 3, 'on': true}));
       expect(afterUnpin.messageAt(3)!.pinned, isFalse);
+    });
+
+    test('retracting a pinned message clears stored pin state through save and reload', () {
+      final c = _chat(messages: [_text(3, sender: 'bo')]);
+      applyMessageControl(c, _ctl(4, 'cy', 'pin', {'t': 3, 'on': true}));
+      applyMessageControl(c, _ctl(5, 'bo', 'retract', {'t': 3}));
+      expect(c.targetControls[3]!.toJson().containsKey('p'), isFalse);
+      final meta = jsonDecode(jsonEncode(c.metaJson())) as Map<String, dynamic>;
+      expect(((meta['mc'] as Map<String, dynamic>)['3'] as Map<String, dynamic>).containsKey('p'), isFalse);
+      final loaded = Conversation.fromMeta(meta);
+      loaded.addMessage(_text(3, sender: 'bo'));
+      expect(loaded.messageAt(3)!.retracted, isTrue);
+      expect(loaded.messageAt(3)!.pinned, isFalse);
+      expect(loaded.targetControls[3]!.pinSeq, 0);
+      expect(loaded.targetControls[3]!.pinned, isFalse);
+      expect(loaded.targetControls[3]!.toJson().containsKey('p'), isFalse);
+      expect(loaded.pinnedMessages, isEmpty);
+    });
+
+    test('controls delivered through the archive reject pins for their sequence in both orders', () {
+      YapApp app() {
+        final a = YapApp(
+          core: YapCore(_NoBackend()),
+          store: MemoryStore(),
+          serverUrl: 'http://127.0.0.1:1',
+        );
+        a.debugAddConversation(
+          Conversation(id: 'c1', peer: 'bo', state: ConversationState.joined),
+        );
+        return a;
+      }
+
+      Map<String, dynamic> row(String ctl, Map<String, dynamic> cd, {String sender = 'bo'}) => {
+        'f': 'them',
+        'u': sender,
+        't': _t0.millisecondsSinceEpoch,
+        'x': '',
+        'c': ctl,
+        'd': cd,
+      };
+
+      // The control arrives through the archive first, then the pin targeting its seq.
+      final first = app();
+      first.debugApplyArchiveRow('c1', 7, row('react', {'t': 99, 'e': '👍', 'on': true}));
+      first.debugApplyArchiveRow('c1', 9, row('pin', {'t': 7, 'on': true}, sender: 'cy'));
+      final c1 = first.conversation('c1')!;
+      expect(c1.controlSeqs, containsAll([7, 9]));
+      expect(c1.targetControls.containsKey(7), isFalse);
+      expect(c1.pinnedMessages, isEmpty);
+      final mc1 = c1.metaJson()['mc'] as Map<String, dynamic>?;
+      expect(mc1?.containsKey('7') ?? false, isFalse);
+
+      // The pin arrives first through the archive, then seq 7 turns out to be a control.
+      final second = app();
+      second.debugApplyArchiveRow('c1', 9, row('pin', {'t': 7, 'on': true}, sender: 'cy'));
+      expect(second.conversation('c1')!.targetControls[7]?.pinned, isTrue);
+      second.debugApplyArchiveRow('c1', 7, row('react', {'t': 99, 'e': '👍', 'on': true}));
+      final c2 = second.conversation('c1')!;
+      expect(c2.controlSeqs, contains(7));
+      expect(c2.targetControls.containsKey(7), isFalse);
+      final meta = jsonDecode(jsonEncode(c2.metaJson())) as Map<String, dynamic>;
+      final back = Conversation.fromMeta(meta);
+      expect(back.controlSeqs, contains(7));
+      expect(back.targetControls.containsKey(7), isFalse);
+      expect(back.pinnedMessages, isEmpty);
+    });
+
+    test('a pin control replayed from the archive pins its target and survives reload', () {
+      final app = YapApp(
+        core: YapCore(_NoBackend()),
+        store: MemoryStore(),
+        serverUrl: 'http://127.0.0.1:1',
+      );
+      final c = _chat(messages: [_text(10, sender: 'bo', text: 'archive target')]);
+      app.debugAddConversation(c);
+      final row = {
+        'f': 'them',
+        'u': 'cy',
+        't': _t0.millisecondsSinceEpoch,
+        'x': '',
+        'c': 'pin',
+        'd': {'t': 10, 'on': true},
+      };
+      app.debugApplyArchiveRow('c1', 11, row);
+      expect(c.messageAt(10)!.pinned, isTrue);
+      expect(c.pinnedMessages.map((m) => m.seq), [10]);
+      expect(c.controlSeqs, contains(11));
+
+      // Replaying the same archive row is harmless.
+      app.debugApplyArchiveRow('c1', 11, row);
+      expect(c.messageAt(10)!.pinned, isTrue);
+
+      final meta = jsonDecode(jsonEncode(c.metaJson())) as Map<String, dynamic>;
+      final back = Conversation.fromMeta(meta);
+      back.addMessage(_text(10, sender: 'bo', text: 'archive target'));
+      expect(back.messageAt(10)!.pinned, isTrue);
+      expect(back.pinnedMessages.map((m) => m.seq), [10]);
+      expect(back.controlSeqs, contains(11));
+    });
+
+    test('a pin targeting a control received from the real log is rejected and control seqs survive reload', () async {
+      final core = YapCore(await openBackend());
+      final convId = newUuid();
+      final gid = uuidBytes(convId);
+      final alice = core.deviceNew('alice/pinlog');
+      final bob = core.deviceNew('bob/pinlog');
+      core.convCreate(alice, gid);
+      final added = core.convAddMembers(alice, gid, [core.keyPackage(bob)]);
+      core.convJoin(bob, added.welcome);
+      final app = YapApp(
+        core: core,
+        store: MemoryStore(),
+        serverUrl: 'http://127.0.0.1:1',
+      );
+      app.username = 'alice';
+      app.debugSetDevice(alice);
+      app.debugSetLocalKey(Uint8List.fromList(List.generate(32, (i) => i + 9)));
+      app.debugAddConversation(
+        Conversation(id: convId, peer: 'bob', state: ConversationState.joined),
+      );
+      var seq = 0;
+      Future<int> fromBob(Map<String, dynamic> payload) async {
+        final ct = core.convEncrypt(
+          bob,
+          gid,
+          Uint8List.fromList(utf8.encode(jsonEncode({
+            'v': 2,
+            'ts': _t0.millisecondsSinceEpoch,
+            ...payload,
+          }))),
+        );
+        final s = ++seq;
+        await app.debugApplyLogEntry(convId, s, ct);
+        return s;
+      }
+
+      final reactSeq = await fromBob({
+        'body': '',
+        'ctl': 'react',
+        'cd': {'t': 99, 'e': '👍', 'on': true},
+      });
+      final pinSeq = await fromBob({
+        'body': '',
+        'ctl': 'pin',
+        'cd': {'t': reactSeq, 'on': true},
+      });
+      final c = app.conversation(convId)!;
+      expect(c.messages, isEmpty, reason: 'non-system controls are never stored as messages');
+      expect(c.controlSeqs, containsAll([reactSeq, pinSeq]));
+      expect(c.targetControls.containsKey(reactSeq), isFalse);
+      expect(c.pinnedMessages, isEmpty);
+      final meta = jsonDecode(jsonEncode(c.metaJson())) as Map<String, dynamic>;
+      final back = Conversation.fromMeta(meta);
+      expect(back.controlSeqs, containsAll([reactSeq, pinSeq]));
+      expect(back.targetControls.containsKey(reactSeq), isFalse);
     });
 
     test('pinnedMessages returns newest first and skips retracted, expired and control messages', () {

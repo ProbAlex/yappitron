@@ -461,11 +461,13 @@ class Conversation {
     this.sentDelivered = 0,
     this.sentRead = 0,
     Set<int>? sentSeqs,
+    Set<int>? controlSeqs,
     Map<int, TargetControls>? targetControls,
     List<ChatMessage>? messages,
     Set<int>? playedVoice,
   })  : sentSeqs = sentSeqs ?? {},
         playedVoice = playedVoice ?? {},
+        controlSeqs = controlSeqs ?? {},
         targetControls = targetControls ?? {},
         chat = chat ?? ChatSettings(),
         members = members ?? [],
@@ -546,8 +548,14 @@ class Conversation {
   final List<ChatMessage> messages;
   final Set<int> _seqs = {};
 
-  /// The retract, edit and react controls seen in this chat, by the sequence number of the message
-  /// they are about. Kept and saved, so they apply whether the message arrives before or after them.
+  /// Sequence numbers of control messages seen in this chat. Control messages are not stored in
+  /// [messages], so this keeps their numbers known and lets controls that target one be rejected
+  /// whatever order the controls arrive in.
+  final Set<int> controlSeqs;
+
+  /// The retract, edit, react and pin controls seen in this chat, by the sequence number of the
+  /// message they are about. Kept and saved, so they apply whether the message arrives before or
+  /// after them.
   final Map<int, TargetControls> targetControls;
 
   /// A call started in this chat that is ringing on this device (live, never stored).
@@ -687,6 +695,9 @@ class Conversation {
       m.edited = false;
       m.pinned = false;
       m.reactions = <String, String>{};
+      // A deleted message can never be pinned: clear the stored pin state too.
+      tc.pinned = false;
+      tc.pinSeq = 0;
       return;
     }
     // The author's newest edit inside the window wins. Nobody else may edit the message.
@@ -748,6 +759,7 @@ class Conversation {
         'archiveUntil': archiveUntil,
         'archiveSeq': archiveSeq,
         'sent': sentSeqs.toList(),
+        if (controlSeqs.isNotEmpty) 'controlSeqs': controlSeqs.toList(),
         if (hiddenSeqs.isNotEmpty) 'hid': hiddenSeqs.toList(),
         if (playedVoice.isNotEmpty) 'played': playedVoice.toList(),
         if (targetControls.isNotEmpty)
@@ -783,6 +795,10 @@ class Conversation {
         },
       )
         ..unread = (j['unread'] as int?) ?? 0
+        ..controlSeqs.addAll({
+          for (final s in (j['controlSeqs'] as List?) ?? const [])
+            if (s is int) s,
+        })
         ..hiddenSeqs.addAll(((j['hid'] as List?) ?? const []).cast<int>())
         ..receipts.addAll({
           for (final e in ((j['receipts'] as Map?) ?? const {}).entries)

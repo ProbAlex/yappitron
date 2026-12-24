@@ -233,7 +233,7 @@ class MessageRow extends StatelessWidget {
               ),
             ),
           ),
-        if (!hasText && meta && (mine || m.edited))
+        if (!hasText && meta && (mine || m.edited || m.pinned))
           Align(
             alignment: align,
             child: _Meta(
@@ -549,6 +549,7 @@ class _Meta extends StatelessWidget {
         children: [
           if (message.pinned)
             Semantics(
+              container: true,
               label: PinStrings.pinned,
               child: ExcludeSemantics(
                 child: Icon(Icons.push_pin_rounded, size: 13, color: ink),
