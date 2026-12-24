@@ -348,8 +348,9 @@ class YapApp extends ChangeNotifier {
     _typingNotifyTimer?.cancel();
     _typingNotifyTimer = null;
     _typingNotifyPending = false;
-    super.notifyListeners();
+    // Update the root first: a listener that throws must not leave the root on an old phase or theme.
     _notifyRootIfChanged();
+    super.notifyListeners();
     // A call in progress follows the group's key schedule: rotate when the epoch moved on.
     if (calls.session != null) callsOnStateChanged();
   }
