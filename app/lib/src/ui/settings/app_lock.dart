@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../state/app_state.dart';
 import '../../state/settings_device.dart';
+import '../call/call_picker.dart' show yapNavigatorKey;
 import '../strings/settings.dart';
 import '../theme/theme.dart';
 import 'security_section.dart' show describeWait;
@@ -25,6 +26,7 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
   DateTime? _leftAt;
   bool _locked = false;
   bool _covered = false;
+  late Phase _lastPhase;
 
   DeviceSettings get device => widget.app.device;
 
@@ -35,23 +37,39 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    device.addListener(_changed);
+    _lastPhase = widget.app.phase;
     // A cold start into a signed-in app asks for the PIN straight away.
-    _locked = widget.app.phase == Phase.signedIn && device.hasPin;
-    widget.app.addListener(_changed);
+    _locked = _lastPhase == Phase.signedIn && device.hasPin;
+    widget.app.lockChanges.addListener(_changed);
+  }
+
+  @override
+  void didUpdateWidget(AppLockGate oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app) {
+      oldWidget.app.lockChanges.removeListener(_changed);
+      _lastPhase = widget.app.phase;
+      _locked = _lastPhase == Phase.signedIn && device.hasPin;
+      widget.app.lockChanges.addListener(_changed);
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    device.removeListener(_changed);
-    widget.app.removeListener(_changed);
+    widget.app.lockChanges.removeListener(_changed);
     super.dispose();
   }
 
   void _changed() {
+    final phase = widget.app.phase;
+    // Non-blocking boot transitions from booting -> signedIn after device settings load.
+    if (_lastPhase == Phase.booting && phase == Phase.signedIn && device.hasPin) {
+      _locked = true;
+    }
+    _lastPhase = phase;
     // Signing out (or in) never leaves a lock behind: the PIN belongs to the signed-in session.
-    if (widget.app.phase != Phase.signedIn && _locked) _locked = false;
+    if (phase != Phase.signedIn && _locked) _locked = false;
     if (mounted) setState(() {});
   }
 
@@ -84,12 +102,19 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final lock = _locked && widget.app.phase == Phase.signedIn && device.hasPin;
+    final hidden = lock || _covered;
     return Stack(
       fit: StackFit.expand,
       children: [
-        widget.child,
+        ExcludeSemantics(
+          excluding: hidden,
+          child: ExcludeFocus(
+            excluding: hidden,
+            child: widget.child,
+          ),
+        ),
         if (lock)
-          _LockScreen(
+          _LockOverlay(
             app: widget.app,
             onUnlocked: () => setState(() => _locked = false),
           ),
@@ -97,6 +122,50 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
       ],
     );
   }
+}
+
+/// Hosts [_LockScreen] inside its own [Overlay] because [AppLockGate] sits above the app's
+/// Navigator; without an Overlay ancestor, long-pressing or selecting text in the PIN [TextField]
+/// throws `No Overlay widget found`.
+class _LockOverlay extends StatefulWidget {
+  const _LockOverlay({required this.app, required this.onUnlocked});
+  final YapApp app;
+  final VoidCallback onUnlocked;
+
+  @override
+  State<_LockOverlay> createState() => _LockOverlayState();
+}
+
+class _LockOverlayState extends State<_LockOverlay> {
+  late final OverlayEntry _entry = OverlayEntry(
+    opaque: true,
+    builder: (_) => _LockScreen(
+      app: widget.app,
+      onUnlocked: widget.onUnlocked,
+    ),
+  );
+
+  @override
+  void didUpdateWidget(_LockOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app || oldWidget.onUnlocked != widget.onUnlocked) {
+      _entry.markNeedsBuild();
+    }
+  }
+
+  @override
+  void dispose() {
+    // Match Flutter's _WrappingOverlayState lifecycle contract: always remove() before dispose()
+    // because Overlay sets entry._overlay immediately in initialEntries even when entry.mounted
+    // is false during unmount.
+    _entry
+      ..remove()
+      ..dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Overlay(initialEntries: [_entry]);
 }
 
 /// What the app switcher shows instead of the chats.
@@ -165,49 +234,60 @@ class _LockScreenState extends State<_LockScreen> {
   Future<void> _signOut() async {
     await widget.app.device.removePin();
     await widget.app.logout();
+    yapNavigatorKey.currentState?.popUntil((r) => r.isFirst);
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    // Material gives the text fields an ancestor: this sits above the navigator, outside any page.
-    return Material(
-      color: context.yap.canvas,
-      child: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(YapSpace.xl),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 360),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Icon(Icons.lock_outline, size: 48, color: context.yap.textMuted),
-                const SizedBox(height: YapSpace.lg),
-                Text(SettingsStrings.lockEnterPin, style: theme.textTheme.titleMedium, textAlign: TextAlign.center),
-                const SizedBox(height: YapSpace.lg),
-                TextField(
-                  controller: _pin,
-                  autofocus: true,
-                  obscureText: true,
-                  enabled: !_busy,
-                  keyboardType: TextInputType.number,
-                  maxLength: 12,
-                  textAlign: TextAlign.center,
-                  decoration: const InputDecoration(labelText: SettingsStrings.pinLabel),
-                  onSubmitted: (_) => _unlock(),
-                ),
-                if (_message != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: YapSpace.sm),
-                    child: Text(_message!, textAlign: TextAlign.center, style: TextStyle(color: context.yap.danger)),
+    // Scaffold provides a Material ancestor and resizes above the mobile keyboard; SafeArea keeps
+    // the PIN form clear of the notch/Dynamic Island and home indicator even at 200% text scale.
+    return Scaffold(
+      backgroundColor: context.yap.canvas,
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            padding: const EdgeInsets.all(YapSpace.xl),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: (constraints.maxHeight - YapSpace.xl * 2).clamp(0.0, double.infinity),
+              ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 360),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Icon(Icons.lock_outline, size: 48, color: context.yap.textMuted),
+                      const SizedBox(height: YapSpace.lg),
+                      Text(SettingsStrings.lockEnterPin, style: theme.textTheme.titleMedium, textAlign: TextAlign.center),
+                      const SizedBox(height: YapSpace.lg),
+                      TextField(
+                        controller: _pin,
+                        autofocus: true,
+                        obscureText: true,
+                        enabled: !_busy,
+                        keyboardType: TextInputType.number,
+                        maxLength: 12,
+                        textAlign: TextAlign.center,
+                        decoration: const InputDecoration(labelText: SettingsStrings.pinLabel),
+                        onSubmitted: (_) => _unlock(),
+                      ),
+                      if (_message != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: YapSpace.sm),
+                          child: Text(_message!, textAlign: TextAlign.center, style: TextStyle(color: context.yap.danger)),
+                        ),
+                      const SizedBox(height: YapSpace.lg),
+                      FilledButton(onPressed: _busy ? null : _unlock, child: const Text(SettingsStrings.unlock)),
+                      const SizedBox(height: YapSpace.lg),
+                      Text(SettingsStrings.lockSignOutHelp, textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+                      TextButton(onPressed: _signOut, child: const Text(SettingsStrings.lockSignOut)),
+                    ],
                   ),
-                const SizedBox(height: YapSpace.lg),
-                FilledButton(onPressed: _busy ? null : _unlock, child: const Text(SettingsStrings.unlock)),
-                const SizedBox(height: YapSpace.lg),
-                Text(SettingsStrings.lockSignOutHelp, textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
-                TextButton(onPressed: _signOut, child: const Text(SettingsStrings.lockSignOut)),
-              ],
+                ),
+              ),
             ),
           ),
         ),

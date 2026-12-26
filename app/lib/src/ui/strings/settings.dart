@@ -165,8 +165,8 @@ abstract final class SettingsStrings {
   static const hideSwitcherTitle = 'Hide chats in the app switcher';
   static const hideSwitcherHelp =
       'On phones, the app shows a blank screen in the app switcher and while it is in the background.';
-  static const noCaptureTitle = 'Block screenshots (Android)';
-  static const noCaptureHelp = 'Stops screenshots and screen recording of Yappitron. Other systems do not offer this.';
+  static const noCaptureTitle = 'Block screenshots';
+  static const noCaptureHelp = 'Stops screenshots and screen recording of Yappitron on this device.';
   static const recoveryTitle = 'Recovery key';
   static const recoveryHelp =
       'The recovery key cannot be shown again. You can make a new one, and the old one stops working at once.';
@@ -221,6 +221,8 @@ abstract final class SettingsStrings {
     'The size of each message and file, and the order messages arrive in.',
     'That a file exists, its size, and who uploaded it. Not its name or contents.',
     'The address of a page, if you turn on link previews, while the preview is made.',
+    'Your device push notification token, muted chats and sender-name choice, if you turn on notifications.',
+    'Which devices join a voice or video call room and when, not the audio or video itself.',
     'Your network address while you are connected. It is not logged.',
   ];
   static const cannotSeeTitle = 'What the server cannot see';

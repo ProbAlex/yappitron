@@ -7,6 +7,7 @@ extension YapAppSession on YapApp {
 
   Future<void> boot() async {
     await device.load();
+    unawaited(initNativeCalls());
     final saved = await store.getString('server_url');
     if (saved != null && saved != _serverUrl) _useServer(saved);
     final user = await store.getString('last_user');
@@ -17,12 +18,69 @@ extension YapAppSession on YapApp {
         await _enterSession(await api.me());
         return;
       } on ApiException catch (e) {
-        if (e.isUnauthorized) await store.deleteSecret('session.$user');
-        api.token = null;
+        if (e.isUnauthorized) {
+          await store.deleteSecret('session.$user');
+          api.token = null;
+        } else if (e.status == 0) {
+          // Server unreachable: stay signed in offline with cached local history instead of
+          // kicking the user out to the sign-in screen. Realtime reconnects automatically.
+          if (await _tryEnterOfflineSession(user)) return;
+          api.token = null;
+        } else {
+          api.token = null;
+        }
       }
     }
     phase = Phase.signedOut;
-    notifyListeners();
+    _notifyStateChange();
+  }
+
+  /// Opens an already-provisioned local session while offline (server unreachable during boot).
+  Future<bool> _tryEnterOfflineSession(String name) async {
+    final blob = await store.getBytes('device.$name');
+    final savedId = await store.getString('deviceid.$name');
+    if (blob == null || savedId == null) return false;
+    username = name;
+    notice = null;
+    _localKey = await store.secretKey('local.$name');
+    await device.setActiveUser(name);
+    try {
+      _device = core.deviceImport(blob, _localKey!);
+    } on CoreException {
+      username = null;
+      _localKey = null;
+      await device.setActiveUser(null);
+      return false;
+    }
+    _deviceId = savedId;
+    _deviceState = DeviceState.approved;
+    await _loadHistoryKey(name);
+    if (_histKey == null) {
+      if (_device != null) core.deviceFree(_device!);
+      _device = null;
+      _deviceId = null;
+      username = null;
+      _localKey = null;
+      await device.setActiveUser(null);
+      return false;
+    }
+    await _loadLocal(name);
+    await _loadSettingsLocal(name);
+    await migrateLegacyMutes();
+    unawaited(_enforceDeleted());
+    phase = Phase.signedIn;
+    linkFingerprint = null;
+    link = RealtimeStatus.offline;
+    _notifyStateChange();
+    _armExpiry();
+    if (_rt == null) _startRealtime();
+    unawaited(loadCallsConfig());
+    unawaited(
+      _consumePendingNativeCall().catchError((Object e, StackTrace st) {
+        onBackgroundError?.call(e, st);
+      }),
+    );
+    return true;
   }
 
   void _useServer(String url) {
@@ -37,9 +95,13 @@ extension YapAppSession on YapApp {
     if (uri == null || !(uri.isScheme('https') || uri.isScheme('http')) || uri.host.isEmpty) {
       throw ApiException(0, 'Enter a full address like https://chat.example.com');
     }
+    final isLoopback = uri.host == '127.0.0.1' || uri.host == 'localhost' || uri.host == '::1';
+    if (!kDebugMode && !uri.isScheme('https') && !isLoopback) {
+      throw ApiException(0, 'Server address must use https://');
+    }
     _useServer(clean);
     await store.putString('server_url', clean);
-    notifyListeners();
+    _notifyStateChange();
   }
 
   // ------------------------------------------------- signup / login / reset
@@ -51,29 +113,29 @@ extension YapAppSession on YapApp {
 
   Future<void> finishSignup({required String ticket, required String username, required String password}) async {
     final name = _canonical(username);
-    final start = core.authRegisterStart(password);
+    final start = await core.authRegisterStartAsync(password);
     final response = await api.registrationStart('signup', ticket, start.request, username: name);
-    final upload = core.authRegisterFinish(start.state, password, name, api.serverId, response);
+    final upload = await core.authRegisterFinishAsync(start.state, password, name, api.serverId, response);
     await api.registrationFinish('signup', ticket, upload, username: name);
     await login(name, password);
   }
 
   /// Set a new password after verifying the email. Returns the account's username.
   Future<String> finishReset({required String ticket, required String password}) async {
-    final start = core.authRegisterStart(password);
+    final start = await core.authRegisterStartAsync(password);
     final r = await api.resetStart(ticket, start.request);
-    final upload = core.authRegisterFinish(start.state, password, r.username, api.serverId, r.response);
+    final upload = await core.authRegisterFinishAsync(start.state, password, r.username, api.serverId, r.response);
     await api.registrationFinish('reset', ticket, upload);
     return r.username;
   }
 
   Future<void> login(String usernameInput, String password) async {
     final name = _canonical(usernameInput);
-    final start = core.authLoginStart(password);
+    final start = await core.authLoginStartAsync(password);
     final r = await api.loginStart(name, start.request);
     final ({Uint8List finalization, Uint8List sessionKey}) finish;
     try {
-      finish = core.authLoginFinish(start.state, password, name, api.serverId, r.response);
+      finish = await core.authLoginFinishAsync(start.state, password, name, api.serverId, r.response);
     } on CoreException {
       throw ApiException(401, 'Wrong username or password');
     }
@@ -93,13 +155,19 @@ extension YapAppSession on YapApp {
 
   Future<void> logout() async {
     await pushOnSignOut();
+    try {
+      if (api.token != null) await api.logout();
+    } on ApiException {
+      // Offline or already revoked: continue local sign-out.
+    }
     await _teardownSession();
     final user = username;
     if (user != null) await store.deleteSecret('session.$user');
+    await device.setActiveUser(null);
     api.token = null;
     username = null;
     phase = Phase.signedOut;
-    notifyListeners();
+    _notifyStateChange();
   }
 
   // -------------------------------------------------------------- session
@@ -108,6 +176,7 @@ extension YapAppSession on YapApp {
     username = name;
     notice = null;
     _localKey = await store.secretKey('local.$name');
+    await device.setActiveUser(name);
     await _attachDevice(name);
     await _loadLocal(name);
     await _loadSettingsLocal(name);
@@ -128,15 +197,21 @@ extension YapAppSession on YapApp {
   Future<void> _becomeActive({bool waitForSync = true}) async {
     phase = Phase.signedIn;
     linkFingerprint = null;
-    notifyListeners();
+    _notifyStateChange();
     unawaited(loadCallsConfig());
     if (_rt == null) _startRealtime();
+    _pushSessionInit[this] = true;
     unawaited(pushOnSignedIn());
     await _ensureKeyPackages();
     await _loadPendingLinks();
     final sync = _enqueue(_refresh);
     if (waitForSync) await sync;
     unawaited(_backfillArchive());
+    unawaited(
+      _consumePendingNativeCall().catchError((Object e, StackTrace st) {
+        onBackgroundError?.call(e, st);
+      }),
+    );
   }
 
   /// Once per installation, upload everything this device already holds to the archive
@@ -144,8 +219,9 @@ extension YapAppSession on YapApp {
   Future<void> _backfillArchive() async {
     final name = username;
     if (name == null || _histKey == null || await store.getString('archived.$name') != null) return;
-    for (final c in _convs.values) {
-      if (c.stale) continue;
+    for (final c in _convs.values.toList()) {
+      if (c.stale || c.state == ConversationState.declined) continue;
+      await ensureMessagesLoaded(c.id);
       for (final m in c.messages) {
         _archiveQueue.add((conv: c.id, message: m));
       }
@@ -158,6 +234,8 @@ extension YapAppSession on YapApp {
     unawaited(_messageSounds.stop());
     _approvalTimer?.cancel();
     _approvalTimer = null;
+    _expiryTimer?.cancel();
+    _expiryTimer = null;
     // A delete still in its undo window keeps its stored intent: it commits on the next start.
     _deleteTimer?.cancel();
     _deleteTimer = null;
@@ -175,10 +253,50 @@ extension YapAppSession on YapApp {
       d.timer?.cancel();
     }
     _drafts.clear();
+    // Tear down any active or ringing calls so nothing leaks across accounts/sessions.
+    for (final timer in calls.ringTimers.values) {
+      timer.cancel();
+    }
+    calls.ringTimers.clear();
+    final active = calls.session;
+    if (active != null) {
+      calls.session = null;
+      active.switchTimer?.cancel();
+      if (active.nativeUuid != null) {
+        unawaited(calls.nativeBridge.reportCallEnded(uuid: active.nativeUuid!, reason: 'localEnded'));
+      }
+      await _disposeMedia(active);
+    }
+    if (calls.callKitModeActive) {
+      calls.callKitModeActive = false;
+      calls.nativeAudioActivated = false;
+      unawaited(LiveKitCallMedia.releaseCallKitAudio());
+    }
+    calls.failed = null;
+    calls.ongoingByChat.clear();
+    calls.ongoingGraceUntil.clear();
+    calls.namesByCall.clear();
+    calls.activeCallLookupFailed.clear();
+    calls.activeCallCheckedAt.clear();
+    calls.activeCallLookupGeneration.clear();
+    calls.enabled = null;
+    calls.callsConfigFailures = 0;
+    calls.callsConfigAttemptedAt = null;
+    calls.pendingNativeCall = null;
+    _pushSessionInit[this] = false;
+    push.configLoaded = false;
+    push.config = null;
     settings = AppSettings();
     _lookupCache.clear();
     _sync.reset();
     blockedUsernames = <String>{};
+    _blobCache.clear();
+    _blobCacheBytes = 0;
+    _blobLoading.clear();
+    busy.clear();
+    pendingPreview.value = null;
+    _loadingMessages.clear();
+    _notifiedRevisions.clear();
     await _rt?.close();
     _rt = null;
     if (_device != null) core.deviceFree(_device!);
@@ -209,6 +327,11 @@ extension YapAppSession on YapApp {
         await _loadHistoryKey(name);
         if (_deviceState == DeviceState.approved) await _ensureHistoryKey(name);
         return;
+      } on CoreException {
+        // Local device blob could not be decrypted (for example after an OS backup restore reset
+        // the keystore key): wipe unreadable local state and register cleanly as a new device.
+        await _wipeLocal(name);
+        notice = 'This device could not read its saved keys, so it signed in again as a new device.';
       } on ApiException catch (e) {
         // 403: removed from the account. 404: the server no longer knows it. Either way the
         // local copy is useless: start over as a new device.
@@ -249,7 +372,8 @@ extension YapAppSession on YapApp {
     _histKey = s == null ? null : base64.decode(s);
   }
 
-  /// Delete everything this installation stored for [name] (used when the device was removed).
+  /// Delete everything this installation stored for [name] (used when the device was removed or
+  /// the account was deleted).
   Future<void> _wipeLocal(String name) async {
     if (_device != null) core.deviceFree(_device!);
     _device = null;
@@ -258,7 +382,7 @@ extension YapAppSession on YapApp {
     final sealed = await store.getBytes('convs.$name');
     if (sealed != null && _localKey != null) {
       try {
-        final list = jsonDecode(utf8.decode(core.vaultOpen(_localKey!, 'convs:$name', sealed))) as List;
+        final list = jsonDecode(utf8.decode(await core.vaultOpenAsync(_localKey!, 'convs:$name', sealed))) as List;
         for (final j in list.cast<Map<String, dynamic>>()) {
           await store.delete('msgs.$name.${j['id']}');
         }
@@ -266,7 +390,17 @@ extension YapAppSession on YapApp {
         // Unreadable already; nothing more to find.
       }
     }
-    for (final k in ['device.$name', 'deviceid.$name', 'convs.$name', 'archived.$name', 'settings.$name', 'prefs.linkPreviews.$name']) {
+    for (final k in [
+      'device.$name',
+      'deviceid.$name',
+      'convs.$name',
+      'archived.$name',
+      'settings.$name',
+      'prefs.linkPreviews.$name',
+      'archive_erase.$name',
+      'pending_delete.$name',
+      'device.push.$name',
+    ]) {
       await store.delete(k);
     }
     for (final s in ['hist.$name', 'link.$name']) {
@@ -277,6 +411,7 @@ extension YapAppSession on YapApp {
 
   Future<void> _ensureKeyPackages() async {
     try {
+      if (_device == null) return;
       if (await api.keyPackageCount() >= _minKeyPackages) return;
       final packages = [for (var i = 0; i < _newKeyPackages; i++) core.keyPackage(_device!)];
       // The private halves live in the device state: persist them BEFORE publishing.

@@ -9,42 +9,96 @@ import '../../state/models.dart';
 import '../../state/settings.dart';
 import '../chat_screen.dart';
 import '../home/chat_actions_ui.dart';
+import '../moderation/report_sheet.dart';
 import '../strings/chat_actions.dart';
 import '../strings/groups.dart';
 import '../strings/menu.dart';
+import '../strings/moderation.dart';
 import '../theme/theme.dart';
 import '../theme/widgets.dart';
 import '../widgets/action_menu.dart';
 import 'group_avatar.dart';
 
-class GroupInfoScreen extends StatelessWidget {
-  const GroupInfoScreen({super.key, required this.app, required this.conversationId, this.onChatSettings});
+class GroupInfoScreen extends StatefulWidget {
+  const GroupInfoScreen({
+    super.key,
+    required this.app,
+    required this.conversationId,
+    this.onChatSettings,
+    this.onOpenChatSettings,
+  });
   final YapApp app;
   final String conversationId;
 
   /// Opens the chat settings (owned by another part of the app). Shown when given.
   final VoidCallback? onChatSettings;
 
+  /// Opens the chat settings using this screen's own live [BuildContext]. Preferred over
+  /// [onChatSettings] so sheets never anchor to a deactivated parent route.
+  final void Function(BuildContext context)? onOpenChatSettings;
+
+  @override
+  State<GroupInfoScreen> createState() => _GroupInfoScreenState();
+}
+
+class _GroupInfoScreenState extends State<GroupInfoScreen> {
+  late Listenable _listenable;
+
+  Listenable _createListenable() => Listenable.merge([
+        widget.app.messagesChanges(widget.conversationId),
+        widget.app.chatListChanges,
+        widget.app.rootChanges,
+      ]);
+
+  @override
+  void initState() {
+    super.initState();
+    _listenable = _createListenable();
+  }
+
+  @override
+  void didUpdateWidget(GroupInfoScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app ||
+        oldWidget.conversationId != widget.conversationId) {
+      _listenable = _createListenable();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: app,
+      listenable: _listenable,
       builder: (context, _) {
-        final c = app.conversation(conversationId);
+        final c = widget.app.conversation(widget.conversationId);
         if (c == null) {
-          return Scaffold(appBar: AppBar(), body: const Center(child: Text(GroupStrings.groupGone)));
+          return Scaffold(
+            appBar: AppBar(),
+            body: const Center(child: Text(GroupStrings.groupGone)),
+          );
         }
-        return _GroupInfoBody(app: app, conversation: c, onChatSettings: onChatSettings);
+        return _GroupInfoBody(
+          app: widget.app,
+          conversation: c,
+          onChatSettings: widget.onChatSettings,
+          onOpenChatSettings: widget.onOpenChatSettings,
+        );
       },
     );
   }
 }
 
 class _GroupInfoBody extends StatelessWidget {
-  const _GroupInfoBody({required this.app, required this.conversation, this.onChatSettings});
+  const _GroupInfoBody({
+    required this.app,
+    required this.conversation,
+    this.onChatSettings,
+    this.onOpenChatSettings,
+  });
   final YapApp app;
   final Conversation conversation;
   final VoidCallback? onChatSettings;
+  final void Function(BuildContext context)? onOpenChatSettings;
 
   bool get _isCreator => conversation.creator != null && conversation.creator == app.username;
   bool get _canChange => conversation.state == ConversationState.joined && !conversation.stale;
@@ -122,8 +176,18 @@ class _GroupInfoBody extends StatelessWidget {
                     value: sharing,
                     onChanged: (on) => app.setTypingMode(c, on ? TypingMode.preview : TypingMode.indicator),
                   ),
-                  if (onChatSettings != null)
-                    YapSettingsTile(title: GroupStrings.chatSettings, icon: Icons.tune, onTap: onChatSettings),
+                  if (onOpenChatSettings != null || onChatSettings != null)
+                    YapSettingsTile(
+                      title: GroupStrings.chatSettings,
+                      icon: Icons.tune,
+                      onTap: () {
+                        if (onOpenChatSettings != null) {
+                          onOpenChatSettings!(context);
+                        } else {
+                          onChatSettings?.call();
+                        }
+                      },
+                    ),
                   if (c.state == ConversationState.joined)
                     ListTile(
                       leading: Icon(Icons.logout, color: context.yap.danger),
@@ -151,6 +215,20 @@ class _GroupInfoBody extends StatelessWidget {
           label: MenuStrings.message,
           icon: Icons.chat_bubble_outline,
           onTap: () => _message(context, m.username),
+        ),
+      if (!isMe)
+        YapMenuAction(
+          label: ModerationStrings.reportAction,
+          icon: Icons.flag_outlined,
+          onTap: () {
+            if (!context.mounted) return;
+            showReportSheet(
+              context,
+              app,
+              targetUsername: m.username,
+              conversationId: conversation.id,
+            );
+          },
         ),
       if (!isMe)
         blocked

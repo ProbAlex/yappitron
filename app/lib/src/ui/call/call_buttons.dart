@@ -14,7 +14,7 @@ import 'call_actions.dart';
 
 /// How often the header checks for an ongoing call while the chat is open and this device is not
 /// in a call.
-const Duration _activeCallPollInterval = Duration(seconds: 10);
+const Duration _activeCallPollInterval = Duration(seconds: 30);
 
 class CallHeaderActions extends StatefulWidget {
   const CallHeaderActions({
@@ -34,6 +34,7 @@ class _CallHeaderActionsState extends State<CallHeaderActions>
     with WidgetsBindingObserver {
   Timer? _poll;
   bool _polling = false;
+  late Listenable _listenable;
 
   bool get _canCall {
     final app = widget.app;
@@ -55,12 +56,19 @@ class _CallHeaderActionsState extends State<CallHeaderActions>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    widget.app.addListener(_onAppChanged);
+    _listenable = Listenable.merge([
+      widget.app.callChanges,
+      widget.app.chatListChanges,
+    ]);
+    _listenable.addListener(_onStateChanged);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // Register route and ticker dependencies even when polling short-circuits.
+    ModalRoute.of(context);
+    TickerMode.valuesOf(context);
     _maybeLoadCallsConfig();
     _syncPolling();
   }
@@ -69,14 +77,24 @@ class _CallHeaderActionsState extends State<CallHeaderActions>
   void didUpdateWidget(CallHeaderActions oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.app != widget.app) {
-      oldWidget.app.removeListener(_onAppChanged);
-      widget.app.addListener(_onAppChanged);
+      _listenable.removeListener(_onStateChanged);
+      _listenable = Listenable.merge([
+        widget.app.callChanges,
+        widget.app.chatListChanges,
+      ]);
+      _listenable.addListener(_onStateChanged);
     }
     if (oldWidget.conversation.id != widget.conversation.id) {
       _polling = false;
       _poll?.cancel();
       _poll = null;
     }
+    _maybeLoadCallsConfig();
+    _syncPolling();
+  }
+
+  void _onStateChanged() {
+    if (!mounted) return;
     _maybeLoadCallsConfig();
     _syncPolling();
   }
@@ -93,15 +111,10 @@ class _CallHeaderActionsState extends State<CallHeaderActions>
 
   @override
   void dispose() {
+    _listenable.removeListener(_onStateChanged);
     WidgetsBinding.instance.removeObserver(this);
-    widget.app.removeListener(_onAppChanged);
     _poll?.cancel();
     super.dispose();
-  }
-
-  void _onAppChanged() {
-    _maybeLoadCallsConfig();
-    _syncPolling();
   }
 
   void _maybeLoadCallsConfig() {
@@ -134,11 +147,8 @@ class _CallHeaderActionsState extends State<CallHeaderActions>
 
   @override
   Widget build(BuildContext context) {
-    // Depend on the route and ticker so covering the chat or disabling its subtree resyncs polling.
-    ModalRoute.of(context);
-    TickerMode.valuesOf(context);
     return ListenableBuilder(
-      listenable: widget.app,
+      listenable: _listenable,
       builder: (context, _) {
         if (!_canCall) return const SizedBox.shrink();
         final app = widget.app;

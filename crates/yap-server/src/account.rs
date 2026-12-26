@@ -41,13 +41,14 @@ fn limit(st: &AppState, key: String, max: u32, window: Duration) -> ApiResult<()
     }
 }
 
-async fn find_user(st: &AppState, name: &str) -> ApiResult<Uuid> {
+async fn find_user(st: &AppState, name: &str) -> ApiResult<(Uuid, String)> {
     let canonical = username::canonicalize(name).map_err(|_| ApiError::NotFound("no such user"))?;
-    sqlx::query_scalar("SELECT id FROM accounts WHERE username = $1")
-        .bind(canonical)
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM accounts WHERE username = $1")
+        .bind(&canonical)
         .fetch_optional(&st.db)
         .await?
-        .ok_or(ApiError::NotFound("no such user"))
+        .ok_or(ApiError::NotFound("no such user"))?;
+    Ok((id, canonical))
 }
 
 // ---------- privacy policy ----------
@@ -133,7 +134,8 @@ async fn decline_requests(
     let convs: Vec<Uuid> = sqlx::query_scalar(
         "SELECT me.conversation_id FROM conversation_members me
          JOIN conversation_members them ON them.conversation_id = me.conversation_id
-         WHERE me.account_id = $1 AND me.state = 'invited' AND them.account_id = $2",
+         WHERE me.account_id = $1 AND me.state = 'invited'
+           AND them.account_id = $2 AND them.state IN ('joined', 'invited')",
     )
     .bind(blocker)
     .bind(blocked)
@@ -180,7 +182,7 @@ pub async fn block(
         60,
         Duration::from_secs(600),
     )?;
-    let target = find_user(&st, &name).await?;
+    let (target, target_username) = find_user(&st, &name).await?;
     if target == me.account {
         return Err(ApiError::BadRequest("you cannot block yourself"));
     }
@@ -215,6 +217,21 @@ pub async fn block(
         .execute(&mut *tx)
         .await?;
     }
+    // Atomically record a developer-facing moderation notification event for the block
+    // (idempotent per (actor, target) via partial unique index).
+    sqlx::query(
+        "INSERT INTO moderation_events (id, kind, actor_account_id, target_account_id, target_username)
+         VALUES ($1, 'block', $2, $3, $4)
+         ON CONFLICT (actor_account_id, target_account_id)
+         WHERE kind = 'block' AND actor_account_id IS NOT NULL AND target_account_id IS NOT NULL
+         DO NOTHING",
+    )
+    .bind(Uuid::new_v4())
+    .bind(me.account)
+    .bind(target)
+    .bind(&target_username)
+    .execute(&mut *tx)
+    .await?;
     let declined = decline_requests(&mut tx, me.account, target).await?;
     tx.commit().await?;
 
@@ -252,7 +269,7 @@ pub async fn unblock(
         60,
         Duration::from_secs(600),
     )?;
-    let target = find_user(&st, &name).await?;
+    let (target, _) = find_user(&st, &name).await?;
     sqlx::query("DELETE FROM blocks WHERE account_id = $1 AND blocked_id = $2")
         .bind(me.account)
         .bind(target)
@@ -388,52 +405,54 @@ pub async fn delete_account(
         Duration::from_secs(3600),
     )?;
 
-    // Decided before anything changes: who must hear that this account left, and whose live
-    // connections to close.
+    let mut tx = st.db.begin().await?;
+    // Lock the account row so no concurrent upload can sneak in after we snapshot blob_ids.
+    sqlx::query("SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE")
+        .bind(s.account)
+        .execute(&mut *tx)
+        .await?;
+
+    // Capture memberships, devices, and blob IDs inside the transaction before DELETE cascades.
     let memberships: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT conversation_id, state FROM conversation_members WHERE account_id = $1",
     )
     .bind(s.account)
-    .fetch_all(&st.db)
+    .fetch_all(&mut *tx)
     .await?;
     let mut leaving: Vec<(Uuid, Vec<Uuid>)> = vec![];
     for (conv, state) in &memberships {
         if state != "joined" {
             continue;
         }
-        let members = chat::load_members(&st, *conv).await?;
-        let others: Vec<Uuid> = members
-            .iter()
-            .filter(|m| m.account != s.account)
-            .map(|m| m.device)
-            .collect();
+        let others: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT dc.device_id
+             FROM device_cursors dc
+             JOIN devices d ON d.id = dc.device_id AND d.status = 'approved'
+             JOIN conversation_members m
+               ON m.conversation_id = dc.conversation_id AND m.account_id = d.account_id
+             WHERE dc.conversation_id = $1
+               AND d.account_id <> $2
+               AND m.state IN ('joined', 'invited')",
+        )
+        .bind(*conv)
+        .bind(s.account)
+        .fetch_all(&mut *tx)
+        .await?;
         leaving.push((*conv, others));
     }
     let own_devices: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM devices WHERE account_id = $1")
         .bind(s.account)
-        .fetch_all(&st.db)
+        .fetch_all(&mut *tx)
         .await?;
-
-    // Attachment files first: their rows vanish with the account, and a file left behind would
-    // then have no record of where it is.
     let blob_ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM blobs WHERE account_id = $1")
         .bind(s.account)
-        .fetch_all(&st.db)
+        .fetch_all(&mut *tx)
         .await?;
-    if let Some(store) = st.blobs.as_deref() {
-        for id in blob_ids {
-            match tokio::fs::remove_file(store.path(id)).await {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return Err(ApiError::Internal("removing an attachment")),
-            }
-        }
-    }
 
     let conv_ids: Vec<Uuid> = memberships.iter().map(|(c, _)| *c).collect();
-    let mut tx = st.db.begin().await?;
-    // Cascades to sessions, devices, key packages, cursors, welcomes, archive, blocks, settings,
-    // account keys, blob rows and memberships.
+    // Delete from DB FIRST so a failed transaction never destroys attachments of a still-live
+    // account. Cascades to sessions, devices, key packages, cursors, welcomes, archive, blocks,
+    // settings, account keys, push/voip subscriptions, blob rows and memberships.
     sqlx::query("DELETE FROM accounts WHERE id = $1")
         .bind(s.account)
         .execute(&mut *tx)
@@ -447,6 +466,17 @@ pub async fn delete_account(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+
+    // Remove attachment files on disk only after the database delete has committed.
+    if let Some(store) = st.blobs.as_deref() {
+        for id in blob_ids {
+            if let Err(e) = tokio::fs::remove_file(store.path(id)).await
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!("failed to remove attachment file after account deletion");
+            }
+        }
+    }
 
     for conv in &conv_ids {
         st.hub.invalidate(*conv);
@@ -521,7 +551,10 @@ pub async fn prune(
 
 #[derive(Deserialize)]
 pub struct ArchiveDeleteBody {
+    #[serde(default)]
     seqs: Vec<i64>,
+    #[serde(default)]
+    all: bool,
 }
 
 /// Delete the CALLER's own archive entries for a conversation. Other accounts' rows are never
@@ -533,7 +566,7 @@ pub async fn delete_archive(
     Json(b): Json<ArchiveDeleteBody>,
 ) -> ApiResult<StatusCode> {
     let me = chat::caller(&st, &headers).await?;
-    if b.seqs.is_empty() || b.seqs.len() > MAX_ARCHIVE_DELETE {
+    if !b.all && (b.seqs.is_empty() || b.seqs.len() > MAX_ARCHIVE_DELETE) {
         return Err(ApiError::BadRequest(
             "delete 1-500 archive entries at a time",
         ));
@@ -544,13 +577,21 @@ pub async fn delete_archive(
         60,
         Duration::from_secs(600),
     )?;
-    sqlx::query(
-        "DELETE FROM archive WHERE account_id = $1 AND conversation_id = $2 AND seq = ANY($3)",
-    )
-    .bind(me.account)
-    .bind(conv)
-    .bind(&b.seqs)
-    .execute(&st.db)
-    .await?;
+    if b.all {
+        sqlx::query("DELETE FROM archive WHERE account_id = $1 AND conversation_id = $2")
+            .bind(me.account)
+            .bind(conv)
+            .execute(&st.db)
+            .await?;
+    } else {
+        sqlx::query(
+            "DELETE FROM archive WHERE account_id = $1 AND conversation_id = $2 AND seq = ANY($3)",
+        )
+        .bind(me.account)
+        .bind(conv)
+        .bind(&b.seqs)
+        .execute(&st.db)
+        .await?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }

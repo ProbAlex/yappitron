@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api_client.dart';
 import '../state/app_state.dart';
 import 'auth_layout.dart';
+import 'legal_links.dart';
 import 'strings/auth.dart';
 import 'theme/theme.dart';
 
@@ -54,11 +57,34 @@ class _AuthScreenState extends State<AuthScreen> {
   AuthField? _errorField;
   String? _notice;
   bool _busy = false;
+  bool _termsChecked = false;
 
   YapApp get app => widget.app;
+  bool get _needsTerms => !app.device.termsAccepted;
+  bool get _termsSatisfied => app.device.termsAccepted || _termsChecked;
+
+  @override
+  void initState() {
+    super.initState();
+    app.device.addListener(_onDeviceChanged);
+  }
+
+  @override
+  void didUpdateWidget(AuthScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app) {
+      oldWidget.app.device.removeListener(_onDeviceChanged);
+      widget.app.device.addListener(_onDeviceChanged);
+    }
+  }
+
+  void _onDeviceChanged() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void dispose() {
+    app.device.removeListener(_onDeviceChanged);
     _fields.dispose();
     super.dispose();
   }
@@ -86,9 +112,13 @@ class _AuthScreenState extends State<AuthScreen> {
     try {
       await action();
     } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    } catch (e) {
-      if (mounted) setState(() => _error = AuthStrings.somethingWentWrong(e));
+      if (mounted) {
+        setState(() => _error = e.message.trim().isEmpty
+            ? AuthStrings.somethingWentWrong
+            : e.message);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _error = AuthStrings.somethingWentWrong);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -116,6 +146,14 @@ class _AuthScreenState extends State<AuthScreen> {
       notice: _notice,
       error: _error,
       errorField: _errorField,
+      showTerms: _needsTerms,
+      termsAccepted: _termsChecked,
+      onTermsChanged: (checked) => setState(() {
+        _termsChecked = checked;
+        if (checked && _error == AuthStrings.acceptTermsRequired) {
+          _error = null;
+        }
+      }),
       onStep: (step) => _go(step),
       onLogin: _login,
       onSendCode: _sendCode,
@@ -127,18 +165,38 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   Future<void> _login() async {
-    await _run(() => app.login(_fields.username.text, _fields.password.text));
-    // Let the platform save the credentials it was typed into.
-    TextInput.finishAutofillContext();
+    if (!_termsSatisfied) {
+      setState(() {
+        _errorField = null;
+        _error = AuthStrings.acceptTermsRequired;
+      });
+      return;
+    }
+    await _run(() async {
+      if (!app.device.termsAccepted) await app.device.acceptTerms();
+      await app.login(_fields.username.text, _fields.password.text);
+      // Let the platform save the credentials only after a successful login.
+      TextInput.finishAutofillContext();
+    });
   }
 
   Future<void> _sendCode(String purpose) async {
+    if (purpose == 'signup' && !_termsSatisfied) {
+      setState(() {
+        _errorField = null;
+        _error = AuthStrings.acceptTermsRequired;
+      });
+      return;
+    }
     if (!_fields.email.text.contains('@')) {
       _invalid(AuthField.email, AuthStrings.invalidEmail);
       return;
     }
     final next = purpose == 'signup' ? AuthStep.signupCode : AuthStep.resetCode;
     await _run(() async {
+      if (purpose == 'signup' && !app.device.termsAccepted) {
+        await app.device.acceptTerms();
+      }
       await app.requestCode(purpose, _fields.email.text);
       _fields.code.clear();
       _go(next);
@@ -157,19 +215,27 @@ class _AuthScreenState extends State<AuthScreen> {
   });
 
   Future<void> _signup() async {
+    if (!_termsSatisfied) {
+      setState(() {
+        _errorField = null;
+        _error = AuthStrings.acceptTermsRequired;
+      });
+      return;
+    }
     final problem = _passwordProblem();
     if (problem != null) {
       _invalid(problem.$1, problem.$2);
       return;
     }
-    await _run(
-      () => app.finishSignup(
+    await _run(() async {
+      if (!app.device.termsAccepted) await app.device.acceptTerms();
+      await app.finishSignup(
         ticket: _ticket!,
         username: _fields.username.text,
         password: _fields.password.text,
-      ),
-    );
-    TextInput.finishAutofillContext();
+      );
+      TextInput.finishAutofillContext();
+    });
   }
 
   Future<void> _reset() async {
@@ -223,6 +289,9 @@ class AuthView extends StatefulWidget {
     this.notice,
     this.error,
     this.errorField,
+    this.showTerms = false,
+    this.termsAccepted = false,
+    this.onTermsChanged,
   });
 
   final AuthStep step;
@@ -240,6 +309,12 @@ class AuthView extends StatefulWidget {
   /// above the buttons.
   final String? error;
   final AuthField? errorField;
+
+  /// Fresh install: show the unchecked-by-default Terms of Use & Privacy Policy checkbox and gate
+  /// login/signup until accepted.
+  final bool showTerms;
+  final bool termsAccepted;
+  final ValueChanged<bool>? onTermsChanged;
 
   final ValueChanged<AuthStep> onStep;
   final VoidCallback onLogin;
@@ -314,6 +389,8 @@ class _AuthViewState extends State<AuthView> {
     );
   }
 
+  bool get _termsGateMet => !widget.showTerms || widget.termsAccepted;
+
   List<Widget> _form(ThemeData theme) {
     switch (widget.step) {
       case AuthStep.login:
@@ -333,7 +410,8 @@ class _AuthViewState extends State<AuthView> {
             hints: const [AutofillHints.password],
             onSubmitted: (_) => widget.onLogin(),
           ),
-          _primary(AuthStrings.logIn, widget.onLogin),
+          if (widget.showTerms) _termsRow(theme),
+          _primary(AuthStrings.logIn, widget.onLogin, enabled: _termsGateMet),
           _link(
             AuthStrings.forgotPassword,
             () => widget.onStep(AuthStep.resetEmail),
@@ -356,7 +434,12 @@ class _AuthViewState extends State<AuthView> {
             helper: AuthStrings.emailHelp,
             onSubmitted: (_) => widget.onSendCode(_purpose),
           ),
-          _primary(AuthStrings.sendCode, () => widget.onSendCode(_purpose)),
+          if (widget.showTerms) _termsRow(theme),
+          _primary(
+            AuthStrings.sendCode,
+            () => widget.onSendCode(_purpose),
+            enabled: _termsGateMet,
+          ),
           _link(
             AuthStrings.alreadyHaveAccount,
             () => widget.onStep(AuthStep.login),
@@ -431,7 +514,12 @@ class _AuthViewState extends State<AuthView> {
             hints: const [AutofillHints.newPassword],
             onSubmitted: (_) => widget.onSignup(),
           ),
-          _primary(AuthStrings.createAccountButton, widget.onSignup),
+          if (widget.showTerms) _termsRow(theme),
+          _primary(
+            AuthStrings.createAccountButton,
+            widget.onSignup,
+            enabled: _termsGateMet,
+          ),
         ];
       case AuthStep.resetPassword:
         return [
@@ -465,6 +553,79 @@ class _AuthViewState extends State<AuthView> {
     }
   }
 
+  Widget _termsRow(ThemeData theme) {
+    final c = context.yap;
+    final bodyStyle = theme.textTheme.bodySmall?.copyWith(color: c.textMuted);
+    final linkStyle = bodyStyle?.copyWith(
+      color: c.accent,
+      decoration: TextDecoration.underline,
+      decorationColor: c.accent,
+      fontWeight: FontWeight.w600,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: YapSpace.md),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: YapSpace.tapTarget,
+            height: YapSpace.tapTarget,
+            child: Checkbox(
+              value: widget.termsAccepted,
+              semanticLabel: AuthStrings.agreeTermsFull,
+              onChanged: widget.busy
+                  ? null
+                  : (v) => widget.onTermsChanged?.call(v ?? false),
+            ),
+          ),
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.busy
+                  ? null
+                  : () => widget.onTermsChanged?.call(!widget.termsAccepted),
+              child: Padding(
+                padding: const EdgeInsets.only(top: YapSpace.sm),
+                child: Text.rich(
+                  TextSpan(
+                    style: bodyStyle,
+                    children: [
+                      const TextSpan(text: AuthStrings.agreeTermsPrefix),
+                      WidgetSpan(
+                        alignment: PlaceholderAlignment.baseline,
+                        baseline: TextBaseline.alphabetic,
+                        child: _InlineLegalLink(
+                          label: AuthStrings.termsOfUse,
+                          style: linkStyle,
+                          onTap: () => unawaited(
+                            openLegalPage(context, widget.serverUrl, '/terms'),
+                          ),
+                        ),
+                      ),
+                      const TextSpan(text: AuthStrings.agreeTermsMiddle),
+                      WidgetSpan(
+                        alignment: PlaceholderAlignment.baseline,
+                        baseline: TextBaseline.alphabetic,
+                        child: _InlineLegalLink(
+                          label: AuthStrings.privacyPolicy,
+                          style: linkStyle,
+                          onTap: () => unawaited(
+                            openLegalPage(context, widget.serverUrl, '/privacy'),
+                          ),
+                        ),
+                      ),
+                      const TextSpan(text: AuthStrings.agreeTermsSuffix),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _heading(ThemeData theme, String text) => Padding(
     padding: const EdgeInsets.only(top: YapSpace.sm, bottom: YapSpace.lg),
     child: Semantics(
@@ -479,10 +640,10 @@ class _AuthViewState extends State<AuthView> {
 
   /// The one primary action of a step. The label stays in place while busy; a spinner sits
   /// beside it, so the button keeps its name for assistive technology.
-  Widget _primary(String label, VoidCallback onPressed) => Padding(
+  Widget _primary(String label, VoidCallback onPressed, {bool enabled = true}) => Padding(
     padding: const EdgeInsets.only(top: YapSpace.sm, bottom: YapSpace.xs),
     child: FilledButton(
-      onPressed: widget.busy ? null : onPressed,
+      onPressed: widget.busy || !enabled ? null : onPressed,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
@@ -571,6 +732,82 @@ class _AuthViewState extends State<AuthView> {
               ),
             )
           : field,
+    );
+  }
+}
+
+/// Inline tappable link inside the terms consent sentence, exposed as a semantic link
+/// with keyboard focus and activation support.
+class _InlineLegalLink extends StatefulWidget {
+  const _InlineLegalLink({
+    required this.label,
+    required this.style,
+    required this.onTap,
+  });
+
+  final String label;
+  final TextStyle? style;
+  final VoidCallback onTap;
+
+  @override
+  State<_InlineLegalLink> createState() => _InlineLegalLinkState();
+}
+
+class _InlineLegalLinkState extends State<_InlineLegalLink> {
+  bool _focused = false;
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.yap;
+    final active = _hovered || _focused || _pressed;
+    final effectiveStyle = widget.style?.copyWith(
+      decorationThickness: active ? 2 : 1,
+    );
+    return Semantics(
+      link: true,
+      label: widget.label,
+      onTap: widget.onTap,
+      excludeSemantics: true,
+      child: FocusableActionDetector(
+        mouseCursor: SystemMouseCursors.click,
+        onShowFocusHighlight: (v) => setState(() => _focused = v),
+        onShowHoverHighlight: (v) => setState(() => _hovered = v),
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap();
+              return null;
+            },
+          ),
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapCancel: () => setState(() => _pressed = false),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTap: widget.onTap,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: _focused
+                  ? c.accent.withValues(alpha: 0.14)
+                  : (_hovered || _pressed
+                        ? c.accent.withValues(alpha: 0.08)
+                        : null),
+              borderRadius: BorderRadius.circular(YapRadius.xs),
+              border: Border.all(
+                color: _focused ? c.accent : Colors.transparent,
+                width: 1.5,
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+              child: Text(widget.label, style: effectiveStyle),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

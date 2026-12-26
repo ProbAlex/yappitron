@@ -129,8 +129,12 @@ int? _jpegOrientation(Uint8List b) {
   try {
     while (i + 4 <= b.length && b[i] == 0xFF) {
       final code = b[i + 1];
+      if (code == 0xFF) {
+        i += 1;
+        continue;
+      }
       if (code == 0xDA || code == 0xD9) return null;
-      if (code == 0x01 || (code >= 0xD0 && code <= 0xD7) || code == 0xFF) {
+      if (code == 0x01 || (code >= 0xD0 && code <= 0xD7)) {
         i += 2;
         continue;
       }
@@ -286,9 +290,9 @@ Uint8List? _stripGif(Uint8List b) {
   if (b.length < 13) return null;
   final packed = b[10];
   final globalTable = (packed & 0x80) != 0 ? 3 * (1 << ((packed & 0x07) + 1)) : 0;
-  final out = BytesBuilder(copy: false)..add(Uint8List.sublistView(b, 0, 13 + globalTable));
   var pos = 13 + globalTable;
   if (pos > b.length) return null;
+  final out = BytesBuilder(copy: false)..add(Uint8List.sublistView(b, 0, pos));
   while (true) {
     if (pos >= b.length) return null;
     final introducer = b[pos];

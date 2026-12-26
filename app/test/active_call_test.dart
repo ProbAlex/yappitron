@@ -73,8 +73,10 @@ class _FakeCallApi implements ApiClient {
     return {'enabled': true, 'max_participants': 10};
   }
 
+  final List<String> cancelledCalls = [];
+
   @override
-  Future<({String token, String url})> callToken(String conversationId, String callId) async {
+  Future<({String token, String url})> callToken(String conversationId, String callId, {bool video = false}) async {
     if (tokenError case final error?) throw error;
     if (tokenGate case final gate?) {
       final t = await gate.future;
@@ -84,6 +86,11 @@ class _FakeCallApi implements ApiClient {
     if (failTokenStatus case final status?) throw ApiException(status, 'token refused');
     tokens.add(callId);
     return (token: 'fake-token', url: '/');
+  }
+
+  @override
+  Future<void> cancelCall(String conversationId, String callId) async {
+    cancelledCalls.add(callId);
   }
 
   @override
@@ -660,6 +667,36 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 1));
       expect(app.calls.ringTimers, isEmpty);
       expect(media.log, contains('close'));
+    });
+
+    test('leaving while a peer remains survives a transient null ListRooms answer during grace', () async {
+      final h = harness('00000000-0000-4000-8000-0000000000d9', 'leave-grace');
+      final app = h.app;
+      final api = h.api;
+      final chatId = h.chatId;
+      final chat = app.conversation(chatId)!;
+      var now = DateTime(2026, 12, 26, 12, 0, 0);
+      app.clock = () => now;
+      api.active = null; // Simulates LiveKit ListRooms stats lag right after room start.
+
+      await app.joinCall(chat, callA, video: false);
+      h.media().peerList = [
+        CallPeer(identity: 'local-dev', isLocal: true),
+        CallPeer(identity: 'remote-dev', isLocal: false, micOn: true),
+      ];
+
+      await app.leaveCall();
+      expect(
+        app.ongoingCallFor(chatId)?.callId,
+        callA,
+        reason: 'transient null lookup right after leaving must not hide Join call',
+      );
+
+      // Once the grace window expires, a null answer clears the call.
+      now = now.add(const Duration(seconds: 9));
+      await app.refreshActiveCall(chatId, force: true);
+      expect(app.ongoingCallFor(chatId), isNull);
+      app.dispose();
     });
   });
 }

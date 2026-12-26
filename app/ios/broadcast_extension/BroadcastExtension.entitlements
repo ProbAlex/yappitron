@@ -4,7 +4,7 @@
 <dict>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.app.yappitron.ios</string>
+		<string>group.tech.leafyserver.yappitron</string>
 	</array>
 </dict>
 </plist>

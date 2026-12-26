@@ -20,17 +20,11 @@
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="Yappitron: end-to-end encrypted messenger with live typing">
 
-  <!--
-    Uncomment the tag below to lay the app out underneath the parts of the
-    screen that the device obstructs, such as a display cutout, the rounded
-    corners of the screen, or a home indicator.
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 
-    Without it, the browser keeps the app clear of them, and `SafeArea` and
-    `MediaQuery.paddingOf` report no padding. With it, the app covers the whole
-    screen, and it is up to the app to keep its own content out of the way,
-    which is what `SafeArea` is for.
-  -->
-  <!-- <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"> -->
+  <!-- Preload the Rust crypto WASM module and Flutter bootstrap so they download in parallel. -->
+  <link rel="preload" href="yap_wasm/yap_wasm_bg.wasm" as="fetch" crossorigin>
+  <link rel="preload" href="flutter_bootstrap.js" as="script">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
@@ -70,12 +64,13 @@
       width: 56px;
       height: 56px;
       border-radius: 16px;
-      background: #0B6B68;
+      background: linear-gradient(135deg, #0B6B68, #0B5F66, #1E4D7E);
+      box-shadow: 0 8px 20px rgba(6, 26, 36, 0.18);
       display: flex;
       align-items: center;
       justify-content: center;
     }
-    #yap-splash .yap-mark svg { width: 30px; height: 30px; stroke: #FFFFFF; }
+    #yap-splash .yap-mark svg { width: 40px; height: 40px; }
     #yap-splash .yap-name {
       font-size: 19px;
       font-weight: 600;
@@ -96,8 +91,10 @@
     @media (prefers-color-scheme: dark) {
       html, body { background: #0B1016; }
       #yap-splash { background: #0B1016; color: #E6EDF3; }
-      #yap-splash .yap-mark { background: #63D3C6; }
-      #yap-splash .yap-mark svg { stroke: #00302B; }
+      #yap-splash .yap-mark {
+        background: linear-gradient(135deg, #0B6B68, #0B5F66, #1E4D7E);
+        box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+      }
       #yap-splash .yap-dot { background: #5EE6D6; box-shadow: 0 0 10px 2px rgba(94, 230, 214, 0.3); }
     }
     @media (prefers-reduced-motion: reduce) {
@@ -110,8 +107,11 @@
 <body>
   <div id="yap-splash" role="presentation" aria-hidden="true">
     <div class="yap-mark">
-      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
-        <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4.5 3.5V17H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>
+      <svg viewBox="120 160 784 724" fill="none" aria-hidden="true">
+        <path fill="#FFFFFF" d="M358 228 H666 C760 228 835 303 835 397 V571 C835 665 760 740 666 740 H384 L232 814 C210 824 189 808 189 784 V397 C189 303 264 228 358 228 Z"/>
+        <rect x="307" y="358" width="410" height="66" rx="33" fill="#0B6666"/>
+        <rect x="307" y="520" width="220" height="66" rx="33" fill="#18567E"/>
+        <rect x="579" y="467" width="46" height="172" rx="23" fill="#0EA398"/>
       </svg>
     </div>
     <div class="yap-name">Yappitron</div>
@@ -125,11 +125,11 @@
     For more details:
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
-  <!-- Loads the Rust crypto core (WebAssembly) and exposes `yapCall` / `yapReady`. It is a
-       separate file, not an inline script, so the strict Content-Security-Policy holds. -->
+  <!-- Loads the Rust crypto core (WebAssembly), exposes `yapCall` / `yapCallAsync` / `yapReady`,
+       and then loads `flutter_bootstrap.js` in order so Flutter never races `yapReady`. External
+       script (no inline JS) so the strict Content-Security-Policy holds. -->
   <script type="module" src="yap_boot.js"></script>
   <!-- Removes the splash above once Flutter has drawn its first frame. External, not inline. -->
-  <script src="yap_splash.js"></script>
-  <script src="flutter_bootstrap.js" async></script>
+  <script src="yap_splash.js" defer></script>
 </body>
 </html>

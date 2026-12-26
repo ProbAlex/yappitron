@@ -595,12 +595,25 @@ class Conversation {
 
   bool isHiddenSeq(int seq) => hiddenSeqs.contains(seq);
 
+  /// Monotonic counter incremented when messages, pins, edits, receipts, reactions, expiry,
+  /// members, state, or controls change (never on live typing). Allows UI to memoize
+  /// `buildTimeline` / `pinnedMessages` / `chatGallery`.
+  int revision = 0;
+
+  /// False while messages are still lazily unloaded from local vault storage.
+  bool messagesLoaded = true;
+
+  void touch() {
+    revision++;
+  }
+
   /// Take one message out of this device for good. Its controls go with it.
   void hideSeq(int seq) {
     hiddenSeqs.add(seq);
     _seqs.add(seq);
     messages.removeWhere((m) => m.seq == seq);
     targetControls.remove(seq);
+    revision++;
   }
 
   /// Insert in sequence order; ignores a message whose sequence number is already present
@@ -614,6 +627,7 @@ class Conversation {
       messages.insert(at < 0 ? messages.length : at, m);
     }
     _project(m);
+    revision++;
   }
 
   /// The message with this sequence number, if it is held here.
@@ -643,6 +657,7 @@ class Conversation {
     _controlsFor(seq).retractedBy.add(by);
     final m = messageAt(seq);
     if (m != null) _project(m);
+    revision++;
   }
 
   /// An `edit` control [controlSeq] from [by], sent at [at], about [seq].
@@ -650,6 +665,7 @@ class Conversation {
     _controlsFor(seq).edits[controlSeq] = EditControl(seq: controlSeq, sender: by, at: at, text: text);
     final m = messageAt(seq);
     if (m != null) _project(m);
+    revision++;
   }
 
   /// A `react` control [controlSeq] from [by] about [seq]; [emoji] null removes the reaction. Only
@@ -662,6 +678,7 @@ class Conversation {
     }
     final m = messageAt(seq);
     if (m != null) _project(m);
+    revision++;
   }
 
   /// A `pin` control [controlSeq] about [seq]. The highest control sequence number wins, so a
@@ -674,6 +691,7 @@ class Conversation {
     }
     final m = messageAt(seq);
     if (m != null) _project(m);
+    revision++;
   }
 
   TargetControls _controlsFor(int seq) => targetControls.putIfAbsent(seq, TargetControls.new);
@@ -727,6 +745,7 @@ class Conversation {
   void clearMessages() {
     messages.clear();
     unread = 0;
+    revision++;
   }
 
   /// Remove the messages up to [seq] (a deleted chat's history). Their sequence numbers are kept
@@ -734,6 +753,7 @@ class Conversation {
   void dropMessagesUpTo(int seq) {
     messages.removeWhere((m) => m.seq <= seq);
     if (messages.isEmpty) unread = 0;
+    revision++;
   }
 
   Map<String, dynamic> metaJson() => {

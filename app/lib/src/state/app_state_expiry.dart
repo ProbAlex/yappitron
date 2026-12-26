@@ -1,17 +1,6 @@
 // Disappearing messages: the chat's timer, the `ex` stamp on what I send, deleting what has expired
 // (memory, local store, the history archive, the attachments I sent), and pruning the server log
 // up to the last message that is gone. Part of [YapApp] (see app_state.dart).
-//
-// How a timer is agreed: `{ctl:'timer', cd:{s:seconds}}` is an ordinary encrypted message, so the
-// highest sequence number wins on every device (app_state_control.dart). A line in the chat says
-// who changed it. Every ordinary message I send while a timer is on carries `ex` (seconds). The
-// receiver deletes the message once `ts + ex` has passed, so a message always expires with the
-// timer of the sender's device, and the agreed timer only decides what new messages carry.
-//
-// Pruning: `POST /api/v1/conversations/{id}/prune {upto_seq}` deletes log entries every device has
-// acknowledged. `upto_seq` is one below the first ordinary message that has not expired (or never
-// will). Entries the server keeps only cost space; the history archive rows of expired messages
-// are deleted, and an expired message that comes back from an old archive is dropped on arrival.
 
 part of 'app_state.dart';
 
@@ -67,10 +56,10 @@ extension YapAppExpiry on YapApp {
   int _exFor(Conversation c) => stampFor(timerSecondsFor(c), scale: ExpiryDebug.timerScale);
 
   /// Change the timer of [c] for everyone in it. Sends the agreed timer and a line in the chat
-  /// (this is what the chat settings sheet calls).
+  /// (this is what the chat settings sheet calls). Only mutates the local per-chat override after
+  /// the encrypted control message succeeds.
   Future<void> setChatTimer(Conversation c, int seconds) async {
     final s = seconds.clamp(0, maxTimerSeconds);
-    c.chat.disappearAfterSeconds = s;
     if (!(c.timerSeq > 0 && c.timerSeconds == s)) {
       await _send(c, ctl: 'timer', data: {'s': s});
       final who = username ?? '';
@@ -80,16 +69,31 @@ extension YapAppExpiry on YapApp {
         body: s == 0 ? TimerStrings.turnedOff(who) : TimerStrings.turnedOn(who, TimerStrings.label(s)),
       );
     }
+    c.chat.disappearAfterSeconds = s;
+    c.touch();
     await _saveConvs();
-    notifyListeners();
+    _notifyStateChange(mlsChanged: false);
   }
 
   // ------------------------------------------------------------- deleting
 
+  /// Sequence numbers of the last `c.unread` unread incoming ordinary messages in [c].
+  /// Used when expiring or hiding messages so already-read messages never decrement `c.unread`.
+  Set<int> _unreadIncomingSeqs(Conversation c) {
+    if (c.unread <= 0) return const {};
+    final out = <int>{};
+    for (var i = c.messages.length - 1; i >= 0 && out.length < c.unread; i--) {
+      final m = c.messages[i];
+      if (!m.mine && m.ctl == null && !isHiddenFromBlocked(m)) {
+        out.add(m.seq);
+      }
+    }
+    return out;
+  }
+
   /// Delete what has expired, prune the log where it is safe, and wake up again for the next
   /// expiry. Called on start, on every reconnect, when a timed message arrives or is sent, and
-  /// every 30 seconds while the app runs. The messages are removed from memory before anything
-  /// waits on the network, so a slow server cannot keep an expired message on screen.
+  /// when the next scheduled expiry arrives.
   Future<void> _sweepExpired() async {
     if (_disposed || phase != Phase.signedIn) return;
     final now = DateTime.now();
@@ -122,9 +126,10 @@ extension YapAppExpiry on YapApp {
   /// them back this session.
   void _removeExpired(Conversation c, List<ChatMessage> gone) {
     final seqs = {for (final m in gone) m.seq};
+    final unreadSeqs = _unreadIncomingSeqs(c);
     var unreadGone = 0;
     for (final m in gone) {
-      if (!m.mine && m.ctl == null) unreadGone++;
+      if (unreadSeqs.contains(m.seq)) unreadGone++;
       for (final a in [...m.attachments, for (final p in m.previews) ?p.image]) {
         _forgetCachedBlob(a.id);
         if (m.mine) unawaited(api.deleteBlob(a.id).catchError((Object _) {}));
@@ -136,9 +141,14 @@ extension YapAppExpiry on YapApp {
       c.targetControls.remove(s);
     }
     if (unreadGone > 0) c.unread = (c.unread - unreadGone).clamp(0, 1 << 30);
+    c.touch();
     _archiveQueue.removeWhere((e) => e.conv == c.id && seqs.contains(e.message.seq));
-    notifyListeners();
+    _notifyStateChange(mlsChanged: false);
   }
+
+  /// Tests only: run an immediate expiry sweep (without waiting on wall timers).
+  @visibleForTesting
+  Future<void> debugSweepExpired() => _sweepExpired();
 
   /// The archive rows of [gone] on the server, then the local store.
   Future<void> _deleteExpiredRemote(Conversation c, List<ChatMessage> gone) async {
@@ -181,27 +191,25 @@ extension YapAppExpiry on YapApp {
 
   // ------------------------------------------------------------ scheduling
 
-  /// Wake up at the next expiry, or in 30 seconds, whichever comes first.
+  /// Wake up at the next expiry (capped at 30 seconds), ONLY when at least one timed message exists.
   void _armExpiry() {
     _expiryTimer?.cancel();
     _expiryTimer = null;
     if (_disposed || phase != Phase.signedIn) return;
     final now = DateTime.now();
-    var wait = const Duration(seconds: 30);
+    Duration? shortest;
     for (final c in _convs.values) {
       for (final m in c.messages) {
         final at = m.expiresAt;
         if (at == null) continue;
         final left = at.difference(now);
-        // Already past its time but still here: look again in a second.
-        if (left <= Duration.zero) {
-          if (wait > const Duration(seconds: 1)) wait = const Duration(seconds: 1);
-          continue;
-        }
-        if (left < wait) wait = left;
+        final wait = left <= Duration.zero ? const Duration(seconds: 1) : left;
+        if (shortest == null || wait < shortest) shortest = wait;
       }
     }
-    _expiryTimer = Timer(wait, () => unawaited(_sweepExpired()));
+    if (shortest == null) return;
+    const maxWait = Duration(seconds: 30);
+    _expiryTimer = Timer(shortest > maxWait ? maxWait : shortest, () => unawaited(_sweepExpired()));
   }
 
   /// Whether an incoming or archived message is already past its timer (then it is dropped).

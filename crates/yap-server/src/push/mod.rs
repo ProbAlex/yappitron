@@ -6,15 +6,16 @@
 //!
 //! What the push services learn: that a device got a ping and when. Web Push payloads are encrypted
 //! for the browser, so the push service sees only the ciphertext. FCM and APNs see the notification
-//! fields in clear: "New message", the chat id in `data`, and the sender's username only when that
-//! device's owner turned `show_sender` on.
+//! fields in clear: "New message" or "Incoming call", the chat id in `data`, and the sender's
+//! username only when that device's owner turned `show_sender` on.
 //!
 //! Logging: nothing in this module logs an endpoint, a token, a username or a conversation id.
 
+pub mod apns;
 pub mod fcm;
 pub mod webpush;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -34,7 +35,8 @@ use crate::error::ApiError;
 use crate::previews;
 use crate::secrets::Secrets;
 use crate::state::AppState;
-use fcm::{Fcm, Notice};
+use apns::{Apns, VoipPayload};
+use fcm::{Fcm, Notice, NoticeKind};
 use webpush::{Unreachable, Vapid};
 
 type ApiResult<T> = Result<T, ApiError>;
@@ -57,7 +59,8 @@ const VAPID_KEY: &str = "vapid_key_v1";
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Outcome {
     Delivered,
-    /// The subscription is dead (404/410 from Web Push, UNREGISTERED from FCM): delete it.
+    /// The subscription is dead (404/410 from Web Push, UNREGISTERED from FCM, 410/BadDeviceToken
+    /// from APNs): delete it.
     Gone,
     /// A server error or a network failure: try once more.
     Retry,
@@ -72,6 +75,8 @@ pub struct PushOptions {
     pub allow_http: bool,
     /// Native push through FCM; `None` leaves it off.
     pub fcm: Option<Fcm>,
+    /// Direct APNs HTTP/2 VoIP push for iOS CallKit; `None` leaves it off.
+    pub apns: Option<Apns>,
 }
 
 pub struct Push {
@@ -81,6 +86,7 @@ pub struct Push {
     allow_http: bool,
     client: reqwest::Client,
     fcm: Option<Arc<Fcm>>,
+    apns: Option<Arc<Apns>>,
     /// (conversation, call id) pairs already rung, with when.
     rings: Mutex<HashMap<(Uuid, Vec<u8>), Instant>>,
 }
@@ -97,6 +103,7 @@ impl Push {
                 Duration::from_secs(5),
             ),
             fcm: opts.fcm.map(Arc::new),
+            apns: opts.apns.map(Arc::new),
             rings: Mutex::new(HashMap::new()),
         }
     }
@@ -122,6 +129,15 @@ impl Push {
             }
         }
     }
+}
+
+/// Deterministic UUIDv5 for a `(conversation, call_id)` pair so incoming `call` and `call_cancel`
+/// pushes always agree on the exact same CallKit / Android Telecom UUID.
+pub fn call_uuid(conversation: Uuid, call_id: &str) -> Uuid {
+    let mut input = Vec::with_capacity(16 + call_id.len());
+    input.extend_from_slice(conversation.as_bytes());
+    input.extend_from_slice(call_id.as_bytes());
+    Uuid::new_v5(&Uuid::NAMESPACE_OID, &input)
 }
 
 /// The VAPID key pair: made on first start and kept sealed in `server_config`, like the OPAQUE
@@ -172,12 +188,13 @@ pub fn validate_endpoint(raw: &str, allow_http: bool) -> ApiResult<Url> {
 
 // ---------------------------------------------------------------- HTTP routes
 
-/// `GET /api/v1/push/config`: the public VAPID key for browsers, and whether FCM is on.
+/// `GET /api/v1/push/config`: the public VAPID key for browsers, and whether FCM / APNs VoIP are on.
 pub async fn config(State(st): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     auth::session(&st, &headers).await?;
     Ok(Json(json!({
         "web": { "vapid_public": st.push.vapid.public_b64() },
         "fcm": st.push.fcm.is_some(),
+        "apns_voip": st.push.apns.is_some(),
     })))
 }
 
@@ -271,6 +288,7 @@ pub async fn put_subscription(
         _ => return Err(ApiError::BadRequest("kind must be web or fcm")),
     };
 
+    let muted_json = muted.to_string();
     sqlx::query(
         "INSERT INTO push_subscriptions (device_id, account_id, kind, endpoint, p256dh, auth, show_sender, muted)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::jsonb)
@@ -286,9 +304,14 @@ pub async fn put_subscription(
     .bind(row.2)
     .bind(row.3)
     .bind(b.show_sender)
-    .bind(muted.to_string())
+    .bind(&muted_json)
     .execute(&st.db)
     .await?;
+    sqlx::query("UPDATE voip_subscriptions SET muted = $2::text::jsonb WHERE device_id = $1")
+        .bind(me.device)
+        .bind(&muted_json)
+        .execute(&st.db)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -306,12 +329,79 @@ pub async fn delete_subscription(
 }
 
 #[derive(Deserialize)]
+pub struct VoipSubscriptionBody {
+    token: String,
+    #[serde(default)]
+    sandbox: bool,
+    #[serde(default)]
+    show_sender: bool,
+}
+
+/// `PUT /api/v1/push/voip`: register or update this iOS device's PushKit VoIP token.
+pub async fn put_voip(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(b): Json<VoipSubscriptionBody>,
+) -> ApiResult<StatusCode> {
+    let me = chat::caller(&st, &headers).await?;
+    if !st.limiter.allow(
+        &format!("push-voip:{}", me.account),
+        60,
+        Duration::from_secs(60),
+    ) {
+        return Err(ApiError::TooManyRequests);
+    }
+    if st.push.apns.is_none() {
+        return Err(ApiError::BadRequest(
+            "apns voip push is not enabled on this server",
+        ));
+    }
+    let token = b.token.trim();
+    if token.is_empty()
+        || token.len() > MAX_TOKEN_LEN
+        || !token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(ApiError::BadRequest("invalid voip push token"));
+    }
+    sqlx::query(
+        "INSERT INTO voip_subscriptions (device_id, account_id, token, sandbox, show_sender, updated_at)
+         VALUES ($1, $2, $3, $4, $5, now())
+         ON CONFLICT (device_id) DO UPDATE SET
+             account_id = EXCLUDED.account_id,
+             token = EXCLUDED.token,
+             sandbox = EXCLUDED.sandbox,
+             show_sender = EXCLUDED.show_sender,
+             updated_at = now()",
+    )
+    .bind(me.device)
+    .bind(me.account)
+    .bind(token)
+    .bind(b.sandbox)
+    .bind(b.show_sender)
+    .execute(&st.db)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `DELETE /api/v1/push/voip`: remove this device's PushKit VoIP token.
+pub async fn delete_voip(State(st): State<AppState>, headers: HeaderMap) -> ApiResult<StatusCode> {
+    let me = chat::caller(&st, &headers).await?;
+    sqlx::query("DELETE FROM voip_subscriptions WHERE device_id = $1")
+        .bind(me.device)
+        .execute(&st.db)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
 pub struct MutedBody {
     muted: HashMap<String, i64>,
 }
 
-/// `PUT /api/v1/push/muted`: replace this device's muted chats. A device without a subscription
-/// is left alone; its next subscription PUT carries the mutes anyway.
+/// `PUT /api/v1/push/muted`: replace this device's muted chats on both standard push and VoIP
+/// subscriptions. A device with neither subscription is left alone.
 pub async fn put_muted(
     State(st): State<AppState>,
     headers: HeaderMap,
@@ -319,9 +409,15 @@ pub async fn put_muted(
 ) -> ApiResult<StatusCode> {
     let me = chat::caller(&st, &headers).await?;
     let muted = check_muted(&b.muted)?;
+    let muted_json = muted.to_string();
     sqlx::query("UPDATE push_subscriptions SET muted = $2::text::jsonb WHERE device_id = $1")
         .bind(me.device)
-        .bind(muted.to_string())
+        .bind(&muted_json)
+        .execute(&st.db)
+        .await?;
+    sqlx::query("UPDATE voip_subscriptions SET muted = $2::text::jsonb WHERE device_id = $1")
+        .bind(me.device)
+        .bind(&muted_json)
         .execute(&st.db)
         .await?;
     Ok(StatusCode::NO_CONTENT)
@@ -333,6 +429,7 @@ pub async fn put_muted(
 enum Kind {
     Message,
     Call,
+    CallCancel,
 }
 
 impl Kind {
@@ -340,8 +437,16 @@ impl Kind {
         match self {
             Kind::Message => "msg",
             Kind::Call => "call",
+            Kind::CallCancel => "call_cancel",
         }
     }
+}
+
+#[derive(Clone)]
+struct CallMeta {
+    call_id: String,
+    call_uuid: String,
+    video: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -351,6 +456,15 @@ struct Recipient {
     endpoint: String,
     p256dh: Option<Vec<u8>>,
     auth: Option<Vec<u8>>,
+    show_sender: bool,
+    muted: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct VoipRecipient {
+    device_id: Uuid,
+    token: String,
+    sandbox: bool,
     show_sender: bool,
     muted: String,
 }
@@ -374,41 +488,114 @@ fn is_muted(muted: &Value, conversation: Uuid) -> bool {
     }
 }
 
-/// After a `notify: true` message is stored: ping the other members' devices in the background.
+/// After a `notify: true` message is stored: ping the other members' devices (including pending
+/// message requests and group invites) in the background.
 pub fn spawn_message(st: &AppState, conversation: Uuid, sender: Uuid) {
     let st = st.clone();
-    tokio::spawn(async move { fan_out(&st, conversation, sender, Kind::Message).await });
+    tokio::spawn(async move {
+        fan_out_message(&st, conversation, sender, None).await;
+    });
 }
 
-/// After a call ring is accepted for the first time: ring the other members' devices.
-pub fn spawn_call(st: &AppState, conversation: Uuid, sender: Uuid) {
+/// After a new conversation or group invite is created: ping only the newly invited accounts'
+/// offline devices.
+pub fn spawn_invite(st: &AppState, conversation: Uuid, sender: Uuid, invitees: Vec<Uuid>) {
+    if invitees.is_empty() {
+        return;
+    }
     let st = st.clone();
-    tokio::spawn(async move { fan_out(&st, conversation, sender, Kind::Call).await });
+    tokio::spawn(async move {
+        fan_out_message(&st, conversation, sender, Some(&invitees)).await;
+    });
 }
 
-async fn fan_out(st: &AppState, conversation: Uuid, sender: Uuid, kind: Kind) {
-    let rows: Vec<Recipient> = match sqlx::query_as(
-        "SELECT ps.device_id, ps.kind, ps.endpoint, ps.p256dh, ps.auth, ps.show_sender, ps.muted::text AS muted
-         FROM push_subscriptions ps
-         JOIN devices d ON d.id = ps.device_id AND d.status = 'approved'
-         JOIN conversation_members m
-           ON m.conversation_id = $1 AND m.account_id = ps.account_id AND m.state = 'joined'
-         WHERE ps.account_id <> $2
-           AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.account_id = ps.account_id AND b.blocked_id = $2)",
-    )
-    .bind(conversation)
-    .bind(sender)
-    .fetch_all(&st.db)
-    .await
-    {
-        Ok(rows) => rows,
-        Err(_) => return,
-    };
+/// After a call ring is accepted for the first time: ring the other joined members' offline devices.
+pub fn spawn_call(st: &AppState, conversation: Uuid, sender: Uuid, call_id: String, video: bool) {
+    let st = st.clone();
+    tokio::spawn(async move {
+        let meta = CallMeta {
+            call_uuid: call_uuid(conversation, &call_id).to_string(),
+            call_id,
+            video,
+        };
+        fan_out_call(&st, conversation, sender, meta).await;
+    });
+}
+
+/// After a caller cancels a ringing call: notify other joined members' offline devices over
+/// regular FCM/APNs background push and Web Push (NEVER a second VoIP push).
+pub fn spawn_call_cancel(st: &AppState, conversation: Uuid, sender: Uuid, call_id: String) {
+    let st = st.clone();
+    tokio::spawn(async move {
+        let meta = CallMeta {
+            call_uuid: call_uuid(conversation, &call_id).to_string(),
+            call_id,
+            video: false,
+        };
+        fan_out_call_cancel(&st, conversation, sender, meta).await;
+    });
+}
+
+async fn load_sender_name(
+    st: &AppState,
+    sender: Uuid,
+    cache: &mut Option<String>,
+) -> Option<String> {
+    if cache.is_none() {
+        *cache = sqlx::query_scalar("SELECT username FROM accounts WHERE id = $1")
+            .bind(sender)
+            .fetch_optional(&st.db)
+            .await
+            .ok()
+            .flatten();
+    }
+    cache.clone()
+}
+
+async fn fan_out_message(
+    st: &AppState,
+    conversation: Uuid,
+    sender: Uuid,
+    only_accounts: Option<&[Uuid]>,
+) {
+    let rows: Vec<Recipient> = match only_accounts {
+        Some(accounts) => sqlx::query_as(
+            "SELECT ps.device_id, ps.kind, ps.endpoint, ps.p256dh, ps.auth, ps.show_sender, ps.muted::text AS muted
+             FROM push_subscriptions ps
+             JOIN devices d ON d.id = ps.device_id AND d.status = 'approved'
+             JOIN accounts a ON a.id = d.account_id AND a.suspended_at IS NULL
+             JOIN conversation_members m
+               ON m.conversation_id = $1 AND m.account_id = ps.account_id AND m.state = 'invited'
+             WHERE ps.account_id <> $2
+               AND ps.account_id = ANY($3)
+               AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.account_id = ps.account_id AND b.blocked_id = $2)",
+        )
+        .bind(conversation)
+        .bind(sender)
+        .bind(accounts)
+        .fetch_all(&st.db)
+        .await,
+        None => sqlx::query_as(
+            "SELECT ps.device_id, ps.kind, ps.endpoint, ps.p256dh, ps.auth, ps.show_sender, ps.muted::text AS muted
+             FROM push_subscriptions ps
+             JOIN devices d ON d.id = ps.device_id AND d.status = 'approved'
+             JOIN accounts a ON a.id = d.account_id AND a.suspended_at IS NULL
+             JOIN conversation_members m
+               ON m.conversation_id = $1 AND m.account_id = ps.account_id AND m.state IN ('joined', 'invited')
+             WHERE ps.account_id <> $2
+               AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.account_id = ps.account_id AND b.blocked_id = $2)",
+        )
+        .bind(conversation)
+        .bind(sender)
+        .fetch_all(&st.db)
+        .await,
+    }
+    .unwrap_or_default();
+
     if rows.is_empty() {
         return;
     }
 
-    // Only fetched when someone asked to see the sender's name.
     let mut name: Option<String> = None;
     for row in rows {
         if st.hub.is_online(row.device_id) {
@@ -419,34 +606,234 @@ async fn fan_out(st: &AppState, conversation: Uuid, sender: Uuid, kind: Kind) {
             continue;
         }
         if !st.limiter.allow(
-            &format!("push:{}:{}:{}", kind.tag(), row.device_id, conversation),
+            &format!(
+                "push:{}:{}:{}",
+                Kind::Message.tag(),
+                row.device_id,
+                conversation
+            ),
             1,
             RATE_WINDOW,
         ) {
             continue;
         }
-        let sender_name = if row.show_sender && kind == Kind::Message {
-            if name.is_none() {
-                name = sqlx::query_scalar("SELECT username FROM accounts WHERE id = $1")
-                    .bind(sender)
-                    .fetch_optional(&st.db)
-                    .await
-                    .ok()
-                    .flatten();
-            }
-            name.clone()
+        let sender_name = if row.show_sender {
+            load_sender_name(st, sender, &mut name).await
         } else {
             None
         };
         let job = Job {
             device: row.device_id,
             conversation,
-            kind,
+            kind: Kind::Message,
             sender_name,
+            call: None,
             endpoint: row.endpoint,
             p256dh: row.p256dh,
             auth: row.auth,
             show_sender: row.show_sender,
+            web: row.kind == "web",
+        };
+        let push = st.push.clone();
+        let db = st.db.clone();
+        tokio::spawn(async move { deliver(&push, &db, job).await });
+    }
+}
+
+async fn fan_out_call(st: &AppState, conversation: Uuid, sender: Uuid, meta: CallMeta) {
+    let mut name: Option<String> = None;
+    let mut voip_devices: HashSet<Uuid> = HashSet::new();
+
+    // 1. Direct APNs VoIP pushes for iOS devices that registered a PushKit token.
+    if let Some(apns) = st.push.apns.clone() {
+        let voip_rows: Vec<VoipRecipient> = sqlx::query_as(
+            "SELECT vs.device_id, vs.token, vs.sandbox, vs.show_sender,
+                    (COALESCE(vs.muted, '{}'::jsonb) || COALESCE(ps.muted, '{}'::jsonb))::text AS muted
+             FROM voip_subscriptions vs
+             JOIN devices d ON d.id = vs.device_id AND d.status = 'approved'
+             JOIN accounts a ON a.id = d.account_id AND a.suspended_at IS NULL
+             JOIN conversation_members m
+               ON m.conversation_id = $1 AND m.account_id = vs.account_id AND m.state = 'joined'
+             LEFT JOIN push_subscriptions ps ON ps.device_id = vs.device_id
+             WHERE vs.account_id <> $2
+               AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.account_id = vs.account_id AND b.blocked_id = $2)",
+        )
+        .bind(conversation)
+        .bind(sender)
+        .fetch_all(&st.db)
+        .await
+        .unwrap_or_default();
+
+        for row in voip_rows {
+            if st.hub.is_online(row.device_id) {
+                continue;
+            }
+            let muted: Value = serde_json::from_str(&row.muted).unwrap_or(Value::Null);
+            if is_muted(&muted, conversation) {
+                continue;
+            }
+            if !st.limiter.allow(
+                &format!(
+                    "push:{}:{}:{}",
+                    Kind::Call.tag(),
+                    row.device_id,
+                    conversation
+                ),
+                1,
+                RATE_WINDOW,
+            ) {
+                continue;
+            }
+            let caller = if row.show_sender {
+                load_sender_name(st, sender, &mut name)
+                    .await
+                    .unwrap_or_else(|| "Yappitron".to_string())
+            } else {
+                "Yappitron".to_string()
+            };
+            voip_devices.insert(row.device_id);
+            let apns = apns.clone();
+            let db = st.db.clone();
+            let conv_str = conversation.to_string();
+            let meta = meta.clone();
+            tokio::spawn(async move {
+                let outcome = apns
+                    .send_voip(
+                        &row.token,
+                        row.sandbox,
+                        &VoipPayload {
+                            conversation: &conv_str,
+                            call_id: &meta.call_id,
+                            call_uuid: &meta.call_uuid,
+                            caller: &caller,
+                            video: meta.video,
+                        },
+                    )
+                    .await;
+                if outcome == Outcome::Gone {
+                    let _ = sqlx::query(
+                        "DELETE FROM voip_subscriptions WHERE device_id = $1 AND token = $2",
+                    )
+                    .bind(row.device_id)
+                    .bind(&row.token)
+                    .execute(&db)
+                    .await;
+                }
+            });
+        }
+    }
+
+    // 2. Regular FCM (Android data-only, or iOS alert fallback when no VoIP push was sent) + Web Push.
+    let rows: Vec<Recipient> = sqlx::query_as(
+        "SELECT ps.device_id, ps.kind, ps.endpoint, ps.p256dh, ps.auth, ps.show_sender, ps.muted::text AS muted
+         FROM push_subscriptions ps
+         JOIN devices d ON d.id = ps.device_id AND d.status = 'approved'
+         JOIN accounts a ON a.id = d.account_id AND a.suspended_at IS NULL
+         JOIN conversation_members m
+           ON m.conversation_id = $1 AND m.account_id = ps.account_id AND m.state = 'joined'
+         WHERE ps.account_id <> $2
+           AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.account_id = ps.account_id AND b.blocked_id = $2)",
+    )
+    .bind(conversation)
+    .bind(sender)
+    .fetch_all(&st.db)
+    .await
+    .unwrap_or_default();
+
+    for row in rows {
+        // Avoid sending a duplicate FCM alert to an iOS device that already received a VoIP push.
+        if voip_devices.contains(&row.device_id) {
+            continue;
+        }
+        if st.hub.is_online(row.device_id) {
+            continue;
+        }
+        let muted: Value = serde_json::from_str(&row.muted).unwrap_or(Value::Null);
+        if is_muted(&muted, conversation) {
+            continue;
+        }
+        if !st.limiter.allow(
+            &format!(
+                "push:{}:{}:{}",
+                Kind::Call.tag(),
+                row.device_id,
+                conversation
+            ),
+            1,
+            RATE_WINDOW,
+        ) {
+            continue;
+        }
+        let sender_name = if row.show_sender {
+            load_sender_name(st, sender, &mut name).await
+        } else {
+            None
+        };
+        let job = Job {
+            device: row.device_id,
+            conversation,
+            kind: Kind::Call,
+            sender_name,
+            call: Some(meta.clone()),
+            endpoint: row.endpoint,
+            p256dh: row.p256dh,
+            auth: row.auth,
+            show_sender: row.show_sender,
+            web: row.kind == "web",
+        };
+        let push = st.push.clone();
+        let db = st.db.clone();
+        tokio::spawn(async move { deliver(&push, &db, job).await });
+    }
+}
+
+async fn fan_out_call_cancel(st: &AppState, conversation: Uuid, sender: Uuid, meta: CallMeta) {
+    let rows: Vec<Recipient> = sqlx::query_as(
+        "SELECT ps.device_id, ps.kind, ps.endpoint, ps.p256dh, ps.auth, ps.show_sender, ps.muted::text AS muted
+         FROM push_subscriptions ps
+         JOIN devices d ON d.id = ps.device_id AND d.status = 'approved'
+         JOIN accounts a ON a.id = d.account_id AND a.suspended_at IS NULL
+         JOIN conversation_members m
+           ON m.conversation_id = $1 AND m.account_id = ps.account_id AND m.state = 'joined'
+         WHERE ps.account_id <> $2
+           AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.account_id = ps.account_id AND b.blocked_id = $2)",
+    )
+    .bind(conversation)
+    .bind(sender)
+    .fetch_all(&st.db)
+    .await
+    .unwrap_or_default();
+
+    for row in rows {
+        if st.hub.is_online(row.device_id) {
+            continue;
+        }
+        let muted: Value = serde_json::from_str(&row.muted).unwrap_or(Value::Null);
+        if is_muted(&muted, conversation) {
+            continue;
+        }
+        if !st.limiter.allow(
+            &format!(
+                "push:{}:{}:{}",
+                Kind::CallCancel.tag(),
+                row.device_id,
+                conversation
+            ),
+            1,
+            RATE_WINDOW,
+        ) {
+            continue;
+        }
+        let job = Job {
+            device: row.device_id,
+            conversation,
+            kind: Kind::CallCancel,
+            sender_name: None,
+            call: Some(meta.clone()),
+            endpoint: row.endpoint,
+            p256dh: row.p256dh,
+            auth: row.auth,
+            show_sender: false,
             web: row.kind == "web",
         };
         let push = st.push.clone();
@@ -460,6 +847,7 @@ struct Job {
     conversation: Uuid,
     kind: Kind,
     sender_name: Option<String>,
+    call: Option<CallMeta>,
     endpoint: String,
     p256dh: Option<Vec<u8>>,
     auth: Option<Vec<u8>>,
@@ -474,11 +862,14 @@ async fn deliver(push: &Push, db: &PgPool, job: Job) {
         send_fcm(push, &job).await
     };
     if outcome == Outcome::Gone {
-        // The push service says this subscription is dead. Nothing about it is logged.
-        let _ = sqlx::query("DELETE FROM push_subscriptions WHERE device_id = $1")
-            .bind(job.device)
-            .execute(db)
-            .await;
+        // The push service says this subscription is dead. Match the exact endpoint/token so a
+        // concurrently rotated subscription is never deleted. Nothing about it is logged.
+        let _ =
+            sqlx::query("DELETE FROM push_subscriptions WHERE device_id = $1 AND endpoint = $2")
+                .bind(job.device)
+                .bind(&job.endpoint)
+                .execute(db)
+                .await;
     }
 }
 
@@ -492,17 +883,24 @@ async fn send_web(push: &Push, job: &Job) -> Outcome {
     // The payload is the only thing the browser's push service sees, and it is encrypted.
     let mut payload = json!({ "t": job.kind.tag(), "c": job.conversation.to_string() });
     if let (true, Some(name)) = (
-        job.show_sender && job.kind == Kind::Message,
+        job.show_sender && matches!(job.kind, Kind::Message | Kind::Call),
         &job.sender_name,
     ) {
         payload["f"] = json!(name);
+    }
+    if let Some(meta) = &job.call {
+        payload["call_id"] = json!(meta.call_id);
+        payload["uuid"] = json!(meta.call_uuid);
+        if job.kind == Kind::Call {
+            payload["video"] = json!(meta.video);
+        }
     }
     let Ok(body) = webpush::encrypt(payload.to_string().as_bytes(), p256dh, auth) else {
         return Outcome::Failed;
     };
     let topic = topic_for(job.conversation);
-    let call = job.kind == Kind::Call;
-    let ttl = if call {
+    let urgent = matches!(job.kind, Kind::Call | Kind::CallCancel);
+    let ttl = if urgent {
         CALL_TTL_SECS
     } else {
         MESSAGE_TTL_SECS
@@ -515,7 +913,7 @@ async fn send_web(push: &Push, job: &Job) -> Outcome {
             &authorization,
             body.clone(),
             ttl,
-            call,
+            urgent,
             &topic,
         )
         .await;
@@ -540,17 +938,25 @@ async fn send_fcm(push: &Push, job: &Job) -> Outcome {
         return Outcome::Failed;
     };
     let conversation = job.conversation.to_string();
-    let call = job.kind == Kind::Call;
     let title = match (&job.sender_name, job.show_sender) {
         (Some(name), true) => name.as_str(),
         _ => "Yappitron",
     };
+    let (notice_kind, body) = match job.kind {
+        Kind::Message => (NoticeKind::Message, "New message"),
+        Kind::Call => (NoticeKind::Call, "Incoming call"),
+        Kind::CallCancel => (NoticeKind::CallCancel, ""),
+    };
     let notice = Notice {
+        kind: notice_kind,
         title,
-        body: if call { "Incoming call" } else { "New message" },
+        body,
         conversation: &conversation,
-        kind: job.kind.tag(),
-        call,
+        call_id: job.call.as_ref().map(|m| m.call_id.as_str()),
+        call_uuid: job.call.as_ref().map(|m| m.call_uuid.as_str()),
+        caller: (job.kind == Kind::Call).then_some(title),
+        video: job.call.as_ref().is_some_and(|m| m.video),
+        now_secs: now_secs(),
     };
     let mut outcome = Outcome::Failed;
     for _ in 0..2 {
@@ -636,5 +1042,17 @@ mod tests {
         assert!(push.first_ring(conv, b"call-1"));
         assert!(!push.first_ring(conv, b"call-1"));
         assert!(push.first_ring(conv, b"call-2"));
+    }
+
+    #[test]
+    fn call_uuid_is_deterministic_per_conversation_and_call_id() {
+        let conv1 = Uuid::new_v4();
+        let conv2 = Uuid::new_v4();
+        let a = call_uuid(conv1, "call-abc");
+        let b = call_uuid(conv1, "call-abc");
+        assert_eq!(a, b);
+        assert_eq!(a.get_version_num(), 5);
+        assert_ne!(a, call_uuid(conv1, "call-xyz"));
+        assert_ne!(a, call_uuid(conv2, "call-abc"));
     }
 }

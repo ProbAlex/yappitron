@@ -28,6 +28,7 @@ class RowEntrance extends StatefulWidget {
 class _RowEntranceState extends State<RowEntrance>
     with SingleTickerProviderStateMixin {
   AnimationController? _controller;
+  CurvedAnimation? _curve;
   bool _started = false;
 
   @override
@@ -40,6 +41,7 @@ class _RowEntranceState extends State<RowEntrance>
       vsync: this,
       duration: RowEntrance.duration,
     );
+    _curve = CurvedAnimation(parent: controller, curve: YapMotion.enter);
     final delay = RowEntrance.step * (widget.index < 8 ? widget.index : 8);
     Future<void>.delayed(delay, () {
       if (mounted && _controller == controller) controller.forward();
@@ -48,15 +50,15 @@ class _RowEntranceState extends State<RowEntrance>
 
   @override
   void dispose() {
+    _curve?.dispose();
     _controller?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final controller = _controller;
-    if (controller == null) return widget.child;
-    final curve = CurvedAnimation(parent: controller, curve: YapMotion.enter);
+    final curve = _curve;
+    if (curve == null) return widget.child;
     return AnimatedBuilder(
       animation: curve,
       builder: (context, child) => Opacity(

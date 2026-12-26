@@ -202,22 +202,31 @@ Future<void> showYapActionMenu(
 }
 
 /// Wraps a [child] so that a long-press (phones), a right-click (desktop) or the Menu key or
-/// Shift+F10 (keyboard) opens [entries]. Screen readers get the same actions as custom semantics
-/// actions. [showMoreButton] adds a "..." button beside the child, shown on hover.
+/// Shift+F10 (keyboard) opens [entries] (or lazily built [entriesBuilder]). Screen readers get the
+/// same actions as custom semantics actions. [showMoreButton] adds a "..." button beside the child,
+/// shown on hover.
 class YapMenuTarget extends StatefulWidget {
   const YapMenuTarget({
     super.key,
     required this.child,
-    required this.entries,
+    this.entries,
+    this.entriesBuilder,
     this.lifted,
     this.showMoreButton = false,
     this.moreLabel,
-  });
+  }) : assert(
+         entries != null || entriesBuilder != null,
+         'Give entries or entriesBuilder.',
+       );
 
   final Widget child;
 
   /// The menu's entries, read when the menu opens.
-  final List<YapMenuEntry> entries;
+  final List<YapMenuEntry>? entries;
+
+  /// Optional lazy builder for the menu's entries, evaluated only when opening the menu or when
+  /// assistive semantics are active.
+  final List<YapMenuEntry> Function()? entriesBuilder;
 
   /// What is shown lifted over the backdrop. Defaults to [child].
   final Widget? lifted;
@@ -233,15 +242,47 @@ class YapMenuTarget extends StatefulWidget {
 class _YapMenuTargetState extends State<YapMenuTarget> {
   /// Targets hovered at the same time: the browser's own menu stays off until the last one is left.
   static int _browserMenuHolds = 0;
+  static bool _browserMenuDisabled = false;
+  static Timer? _browserMenuEnableTimer;
 
   bool _hovered = false;
   bool _moreFocused = false;
   bool _holdsBrowserMenu = false;
+  final ValueNotifier<bool> _moreVisible = ValueNotifier<bool>(false);
+
+  @override
+  void initState() {
+    super.initState();
+    SemanticsBinding.instance.addSemanticsEnabledListener(_onSemanticsChanged);
+  }
+
+  @override
+  void didUpdateWidget(YapMenuTarget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.showMoreButton != widget.showMoreButton) {
+      if (!widget.showMoreButton) {
+        _moreFocused = false;
+        _moreVisible.value = false;
+      } else {
+        _moreVisible.value = _hovered || _moreFocused;
+      }
+    }
+  }
+
+  void _onSemanticsChanged() {
+    if (mounted) setState(() {});
+  }
 
   void _holdBrowserMenu() {
     if (!kIsWeb || _holdsBrowserMenu) return;
     _holdsBrowserMenu = true;
-    if (_browserMenuHolds++ == 0) BrowserContextMenu.disableContextMenu();
+    _browserMenuHolds++;
+    _browserMenuEnableTimer?.cancel();
+    _browserMenuEnableTimer = null;
+    if (!_browserMenuDisabled) {
+      _browserMenuDisabled = true;
+      BrowserContextMenu.disableContextMenu();
+    }
   }
 
   void _releaseBrowserMenu() {
@@ -249,20 +290,32 @@ class _YapMenuTargetState extends State<YapMenuTarget> {
     _holdsBrowserMenu = false;
     if (--_browserMenuHolds <= 0) {
       _browserMenuHolds = 0;
-      BrowserContextMenu.enableContextMenu();
+      _browserMenuEnableTimer?.cancel();
+      _browserMenuEnableTimer = Timer(const Duration(milliseconds: 150), () {
+        _browserMenuEnableTimer = null;
+        if (_browserMenuHolds == 0 && _browserMenuDisabled) {
+          _browserMenuDisabled = false;
+          BrowserContextMenu.enableContextMenu();
+        }
+      });
     }
   }
 
   @override
   void dispose() {
+    SemanticsBinding.instance.removeSemanticsEnabledListener(_onSemanticsChanged);
+    _moreVisible.dispose();
     // A target that goes away while the pointer is on it gets no exit event: give the browser its menu back.
     _releaseBrowserMenu();
     super.dispose();
   }
 
-  /// The rows a screen reader can use without a long-press.
-  List<YapMenuAction> get _actions => [
-    for (final e in _flatten(widget.entries))
+  List<YapMenuEntry> _resolveEntries() =>
+      widget.entries ?? widget.entriesBuilder!();
+
+  /// The enabled actions from [entries].
+  List<YapMenuAction> _enabledActions(List<YapMenuEntry> entries) => [
+    for (final e in _flatten(entries))
       if (e.enabled) e,
   ];
 
@@ -272,10 +325,11 @@ class _YapMenuTargetState extends State<YapMenuTarget> {
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return;
     final rect = box.localToGlobal(Offset.zero) & box.size;
-    if (_actions.isEmpty) return;
+    final entries = _resolveEntries();
+    if (_enabledActions(entries).isEmpty) return;
     await showYapActionMenu(
       context,
-      entries: widget.entries,
+      entries: entries,
       anchor: position == null ? rect : null,
       position: position,
       lifted: lift ? (widget.lifted ?? widget.child) : null,
@@ -295,15 +349,23 @@ class _YapMenuTargetState extends State<YapMenuTarget> {
 
   @override
   Widget build(BuildContext context) {
-    final actions = _actions;
+    final semanticsOn = SemanticsBinding.instance.semanticsEnabled;
+    final List<YapMenuAction>? eagerActions =
+        widget.entries != null ? _enabledActions(widget.entries!) : null;
+    final List<YapMenuAction>? semanticsActions = eagerActions ??
+        (semanticsOn ? _enabledActions(_resolveEntries()) : null);
+    final bool hasMoreAction = eagerActions?.isNotEmpty ?? true;
     final swipeTeam = YapSwipeGestureScope.maybeTeamOf(context);
     Widget body = widget.child;
 
     body = Semantics(
       container: true,
-      customSemanticsActions: <CustomSemanticsAction, VoidCallback>{
-        for (final a in actions) CustomSemanticsAction(label: a.semanticsLabel ?? a.label): a.onTap,
-      },
+      customSemanticsActions: semanticsActions == null
+          ? null
+          : <CustomSemanticsAction, VoidCallback>{
+              for (final a in semanticsActions)
+                CustomSemanticsAction(label: a.semanticsLabel ?? a.label): a.onTap,
+            },
       child: body,
     );
 
@@ -328,7 +390,7 @@ class _YapMenuTargetState extends State<YapMenuTarget> {
     body = Listener(
       onPointerDown: (event) {
         final secondary = event.kind == PointerDeviceKind.mouse && (event.buttons & kSecondaryMouseButton) != 0;
-        if (secondary && actions.isNotEmpty) _open(position: event.position);
+        if (secondary) _open(position: event.position);
       },
       child: body,
     );
@@ -337,23 +399,27 @@ class _YapMenuTargetState extends State<YapMenuTarget> {
 
     if (widget.showMoreButton) {
       final c = context.yap;
-      final visible = _hovered || _moreFocused;
+      final button = Focus(
+        onFocusChange: (f) {
+          _moreFocused = f;
+          _moreVisible.value = _hovered || _moreFocused;
+        },
+        child: IconButton(
+          tooltip: widget.moreLabel ?? MenuStrings.moreActions,
+          icon: Icon(Icons.more_horiz, color: c.textMuted),
+          onPressed: hasMoreAction ? () => _open() : null,
+        ),
+      );
       body = Row(
         children: [
           Expanded(child: body),
-          AnimatedOpacity(
-            opacity: visible ? 1 : 0,
-            duration: YapMotion.duration(context, YapMotion.fast),
-            child: IgnorePointer(
-              ignoring: !visible,
-              child: Focus(
-                onFocusChange: (f) => setState(() => _moreFocused = f),
-                child: IconButton(
-                  tooltip: widget.moreLabel ?? MenuStrings.moreActions,
-                  icon: Icon(Icons.more_horiz, color: c.textMuted),
-                  onPressed: actions.isEmpty ? null : () => _open(),
-                ),
-              ),
+          ValueListenableBuilder<bool>(
+            valueListenable: _moreVisible,
+            child: button,
+            builder: (context, visible, child) => AnimatedOpacity(
+              opacity: visible ? 1 : 0,
+              duration: YapMotion.duration(context, YapMotion.fast),
+              child: IgnorePointer(ignoring: !visible, child: child),
             ),
           ),
         ],
@@ -362,12 +428,14 @@ class _YapMenuTargetState extends State<YapMenuTarget> {
 
     return MouseRegion(
       onEnter: (_) {
-        setState(() => _hovered = true);
+        _hovered = true;
+        if (widget.showMoreButton) _moreVisible.value = true;
         // On the web the browser's own menu would open on top of ours.
         _holdBrowserMenu();
       },
       onExit: (_) {
-        setState(() => _hovered = false);
+        _hovered = false;
+        if (widget.showMoreButton) _moreVisible.value = _moreFocused;
         _releaseBrowserMenu();
       },
       child: body,
@@ -524,9 +592,15 @@ class _MenuOverlay extends StatelessWidget {
     final blur = lift && GlassBar.blurAllowed(context);
 
     final panel = _MenuPanel(entries: entries, onDismiss: onDismiss, onChoose: onChoose);
+    final origin = _originAlignment(screen, insets, width);
     final menuLayer = CustomSingleChildLayout(
       delegate: _MenuLayout(anchor: anchor, position: position, insets: insets, width: width),
-      child: _Entrance(animation: animation, reduced: reduced, child: panel),
+      child: _Entrance(
+        animation: animation,
+        reduced: reduced,
+        alignment: origin,
+        child: panel,
+      ),
     );
 
     return BlockSemantics(
@@ -586,6 +660,31 @@ class _MenuOverlay extends StatelessWidget {
       ),
     );
   }
+
+  Alignment _originAlignment(Size screen, EdgeInsets insets, double width) {
+    final minX = insets.left + _edge;
+    final maxX = math.max(minX, screen.width - insets.right - _edge - width);
+    final a = anchor;
+    if (a != null) {
+      final menuLeft = math.min(math.max(a.center.dx - width / 2, minX), maxX);
+      final relX = width > 0
+          ? (((a.center.dx - menuLeft) / width) * 2 - 1).clamp(-1.0, 1.0)
+          : 0.0;
+      final roomBelow = screen.height - insets.bottom - (a.bottom + _gap);
+      final roomAbove = a.top - _gap - insets.top;
+      final opensBelow = roomBelow >= 240 || roomBelow >= roomAbove;
+      return Alignment(relX, opensBelow ? -1.0 : 1.0);
+    }
+    final p = position!;
+    final menuLeft = math.min(math.max(p.dx, minX), maxX);
+    final relX = width > 0
+        ? (((p.dx - menuLeft) / width) * 2 - 1).clamp(-1.0, 1.0)
+        : -1.0;
+    final roomBelow = screen.height - insets.bottom - p.dy;
+    final roomAbove = p.dy - insets.top;
+    final opensBelow = roomBelow >= 240 || roomBelow >= roomAbove;
+    return Alignment(relX, opensBelow ? -1.0 : 1.0);
+  }
 }
 
 /// The dim (and, when allowed, static blur) behind a lifted target. A compact menu has none.
@@ -613,22 +712,69 @@ class _Backdrop extends StatelessWidget {
   }
 }
 
-/// Spring scale-in of the menu from its centre, and a plain fade under reduce-motion.
-class _Entrance extends StatelessWidget {
-  const _Entrance({required this.animation, required this.reduced, required this.child});
+/// Origin-aware subtle scale-and-fade entrance of the menu, and a plain fade under reduce-motion.
+class _Entrance extends StatefulWidget {
+  const _Entrance({
+    required this.animation,
+    required this.reduced,
+    required this.alignment,
+    required this.child,
+  });
+
   final Animation<double> animation;
   final bool reduced;
+  final Alignment alignment;
   final Widget child;
 
   @override
+  State<_Entrance> createState() => _EntranceState();
+}
+
+class _EntranceState extends State<_Entrance> {
+  static final Animatable<double> _scaleTween = Tween<double>(
+    begin: 0.94,
+    end: 1.0,
+  );
+
+  late CurvedAnimation _curve;
+  late Animation<double> _scale;
+
+  void _bind() {
+    _curve = CurvedAnimation(parent: widget.animation, curve: YapMotion.enter);
+    _scale = _scaleTween.animate(_curve);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _bind();
+  }
+
+  @override
+  void didUpdateWidget(_Entrance oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animation != widget.animation) {
+      _curve.dispose();
+      _bind();
+    }
+  }
+
+  @override
+  void dispose() {
+    _curve.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final fade = FadeTransition(opacity: animation, child: child);
-    if (reduced) return fade;
+    final fade = FadeTransition(opacity: widget.animation, child: widget.child);
+    if (widget.reduced) return fade;
     return FadeTransition(
-      opacity: animation,
+      opacity: widget.animation,
       child: ScaleTransition(
-        scale: CurvedAnimation(parent: animation, curve: Curves.easeOutBack),
-        child: child,
+        scale: _scale,
+        alignment: widget.alignment,
+        child: widget.child,
       ),
     );
   }
@@ -693,8 +839,8 @@ class _MenuPanel extends StatefulWidget {
 }
 
 class _MenuPanelState extends State<_MenuPanel> {
-  /// The submenu on screen, and its title. Null: the top list.
-  YapMenuSubmenu? _submenu;
+  /// Stack of open submenus. Empty: the top list.
+  final List<YapMenuSubmenu> _submenuStack = [];
   final ScrollController _scroll = ScrollController();
 
   // Raw pointer tracking for the distance-based swipe dismissal, so it also sees moves when the
@@ -724,7 +870,8 @@ class _MenuPanelState extends State<_MenuPanel> {
     super.dispose();
   }
 
-  List<YapMenuEntry> get _shown => _submenu?.entries ?? widget.entries;
+  List<YapMenuEntry> get _shown =>
+      _submenuStack.isEmpty ? widget.entries : _submenuStack.last.entries;
 
   void _onPointerDown(PointerDownEvent event) {
     if (_pointer != null) return;
@@ -781,16 +928,19 @@ class _MenuPanelState extends State<_MenuPanel> {
     final c = context.yap;
     final shown = _shown;
     var firstAction = true;
+    final inSubmenu = _submenuStack.isNotEmpty;
     final rows = <Widget>[
-      if (_submenu != null)
+      if (inSubmenu)
         _Row(
           label: MenuStrings.back,
           icon: Icons.chevron_left,
-          onTap: () => setState(() => _submenu = null),
+          onTap: () => setState(() {
+            if (_submenuStack.isNotEmpty) _submenuStack.removeLast();
+          }),
           autofocus: true,
         ),
     ];
-    if (_submenu != null) firstAction = false;
+    if (inSubmenu) firstAction = false;
     for (final e in shown) {
       switch (e) {
         case YapMenuAction():
@@ -813,7 +963,7 @@ class _MenuPanelState extends State<_MenuPanel> {
               icon: e.icon,
               trailingIcon: Icons.chevron_right,
               autofocus: firstAction,
-              onTap: () => setState(() => _submenu = e),
+              onTap: () => setState(() => _submenuStack.add(e)),
             ),
           );
           firstAction = false;

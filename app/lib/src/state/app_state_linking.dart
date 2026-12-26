@@ -193,20 +193,30 @@ extension YapAppLinking on YapApp {
         throw ApiException(0, "The new device's keys changed while approving it. Nothing was approved; start again.");
       }
       final staged = core.convAddMembersStaged(_device!, gid, [keyPackage]);
+      var confirmed = false;
       try {
         final seq = await api.addDevices(c.id,
             commit: staged.commit, welcome: staged.welcome, recipients: [p.link.id], baseSeq: c.lastSeq);
         core.convCommitConfirm(_device!, gid);
+        confirmed = true;
         c.sentSeqs.add(seq); // our own commit: never decrypted again
         _advanceOwn(c);
         await _saveDevice();
         await _saveConvs();
+        if (calls.session != null) callsOnStateChanged();
         return;
       } on ApiException catch (e) {
-        core.convCommitDiscard(_device!, gid);
         if (e.status == 409 && e.message.contains('already')) return;
         if (e.status == 409 && e.message.contains('changed')) continue;
         rethrow;
+      } finally {
+        if (!confirmed && _device != null) {
+          try {
+            core.convCommitDiscard(_device!, gid);
+          } on CoreException {
+            // Already discarded or group no longer present.
+          }
+        }
       }
     }
     throw ApiException(409, 'The chat with ${c.peer} kept changing. Try approving again.');
@@ -230,12 +240,14 @@ extension YapAppLinking on YapApp {
   /// This device was removed: delete its local data and sign out.
   Future<void> _handleRevoked() async {
     final name = username;
+    await pushOnSignOut();
     await _teardownSession();
     if (name != null) await _wipeLocal(name);
+    await device.setActiveUser(null);
     notice = 'This device was removed from your account.';
     api.token = null;
     username = null;
     phase = Phase.signedOut;
-    notifyListeners();
+    _notifyStateChange();
   }
 }

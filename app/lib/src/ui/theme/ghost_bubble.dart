@@ -169,7 +169,7 @@ class _GhostBubbleState extends State<GhostBubble>
   static double _letterAlpha(double v, int i) {
     final start = (i * 0.06).clamp(0.0, 0.5);
     final t = ((v - start) / 0.5).clamp(0.0, 1.0);
-    return Curves.easeIn.transform(t);
+    return YapMotion.enter.transform(t);
   }
 }
 
@@ -190,10 +190,24 @@ class _CaretState extends State<_Caret> with SingleTickerProviderStateMixin {
     vsync: this,
     duration: YapMotion.breath,
   );
+  late final Animation<double> _opacity = Tween<double>(
+    begin: 0.35,
+    end: 1.0,
+  ).animate(_blink);
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(_Caret oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _sync();
+  }
+
+  void _sync() {
     if (widget.still || YapMotion.reduced(context)) {
       _blink.stop();
       _blink.value = 1;
@@ -210,21 +224,27 @@ class _CaretState extends State<_Caret> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _blink,
-      builder: (context, _) => Container(
-        width: 2,
-        height: 18,
-        margin: const EdgeInsets.only(left: 2),
-        decoration: BoxDecoration(
-          color: widget.color.withValues(alpha: 0.35 + 0.65 * _blink.value),
-          borderRadius: BorderRadius.circular(1),
-          boxShadow: [
-            BoxShadow(
-              color: widget.color.withValues(alpha: 0.5 * _blink.value),
-              blurRadius: 6,
+    // Keep the blurred glow rasterized inside a static RepaintBoundary so blinking drives only
+    // a composited OpacityLayer without re-running Gaussian blur every frame.
+    return RepaintBoundary(
+      child: FadeTransition(
+        opacity: _opacity,
+        child: RepaintBoundary(
+          child: Container(
+            width: 2,
+            height: 18,
+            margin: const EdgeInsets.only(left: 2),
+            decoration: BoxDecoration(
+              color: widget.color,
+              borderRadius: BorderRadius.circular(1),
+              boxShadow: [
+                BoxShadow(
+                  color: widget.color.withValues(alpha: 0.5),
+                  blurRadius: 6,
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -239,11 +259,16 @@ class GhostDots extends StatefulWidget {
     this.mine = false,
     this.position = BubblePosition.single,
     this.semanticsLabel,
+    this.glow = true,
   });
 
   final bool mine;
   final BubblePosition position;
   final String? semanticsLabel;
+
+  /// Whether to wrap the indicator in a breathing [LiveGlow]. Pass false when an adjacent element
+  /// (such as a live avatar in a chat list row) already glows.
+  final bool glow;
 
   @override
   State<GhostDots> createState() => _GhostDotsState();
@@ -276,9 +301,49 @@ class _GhostDotsState extends State<GhostDots>
   @override
   Widget build(BuildContext context) {
     final c = context.yap;
+    final reduced = YapMotion.reduced(context);
     final radius = BubbleCluster.radii(
       mine: widget.mine,
       position: widget.position,
+    );
+    final dotChild = RepaintBoundary(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: c.glow,
+          boxShadow: [
+            BoxShadow(
+              color: c.glow.withValues(alpha: 0.45),
+              blurRadius: 6,
+            ),
+          ],
+        ),
+        child: const SizedBox(width: 8, height: 8),
+      ),
+    );
+    final pill = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: c.accent.withValues(alpha: 0.10),
+        borderRadius: radius,
+        border: Border.all(color: c.accent.withValues(alpha: 0.32)),
+      ),
+      child: RepaintBoundary(
+        child: AnimatedBuilder(
+          animation: _wave,
+          child: dotChild,
+          builder: (context, dot) => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < 3; i++)
+                Padding(
+                  padding: EdgeInsets.only(right: i == 2 ? 0 : 5),
+                  child: _Dot(level: _level(i, reduced), child: dot!),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
     // See GhostBubble: the empty child gives the label an aria-label on the web.
     return Semantics(
@@ -291,33 +356,15 @@ class _GhostDotsState extends State<GhostDots>
         child: ExcludeSemantics(
           child: Align(
             alignment: widget.mine ? Alignment.centerRight : Alignment.centerLeft,
-            child: LiveGlow(
-              active: true,
-              circle: false,
-              borderRadius: radius,
-              spread: 10,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                decoration: BoxDecoration(
-                  color: c.accent.withValues(alpha: 0.10),
-                  borderRadius: radius,
-                  border: Border.all(color: c.accent.withValues(alpha: 0.32)),
-                ),
-                child: AnimatedBuilder(
-                  animation: _wave,
-                  builder: (context, _) => Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (var i = 0; i < 3; i++)
-                        Padding(
-                          padding: EdgeInsets.only(right: i == 2 ? 0 : 5),
-                          child: _Dot(color: c.glow, level: _level(i)),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+            child: widget.glow
+                ? LiveGlow(
+                    active: true,
+                    circle: false,
+                    borderRadius: radius,
+                    spread: 10,
+                    child: pill,
+                  )
+                : pill,
           ),
         ),
       ),
@@ -325,8 +372,8 @@ class _GhostDotsState extends State<GhostDots>
   }
 
   /// 0 to 1: how far up and bright dot [i] is at this point in the wave.
-  double _level(int i) {
-    if (YapMotion.reduced(context)) return 0.5;
+  double _level(int i, bool reduced) {
+    if (reduced) return 0.5;
     final phase = (_wave.value - i * 0.18) % 1.0;
     final p = phase < 0 ? phase + 1 : phase;
     return p < 0.5 ? p * 2 : (1 - p) * 2;
@@ -334,28 +381,18 @@ class _GhostDotsState extends State<GhostDots>
 }
 
 class _Dot extends StatelessWidget {
-  const _Dot({required this.color, required this.level});
+  const _Dot({required this.level, required this.child});
 
-  final Color color;
   final double level;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
     return Transform.translate(
       offset: Offset(0, -3 * level),
-      child: Container(
-        width: 8,
-        height: 8,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: color.withValues(alpha: 0.35 + 0.65 * level),
-          boxShadow: [
-            BoxShadow(
-              color: color.withValues(alpha: 0.45 * level),
-              blurRadius: 6,
-            ),
-          ],
-        ),
+      child: Opacity(
+        opacity: 0.35 + 0.65 * level,
+        child: child,
       ),
     );
   }

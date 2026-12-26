@@ -1,6 +1,6 @@
 // Settings that belong to this device only, and are never synced: the app lock (a PIN with a
 // throttle, and when it applies), hiding the app in the app switcher, screen-capture protection
-// on Android, and the automatic download rules (what loads by itself on this device).
+// on Android, terms acceptance, per-account push opt-in, and the automatic download rules.
 //
 // The PIN is NOT encryption. It keeps a casual person who picks up an unlocked device out of the
 // chats. Its hash is Argon2id (memory-hard, see `KDF_SLOW` in docs/CORE_API.md) over the PIN and a
@@ -8,6 +8,7 @@
 // Hashes made before that (HKDF, no version tag) still open the lock and are upgraded at the next
 // correct unlock. docs/THREAT_MODEL.md says so.
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -68,8 +69,9 @@ class PinGuard {
   /// the slow one existed.
   final Uint8List Function(Uint8List secret, String label) derive;
 
-  /// The memory-hard derivation (`YapCore.kdfSlow`): secret, salt. Used for every new hash.
-  final Uint8List Function(Uint8List secret, Uint8List salt) slowDerive;
+  /// The memory-hard derivation (`YapCore.kdfSlow` / `YapCore.kdfSlowAsync`): secret, salt.
+  /// Used for every new hash.
+  final FutureOr<Uint8List> Function(Uint8List secret, Uint8List salt) slowDerive;
   final DateTime Function() _clock;
 
   static const hashLabel = 'yappitron applock v1';
@@ -83,7 +85,8 @@ class PinGuard {
 
   Future<bool> get isSet async => await store.getString('lock.hash') != null;
 
-  Uint8List _hashSlow(String pin, Uint8List salt) => slowDerive(Uint8List.fromList(utf8.encode(pin)), salt);
+  Future<Uint8List> _hashSlow(String pin, Uint8List salt) async =>
+      await slowDerive(Uint8List.fromList(utf8.encode(pin)), salt);
 
   Uint8List _hashLegacy(String pin, Uint8List salt) =>
       derive(Uint8List.fromList([...utf8.encode(pin), ...salt]), hashLabel);
@@ -91,8 +94,9 @@ class PinGuard {
   /// Store a new salt and a slow hash of [pin].
   Future<void> _storeHash(String pin) async {
     final salt = randomBytes(16);
+    final hash = await _hashSlow(pin, salt);
     await store.putString('lock.salt', base64Encode(salt));
-    await store.putString('lock.hash', base64Encode(_hashSlow(pin, salt)));
+    await store.putString('lock.hash', base64Encode(hash));
     await store.putString(_kdfKey, kdfTag);
   }
 
@@ -123,7 +127,9 @@ class PinGuard {
     final expected = base64Decode(await store.getString('lock.hash') ?? '');
     if (salt.isEmpty || expected.isEmpty) throw StateError('No PIN is set.');
     final legacy = await store.getString(_kdfKey) != kdfTag;
-    final computed = isValidPin(pin) ? (legacy ? _hashLegacy(pin, salt) : _hashSlow(pin, salt)) : null;
+    final computed = isValidPin(pin)
+        ? (legacy ? _hashLegacy(pin, salt) : await _hashSlow(pin, salt))
+        : null;
     if (computed != null && constantTimeEquals(computed, expected)) {
       // An old fast hash is replaced by the slow one, under a fresh salt, now that the PIN is known.
       if (legacy) await _storeHash(pin);
@@ -181,7 +187,7 @@ class DeviceSettings extends ChangeNotifier {
   DeviceSettings({
     required LocalStore store,
     required Uint8List Function(Uint8List, String) derive,
-    required Uint8List Function(Uint8List, Uint8List) kdfSlow,
+    required FutureOr<Uint8List> Function(Uint8List, Uint8List) kdfSlow,
   }) : _store = store,
        pinGuard = PinGuard(store: store, derive: derive, slowDerive: kdfSlow);
 
@@ -197,6 +203,13 @@ class DeviceSettings extends ChangeNotifier {
   static const _kDlFilesMb = 'device.dlFilesMb';
   static const _kDlImported = 'device.dlImported';
   static const _kPush = 'device.push';
+  static const _kTerms = 'device.termsAccepted';
+
+  /// Current version of Terms of Service & Privacy Policy required before sign-up/sign-in.
+  static const currentTermsVersion = '2026-12-v1';
+
+  String? _activeUser;
+  String get _pushKey => _activeUser == null ? _kPush : '$_kPush.$_activeUser';
 
   /// Whether a PIN is set (cached, so the lock can be drawn without waiting for storage).
   bool hasPin = false;
@@ -204,9 +217,15 @@ class DeviceSettings extends ChangeNotifier {
   bool hideInSwitcher = true;
   bool blockScreenshots = false;
 
-  /// Push notifications are on for this device (its browser or app). Each account's server copy is
-  /// separate; see app_state_push.dart.
+  /// Push notifications are on for this device for the active account. Scoped per username so
+  /// switching accounts on the same device never leaks push opt-in.
   bool pushOnHere = false;
+
+  /// The persisted Terms version the person accepted on this device, or null if not yet accepted.
+  String? termsAcceptedVersion;
+
+  /// True once the person has accepted [currentTermsVersion].
+  bool get termsAccepted => termsAcceptedVersion == currentTermsVersion;
 
   /// Photos load by themselves (up to [kAutoLoadImageBytes]).
   bool autoDownloadImages = true;
@@ -233,7 +252,8 @@ class DeviceSettings extends ChangeNotifier {
     lockTimeout = LockTimeout.values.where((e) => e.name == t).firstOrNull ?? LockTimeout.immediately;
     hideInSwitcher = (await _store.getString(_kHide)) != '0';
     blockScreenshots = (await _store.getString(_kNoCapture)) == '1';
-    pushOnHere = (await _store.getString(_kPush)) == '1';
+    pushOnHere = (await _store.getString(_pushKey)) == '1';
+    termsAcceptedVersion = await _store.getString(_kTerms);
     autoDownloadImages = (await _store.getString(_kDlImages)) != '0';
     autoDownloadVideos = (await _store.getString(_kDlVideos)) == '1';
     autoDownloadVoice = (await _store.getString(_kDlVoice)) != '0';
@@ -243,10 +263,49 @@ class DeviceSettings extends ChangeNotifier {
     if (blockScreenshots) await applyScreenPrivacy(true);
   }
 
+  /// Bind per-account device preferences (push opt-in) to [username], migrating once from the
+  /// legacy unscoped `device.push` key if present. Pass null on sign-out.
+  Future<void> setActiveUser(String? username) async {
+    _activeUser = username;
+    if (username == null) {
+      if (pushOnHere) {
+        pushOnHere = false;
+        notifyListeners();
+      }
+      return;
+    }
+    final scopedKey = '$_kPush.$username';
+    var val = await _store.getString(scopedKey);
+    if (val == null) {
+      final legacy = await _store.getString(_kPush);
+      if (legacy != null) {
+        val = legacy;
+        await _store.putString(scopedKey, legacy);
+        await _store.delete(_kPush);
+      }
+    }
+    pushOnHere = val == '1';
+    notifyListeners();
+  }
+
+  Future<void> clearPushForUser(String username) async {
+    await _store.delete('$_kPush.$username');
+    if (_activeUser == username) {
+      pushOnHere = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> acceptTerms([String version = currentTermsVersion]) async {
+    termsAcceptedVersion = version;
+    notifyListeners();
+    await _store.putString(_kTerms, version);
+  }
+
   Future<void> setPushOnHere(bool on) async {
     pushOnHere = on;
     notifyListeners();
-    await _store.putString(_kPush, on ? '1' : '0');
+    await _store.putString(_pushKey, on ? '1' : '0');
   }
 
   Future<void> setLockTimeout(LockTimeout v) async {

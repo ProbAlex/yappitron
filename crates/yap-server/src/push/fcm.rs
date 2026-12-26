@@ -34,17 +34,32 @@ struct ServiceAccount {
     token_uri: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NoticeKind {
+    Message,
+    Call,
+    CallCancel,
+}
+
 /// What one notification says. Only the fields the client needs; never the sender's text.
 pub struct Notice<'a> {
-    /// Title shown on the banner: "Yappitron", or the sender's username when the user opted in.
+    pub kind: NoticeKind,
+    /// Title shown on visible alerts: "Yappitron", or the sender's username when opted in.
     pub title: &'a str,
     /// "New message" or "Incoming call".
     pub body: &'a str,
     /// The conversation id, used as the collapse key and the notification tag.
     pub conversation: &'a str,
-    /// "msg" or "call".
-    pub kind: &'a str,
-    pub call: bool,
+    /// Base64url call identifier (set for Call and CallCancel).
+    pub call_id: Option<&'a str>,
+    /// Deterministic UUIDv5 shared by `call` and `call_cancel` for CallKit/Telecom.
+    pub call_uuid: Option<&'a str>,
+    /// Caller display name for incoming call data payloads ("Yappitron" or username).
+    pub caller: Option<&'a str>,
+    /// Whether the incoming call includes video.
+    pub video: bool,
+    /// Current Unix timestamp in seconds (used for APNs expiration on call pushes).
+    pub now_secs: u64,
 }
 
 pub struct Fcm {
@@ -148,34 +163,113 @@ impl Fcm {
         Ok(token)
     }
 
-    /// The HTTP v1 message for one registration token. Calls are high priority and expire after 30 s.
+    /// The HTTP v1 message for one registration token.
+    ///
+    /// - Messages carry a visible notification, Android `HIGH` priority with `3600s` TTL and
+    ///   `channel_id: "messages"`, and iOS alert headers with default sound.
+    /// - Incoming calls are **data-only** on Android (no top-level `notification` field so
+    ///   background/killed Android apps wake cleanly in `onMessageReceived`), and carry an iOS
+    ///   time-sensitive alert fallback in `apns` for iOS devices without a VoIP token.
+    /// - Call cancellations are data-only on Android and silent background pushes on iOS.
     pub fn message(token: &str, notice: &Notice) -> Value {
-        let call = notice.call;
-        let mut android = json!({
-            "collapse_key": notice.conversation,
-            "priority": if call { "HIGH" } else { "NORMAL" },
-            "notification": { "tag": notice.conversation },
-        });
-        if call {
-            android["ttl"] = json!("30s");
+        let exp_30 = (notice.now_secs + 30).to_string();
+        match notice.kind {
+            NoticeKind::Message => json!({
+                "message": {
+                    "token": token,
+                    "notification": { "title": notice.title, "body": notice.body },
+                    // Data values must all be strings.
+                    "data": { "c": notice.conversation, "t": "msg" },
+                    "android": {
+                        "collapse_key": notice.conversation,
+                        "priority": "HIGH",
+                        "ttl": "3600s",
+                        "notification": {
+                            "tag": notice.conversation,
+                            "channel_id": "messages",
+                        },
+                    },
+                    "apns": {
+                        "headers": {
+                            "apns-push-type": "alert",
+                            "apns-priority": "10",
+                            "apns-collapse-id": notice.conversation,
+                        },
+                        "payload": {
+                            "aps": {
+                                "sound": "default",
+                            },
+                        },
+                    },
+                }
+            }),
+            NoticeKind::Call => json!({
+                "message": {
+                    "token": token,
+                    // No top-level `notification` field so Android receives a pure data-only push.
+                    "data": {
+                        "t": "call",
+                        "c": notice.conversation,
+                        "call_id": notice.call_id.unwrap_or_default(),
+                        "uuid": notice.call_uuid.unwrap_or_default(),
+                        "caller": notice.caller.unwrap_or(notice.title),
+                        "video": if notice.video { "true" } else { "false" },
+                    },
+                    "android": {
+                        "priority": "HIGH",
+                        "ttl": "30s",
+                    },
+                    // Fallback alert for iOS devices that have an FCM token but no APNs VoIP token.
+                    "apns": {
+                        "headers": {
+                            "apns-push-type": "alert",
+                            "apns-priority": "10",
+                            "apns-expiration": exp_30,
+                            "apns-collapse-id": notice.conversation,
+                        },
+                        "payload": {
+                            "aps": {
+                                "alert": { "title": notice.title, "body": notice.body },
+                                "sound": "default",
+                                "interruption-level": "time-sensitive",
+                            },
+                        },
+                    },
+                }
+            }),
+            NoticeKind::CallCancel => json!({
+                "message": {
+                    "token": token,
+                    "data": {
+                        "t": "call_cancel",
+                        "c": notice.conversation,
+                        "call_id": notice.call_id.unwrap_or_default(),
+                        "uuid": notice.call_uuid.unwrap_or_default(),
+                    },
+                    "android": {
+                        "priority": "HIGH",
+                        "ttl": "30s",
+                    },
+                    "apns": {
+                        "headers": {
+                            "apns-push-type": "background",
+                            "apns-priority": "5",
+                            "apns-expiration": exp_30,
+                        },
+                        "payload": {
+                            "aps": {
+                                "content-available": 1,
+                            },
+                        },
+                    },
+                }
+            }),
         }
-        json!({
-            "message": {
-                "token": token,
-                "notification": { "title": notice.title, "body": notice.body },
-                // Data values must all be strings.
-                "data": { "c": notice.conversation, "t": notice.kind },
-                "android": android,
-                "apns": { "headers": {
-                    "apns-collapse-id": notice.conversation,
-                    "apns-priority": if call { "10" } else { "5" },
-                } },
-            }
-        })
     }
 
-    /// Send one notification. Retries once on a server error or a network failure. A token FCM
-    /// reports as UNREGISTERED is gone for good. Nothing about the request is logged.
+    /// Send one notification. Retries once on a server error, an expired/refused OAuth2 token
+    /// (`401 Unauthorized`), or a network failure. A token FCM reports as UNREGISTERED is gone
+    /// for good. Nothing about the request is logged.
     pub async fn send(&self, token: &str, notice: &Notice<'_>) -> Outcome {
         let body = Self::message(token, notice).to_string();
         let url = format!(
@@ -212,10 +306,16 @@ impl Fcm {
                 return Outcome::Gone;
             }
             if status == reqwest::StatusCode::UNAUTHORIZED {
-                // The cached token was refused: fetch a new one on the next attempt.
-                *self.token.lock().await = None;
+                // Only clear the cached token if it still matches the rejected bearer, so a
+                // concurrent refresh by another task is not wiped.
+                let mut cached = self.token.lock().await;
+                if cached.as_ref().is_some_and(|(t, _)| t == &bearer) {
+                    *cached = None;
+                }
             }
-            if status.is_server_error() && attempt == 0 {
+            if (status.is_server_error() || status == reqwest::StatusCode::UNAUTHORIZED)
+                && attempt == 0
+            {
                 continue;
             }
             return Outcome::Failed;
@@ -247,36 +347,113 @@ mod tests {
     }
 
     #[test]
-    fn call_messages_are_high_priority_and_expire() {
-        let call = Fcm::message(
-            "tok",
-            &Notice {
-                title: "Yappitron",
-                body: "Incoming call",
-                conversation: "c1",
-                kind: "call",
-                call: true,
-            },
-        );
-        assert_eq!(call["message"]["android"]["priority"], "HIGH");
-        assert_eq!(call["message"]["android"]["ttl"], "30s");
-        assert_eq!(call["message"]["apns"]["headers"]["apns-priority"], "10");
-        assert_eq!(call["message"]["data"]["t"], "call");
-
+    fn message_call_and_cancel_payloads_match_platform_requirements() {
         let msg = Fcm::message(
             "tok",
             &Notice {
+                kind: NoticeKind::Message,
                 title: "alice",
                 body: "New message",
                 conversation: "c1",
-                kind: "msg",
-                call: false,
+                call_id: None,
+                call_uuid: None,
+                caller: None,
+                video: false,
+                now_secs: 1_700_000_000,
             },
         );
-        assert_eq!(msg["message"]["android"]["priority"], "NORMAL");
-        assert!(msg["message"]["android"].get("ttl").is_none());
+        assert_eq!(msg["message"]["android"]["priority"], "HIGH");
+        assert_eq!(msg["message"]["android"]["ttl"], "3600s");
         assert_eq!(msg["message"]["android"]["collapse_key"], "c1");
         assert_eq!(msg["message"]["android"]["notification"]["tag"], "c1");
+        assert_eq!(
+            msg["message"]["android"]["notification"]["channel_id"],
+            "messages"
+        );
+        assert_eq!(msg["message"]["apns"]["headers"]["apns-push-type"], "alert");
+        assert_eq!(msg["message"]["apns"]["headers"]["apns-priority"], "10");
         assert_eq!(msg["message"]["apns"]["headers"]["apns-collapse-id"], "c1");
+        assert_eq!(msg["message"]["apns"]["payload"]["aps"]["sound"], "default");
+
+        let call = Fcm::message(
+            "tok",
+            &Notice {
+                kind: NoticeKind::Call,
+                title: "alice",
+                body: "Incoming call",
+                conversation: "c1",
+                call_id: Some("call123"),
+                call_uuid: Some("uuid-1"),
+                caller: Some("alice"),
+                video: true,
+                now_secs: 1_700_000_000,
+            },
+        );
+        assert!(
+            call["message"].get("notification").is_none(),
+            "Android calls must be data-only with no top-level notification"
+        );
+        assert!(call["message"]["android"].get("notification").is_none());
+        assert_eq!(call["message"]["android"]["priority"], "HIGH");
+        assert_eq!(call["message"]["android"]["ttl"], "30s");
+        assert_eq!(
+            call["message"]["data"],
+            json!({
+                "t": "call",
+                "c": "c1",
+                "call_id": "call123",
+                "uuid": "uuid-1",
+                "caller": "alice",
+                "video": "true",
+            })
+        );
+        assert_eq!(
+            call["message"]["apns"]["headers"]["apns-push-type"],
+            "alert"
+        );
+        assert_eq!(call["message"]["apns"]["headers"]["apns-priority"], "10");
+        assert_eq!(
+            call["message"]["apns"]["headers"]["apns-expiration"],
+            "1700000030"
+        );
+        assert_eq!(
+            call["message"]["apns"]["payload"]["aps"]["interruption-level"],
+            "time-sensitive"
+        );
+
+        let cancel = Fcm::message(
+            "tok",
+            &Notice {
+                kind: NoticeKind::CallCancel,
+                title: "Yappitron",
+                body: "",
+                conversation: "c1",
+                call_id: Some("call123"),
+                call_uuid: Some("uuid-1"),
+                caller: None,
+                video: false,
+                now_secs: 1_700_000_000,
+            },
+        );
+        assert!(cancel["message"].get("notification").is_none());
+        assert_eq!(cancel["message"]["android"]["priority"], "HIGH");
+        assert_eq!(
+            cancel["message"]["data"],
+            json!({
+                "t": "call_cancel",
+                "c": "c1",
+                "call_id": "call123",
+                "uuid": "uuid-1",
+            })
+        );
+        assert_eq!(
+            cancel["message"]["apns"]["headers"]["apns-push-type"],
+            "background"
+        );
+        assert_eq!(cancel["message"]["apns"]["headers"]["apns-priority"], "5");
+        assert_eq!(
+            cancel["message"]["apns"]["payload"]["aps"]["content-available"],
+            1
+        );
     }
 }

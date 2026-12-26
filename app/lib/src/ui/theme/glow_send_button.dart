@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'haptics.dart';
-import 'live_glow.dart';
 import 'theme.dart';
 
 /// The round action button in the composer. With something to send it fills with the bubble
@@ -43,6 +42,7 @@ class _GlowSendButtonState extends State<GlowSendButton>
     lowerBound: 0.86,
     upperBound: 1,
   );
+  bool _focusHighlight = false;
 
   void _down(TapDownDetails _) => YapMotion.spring(context, _press, 0.86);
 
@@ -81,19 +81,47 @@ class _GlowSendButtonState extends State<GlowSendButton>
         onTapUp: enabled ? (_) => _up() : null,
         onTapCancel: enabled ? _up : null,
         onTap: enabled ? _tap : null,
-        child: LiveGlow(
-          active: lit,
-          child: Container(
-            width: widget.size - 8,
-            height: widget.size - 8,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: lit ? c.bubbleGradient : null,
-              color: lit ? null : c.surfaceRaised,
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.center,
+          children: [
+            // Static composited glow that fades in/out on active transitions only, avoiding an
+            // infinite 60 fps breathing loop while the user types.
+            Positioned.fill(
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: lit ? 1 : 0,
+                  duration: YapMotion.duration(context, YapMotion.fast),
+                  curve: YapMotion.standard,
+                  child: RepaintBoundary(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: c.glow.withValues(alpha: 0.28),
+                            blurRadius: 12,
+                            spreadRadius: 2,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
-            alignment: Alignment.center,
-            child: Icon(widget.icon, size: 22, color: iconColor),
-          ),
+            Container(
+              width: widget.size - 8,
+              height: widget.size - 8,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: lit ? c.bubbleGradient : null,
+                color: lit ? null : c.surfaceRaised,
+              ),
+              alignment: Alignment.center,
+              child: Icon(widget.icon, size: 22, color: iconColor),
+            ),
+          ],
         ),
       ),
     );
@@ -103,9 +131,15 @@ class _GlowSendButtonState extends State<GlowSendButton>
       enabled: enabled,
       label: widget.semanticLabel ?? widget.tooltip,
       onTap: enabled ? _tap : null,
-      child: SizedBox(
+      child: Container(
         width: widget.size,
         height: widget.size,
+        decoration: _focusHighlight
+            ? BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: c.accent, width: 2),
+              )
+            : null,
         child: Center(child: button),
       ),
     );
@@ -114,6 +148,11 @@ class _GlowSendButtonState extends State<GlowSendButton>
     }
     return FocusableActionDetector(
       enabled: enabled,
+      onShowFocusHighlight: (show) {
+        if (_focusHighlight != show) {
+          setState(() => _focusHighlight = show);
+        }
+      },
       actions: {ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) { _tap(); return null; })},
       child: button,
     );

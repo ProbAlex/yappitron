@@ -1,0 +1,374 @@
+# Manual release pipeline for signed Android (.aab) and iOS (.ipa) builds.
+# Triggered strictly via workflow_dispatch so pushes never fail before store secrets are configured.
+name: Release Mobile
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_android:
+        description: "Build signed Android App Bundle (.aab)"
+        type: boolean
+        default: true
+      build_ios:
+        description: "Build signed iOS archive (.ipa)"
+        type: boolean
+        default: true
+      build_name:
+        description: "Optional version override (e.g. 1.0.0); blank uses pubspec.yaml"
+        type: string
+        required: false
+        default: ""
+      build_number:
+        description: "Optional build number override (e.g. 42); blank uses pubspec.yaml"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_VERSION: "1.99.0"
+  FLUTTER_VERSION: "3.50.0"
+  ANDROID_NDK_VERSION: "28.2.13676358"
+
+jobs:
+  android:
+    name: Android Release (.aab)
+    if: ${{ inputs.build_android }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "ndk;${{ env.ANDROID_NDK_VERSION }}"
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-android-ffi
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Build Android Rust FFI & verify 16 KB ELF alignment
+        env:
+          YAP_ANDROID_ABIS: "arm64-v8a x86_64"
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          export ANDROID_NDK_HOME="${SDK_DIR}/ndk/${ANDROID_NDK_VERSION}"
+          scripts/build-android-ffi.sh
+
+      - name: Decode Android upload keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.YAP_ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::Secret YAP_ANDROID_KEYSTORE_BASE64 is required for signed Android releases."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/yap-upload.jks"
+          chmod 600 "$RUNNER_TEMP/yap-upload.jks"
+
+      - name: Build signed Android App Bundle (.aab)
+        working-directory: app
+        env:
+          BUILD_NAME: ${{ inputs.build_name }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          YAP_ANDROID_KEYSTORE: ${{ runner.temp }}/yap-upload.jks
+          YAP_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.YAP_ANDROID_KEYSTORE_PASSWORD }}
+          YAP_ANDROID_KEY_ALIAS: ${{ secrets.YAP_ANDROID_KEY_ALIAS }}
+          YAP_ANDROID_KEY_PASSWORD: ${{ secrets.YAP_ANDROID_KEY_PASSWORD }}
+          YAP_FIREBASE_API_KEY: ${{ secrets.YAP_FIREBASE_ANDROID_API_KEY }}
+          YAP_FIREBASE_APP_ID: ${{ secrets.YAP_FIREBASE_ANDROID_APP_ID }}
+          YAP_FIREBASE_SENDER_ID: ${{ secrets.YAP_FIREBASE_SENDER_ID }}
+          YAP_FIREBASE_PROJECT_ID: ${{ secrets.YAP_FIREBASE_PROJECT_ID }}
+          YAP_SKIP_RUST_BUILD: "1"
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          export ANDROID_NDK_HOME="${SDK_DIR}/ndk/${ANDROID_NDK_VERSION}"
+          flutter pub get
+          BUILD_ARGS=(
+            build appbundle --release
+            "--dart-define=YAP_FIREBASE_API_KEY=${YAP_FIREBASE_API_KEY}"
+            "--dart-define=YAP_FIREBASE_APP_ID=${YAP_FIREBASE_APP_ID}"
+            "--dart-define=YAP_FIREBASE_SENDER_ID=${YAP_FIREBASE_SENDER_ID}"
+            "--dart-define=YAP_FIREBASE_PROJECT_ID=${YAP_FIREBASE_PROJECT_ID}"
+          )
+          if [ -n "${BUILD_NAME:-}" ]; then
+            if ! [[ "$BUILD_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Invalid build_name '${BUILD_NAME}' (expected semver X.Y.Z)."
+              exit 1
+            fi
+            BUILD_ARGS+=("--build-name=${BUILD_NAME}")
+          fi
+          if [ -n "${BUILD_NUMBER:-}" ]; then
+            if ! [[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
+              echo "::error::Invalid build_number '${BUILD_NUMBER}' (expected digits only)."
+              exit 1
+            fi
+            BUILD_ARGS+=("--build-number=${BUILD_NUMBER}")
+          fi
+          flutter "${BUILD_ARGS[@]}"
+
+      - name: Clean up keystore material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/yap-upload.jks"
+
+      - name: Upload Android App Bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yappitron-android-release
+          path: |
+            app/build/app/outputs/bundle/release/app-release.aab
+            app/build/app/outputs/native-debug-symbols/release/native-debug-symbols.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  ios:
+    name: iOS Release (.ipa)
+    if: ${{ inputs.build_ios }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-ios-ffi
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Build iOS Rust FFI (YapFfi.xcframework)
+        run: scripts/build-ios-ffi.sh
+
+      - name: Install Apple signing certificate and provisioning profiles
+        env:
+          CERT_P12_B64: ${{ secrets.YAP_IOS_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.YAP_IOS_CERT_PASSWORD }}
+          APP_PROFILE_B64: ${{ secrets.YAP_IOS_PROVISIONING_PROFILE_BASE64 }}
+          EXT_PROFILE_B64: ${{ secrets.YAP_IOS_BROADCAST_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: ${{ secrets.YAP_IOS_KEYCHAIN_PASSWORD }}
+        run: |
+          if [ -z "$CERT_P12_B64" ] || [ -z "$APP_PROFILE_B64" ] || [ -z "$EXT_PROFILE_B64" ]; then
+            echo "::error::iOS signing secrets (YAP_IOS_CERT_P12_BASE64, YAP_IOS_PROVISIONING_PROFILE_BASE64, YAP_IOS_BROADCAST_PROFILE_BASE64) are required."
+            exit 1
+          fi
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/yap-build.keychain-db"
+          KC_PASS="${KEYCHAIN_PASSWORD:-$(uuidgen)}"
+
+          security create-keychain -p "$KC_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KC_PASS" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+
+          printf '%s' "$CERT_P12_B64" | base64 --decode > "$RUNNER_TEMP/dist.p12"
+          security import "$RUNNER_TEMP/dist.p12" -P "$CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KC_PASS" "$KEYCHAIN_PATH"
+
+          PROFILES_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$PROFILES_DIR"
+
+          install_profile() {
+            local b64="$1"
+            local out_var="$2"
+            local tmp="$RUNNER_TEMP/${out_var}.mobileprovision"
+            printf '%s' "$b64" | base64 --decode > "$tmp"
+            local plist_xml="$RUNNER_TEMP/${out_var}.plist"
+            security cms -D -i "$tmp" > "$plist_xml"
+            local uuid
+            uuid="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$plist_xml")"
+            local name
+            name="$(/usr/libexec/PlistBuddy -c 'Print :Name' "$plist_xml")"
+            cp "$tmp" "$PROFILES_DIR/${uuid}.mobileprovision"
+            echo "${out_var}_NAME=${name}" >> "$GITHUB_ENV"
+          }
+
+          install_profile "$APP_PROFILE_B64" "APP_PROFILE"
+          install_profile "$EXT_PROFILE_B64" "EXT_PROFILE"
+
+      - name: Generate ExportOptions.plist
+        env:
+          APPLE_TEAM_ID: ${{ secrets.YAP_APPLE_TEAM_ID }}
+        run: |
+          if [ -z "$APPLE_TEAM_ID" ]; then
+            echo "::error::Secret YAP_APPLE_TEAM_ID is required for iOS IPA export."
+            exit 1
+          fi
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>teamID</key>
+            <string>${APPLE_TEAM_ID}</string>
+            <key>uploadSymbols</key>
+            <true/>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>tech.leafyserver.yappitron</key>
+              <string>${APP_PROFILE_NAME}</string>
+              <key>tech.leafyserver.yappitron.BroadcastExtension</key>
+              <string>${EXT_PROFILE_NAME}</string>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+
+      - name: Build and archive iOS IPA
+        working-directory: app
+        env:
+          BUILD_NAME: ${{ inputs.build_name }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          APPLE_TEAM_ID: ${{ secrets.YAP_APPLE_TEAM_ID }}
+          YAP_FIREBASE_API_KEY: ${{ secrets.YAP_FIREBASE_IOS_API_KEY }}
+          YAP_FIREBASE_APP_ID: ${{ secrets.YAP_FIREBASE_IOS_APP_ID }}
+          YAP_FIREBASE_SENDER_ID: ${{ secrets.YAP_FIREBASE_SENDER_ID }}
+          YAP_FIREBASE_PROJECT_ID: ${{ secrets.YAP_FIREBASE_PROJECT_ID }}
+        run: |
+          flutter pub get
+          BUILD_ARGS=(
+            build ios --release --no-codesign
+            "--dart-define=YAP_FIREBASE_API_KEY=${YAP_FIREBASE_API_KEY}"
+            "--dart-define=YAP_FIREBASE_APP_ID=${YAP_FIREBASE_APP_ID}"
+            "--dart-define=YAP_FIREBASE_SENDER_ID=${YAP_FIREBASE_SENDER_ID}"
+            "--dart-define=YAP_FIREBASE_PROJECT_ID=${YAP_FIREBASE_PROJECT_ID}"
+          )
+          if [ -n "${BUILD_NAME:-}" ]; then
+            if ! [[ "$BUILD_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Invalid build_name '${BUILD_NAME}' (expected semver X.Y.Z)."
+              exit 1
+            fi
+            BUILD_ARGS+=("--build-name=${BUILD_NAME}")
+          fi
+          if [ -n "${BUILD_NUMBER:-}" ]; then
+            if ! [[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
+              echo "::error::Invalid build_number '${BUILD_NUMBER}' (expected digits only)."
+              exit 1
+            fi
+            BUILD_ARGS+=("--build-number=${BUILD_NUMBER}")
+          fi
+          flutter "${BUILD_ARGS[@]}"
+
+          # Configure per-target provisioning profiles on the ephemeral CI workspace for Runner
+          # and BroadcastExtension so manual archive signing never conflicts with SPM targets.
+          python3 - <<'PY'
+          import os, pathlib, re, sys
+
+          pbx = pathlib.Path("ios/Runner.xcodeproj/project.pbxproj")
+          text = pbx.read_text(encoding="utf-8")
+          app_profile = os.environ["APP_PROFILE_NAME"].replace('"', '\\"')
+          ext_profile = os.environ["EXT_PROFILE_NAME"].replace('"', '\\"')
+
+          patches = [
+              (
+                  "97C147071CF9000F007C117D",
+                  "tech.leafyserver.yappitron",
+                  app_profile,
+              ),
+              (
+                  "7A1000060000000000000003",
+                  "tech.leafyserver.yappitron.BroadcastExtension",
+                  ext_profile,
+              ),
+          ]
+          for config_id, bundle_id, profile_name in patches:
+              pattern = re.compile(
+                  rf"({config_id} /\* Release \*/ = \{{.*?PRODUCT_BUNDLE_IDENTIFIER = {re.escape(bundle_id)};)",
+                  re.DOTALL,
+              )
+              replacement = rf'\1\n\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = "{profile_name}";'
+              text, count = pattern.subn(replacement, text, count=1)
+              if count != 1:
+                  sys.exit(f"Failed to configure provisioning profile for {bundle_id} ({config_id})")
+
+          pbx.write_text(text, encoding="utf-8")
+          PY
+
+          mkdir -p build/ios/archive build/ios/ipa
+          xcodebuild archive \
+            -workspace ios/Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath build/ios/archive/Runner.xcarchive \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_IDENTITY="Apple Distribution"
+
+          xcodebuild -exportArchive \
+            -archivePath build/ios/archive/Runner.xcarchive \
+            -exportOptionsPlist "${RUNNER_TEMP}/ExportOptions.plist" \
+            -exportPath build/ios/ipa
+
+      - name: Validate IPA with App Store Connect (altool)
+        env:
+          ASC_KEY_ID: ${{ secrets.YAP_ASC_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.YAP_ASC_API_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.YAP_ASC_API_KEY_P8 }}
+        run: |
+          if [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ] && [ -n "${ASC_KEY_P8:-}" ]; then
+            mkdir -p "$HOME/.appstoreconnect/private_keys"
+            printf '%s\n' "$ASC_KEY_P8" > "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+            chmod 600 "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+            IPA_PATH="$(find app/build/ios/ipa -maxdepth 1 -name '*.ipa' | head -n 1)"
+            if [ -z "$IPA_PATH" ]; then
+              echo "::error::No .ipa produced under app/build/ios/ipa/"
+              exit 1
+            fi
+            xcrun altool --validate-app \
+              -f "$IPA_PATH" \
+              -t ios \
+              --apiKey "$ASC_KEY_ID" \
+              --apiIssuer "$ASC_ISSUER_ID"
+          else
+            echo "Skipping altool validation (App Store Connect API secrets not configured)."
+          fi
+
+      - name: Clean up temporary keychain and secrets
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/yap-build.keychain-db" 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/dist.p12" "$RUNNER_TEMP"/*.mobileprovision "$RUNNER_TEMP"/*.plist "$HOME/.appstoreconnect/private_keys"
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yappitron-ios-release
+          path: app/build/ios/ipa/*.ipa
+          if-no-files-found: error
+          retention-days: 14

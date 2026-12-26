@@ -15,6 +15,18 @@ import 'image_tile.dart';
 import 'layout.dart';
 import 'media_host.dart';
 
+const int _linkSplitCacheLimit = 256;
+final Map<String, List<TextPart>> _linkSplitCache = <String, List<TextPart>>{};
+
+List<TextPart> _splitLinksMemo(String text) {
+  final cached = _linkSplitCache[text];
+  if (cached != null) return cached;
+  if (_linkSplitCache.length >= _linkSplitCacheLimit) {
+    _linkSplitCache.clear();
+  }
+  return _linkSplitCache[text] = splitLinks(text);
+}
+
 /// Open a link the person tapped, after showing where it really goes. Links in messages can
 /// come from strangers, and the visible text of a link is not always its destination.
 /// How a link is opened. Replaced in tests; the default hands it to the platform.
@@ -86,7 +98,7 @@ class _LinkTextState extends State<LinkText> {
   @override
   Widget build(BuildContext context) {
     _disposeRecognizers();
-    final parts = splitLinks(widget.text);
+    final parts = _splitLinksMemo(widget.text);
     final bodyStyle = Theme.of(context).textTheme.bodyLarge?.copyWith(color: widget.onAccent ? context.yap.onBubbleMine : context.yap.text);
     if (parts.every((p) => !p.isLink)) {
       return widget.selectable ? SelectableText(widget.text, style: bodyStyle) : Text(widget.text, style: bodyStyle);
@@ -266,25 +278,24 @@ class LinkCard extends StatelessWidget {
       hint: copyOnLongPress ? MediaStrings.copyLinkHint : null,
       child: SizedBox(
         width: width,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: c.surface,
+        child: Material(
+          color: c.surface,
+          shape: RoundedRectangleBorder(
             borderRadius: radius,
-            border: Border.all(color: c.divider),
+            side: BorderSide(color: c.divider),
           ),
-          child: ClipRRect(
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
             borderRadius: radius,
-            child: InkWell(
-              onTap: uri == null ? null : () => openLink(context, uri, confirm: host.confirmLinks),
-              onLongPress: !copyOnLongPress ? null : () {
-                Clipboard.setData(ClipboardData(text: p.url));
-                ScaffoldMessenger.maybeOf(context)
-                    ?.showSnackBar(const SnackBar(content: Text(MediaStrings.linkCopied)));
-              },
-              child: hero
-                  ? _HeroLink(host: host, preview: p, site: site, width: width)
-                  : _CompactLink(preview: p, site: site),
-            ),
+            onTap: uri == null ? null : () => openLink(context, uri, confirm: host.confirmLinks),
+            onLongPress: !copyOnLongPress ? null : () {
+              Clipboard.setData(ClipboardData(text: p.url));
+              ScaffoldMessenger.maybeOf(context)
+                  ?.showSnackBar(const SnackBar(content: Text(MediaStrings.linkCopied)));
+            },
+            child: hero
+                ? _HeroLink(host: host, preview: p, site: site, width: width)
+                : _CompactLink(preview: p, site: site),
           ),
         ),
       ),
@@ -443,7 +454,6 @@ class PreviewBuildingChip extends StatelessWidget {
             ),
             IconButton(
               tooltip: MediaStrings.sendWithoutPreview,
-              visualDensity: VisualDensity.compact,
               icon: const Icon(Icons.close, size: 18),
               onPressed: pending.skip,
             ),

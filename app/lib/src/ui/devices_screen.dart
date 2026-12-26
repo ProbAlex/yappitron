@@ -19,8 +19,21 @@ class DevicesScreen extends StatefulWidget {
 
 class _DevicesScreenState extends State<DevicesScreen> {
   late Future<List<DeviceDto>> _devices = widget.app.listDevices();
+  late Listenable _listenable = _merge(widget.app);
+
+  static Listenable _merge(YapApp app) =>
+      Listenable.merge([app.rootChanges, app.chatListChanges]);
 
   YapApp get app => widget.app;
+
+  @override
+  void didUpdateWidget(DevicesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app) {
+      _listenable = _merge(widget.app);
+      _devices = widget.app.listDevices();
+    }
+  }
 
   void _reload() => setState(() => _devices = app.listDevices());
 
@@ -32,7 +45,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text(DevicesStrings.title)),
       body: ListenableBuilder(
-        listenable: app,
+        listenable: _listenable,
         builder: (context, _) => FutureBuilder<List<DeviceDto>>(
           future: _devices,
           builder: (context, snap) {
@@ -42,7 +55,9 @@ class _DevicesScreenState extends State<DevicesScreen> {
                 child: Padding(
                   padding: const EdgeInsets.all(YapSpace.xl),
                   child: Text(
-                    e is ApiException ? e.message : '$e',
+                    e is ApiException && e.message.trim().isNotEmpty
+                        ? e.message
+                        : 'Something went wrong. Check your connection and try again.',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: context.yap.danger),
                   ),
@@ -251,54 +266,57 @@ class RemoveDeviceSheet extends StatelessWidget {
     final theme = Theme.of(context);
     final c = context.yap;
     final d = device;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(
-        YapSpace.lg,
-        YapSpace.xs,
-        YapSpace.lg,
-        YapSpace.lg,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Semantics(
-            header: true,
-            child: Text(
-              d.current
-                  ? DevicesStrings.removeThisDeviceQuestion
-                  : DevicesStrings.removeDeviceQuestion(d.name),
-              style: theme.textTheme.titleLarge,
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(
+          YapSpace.lg,
+          YapSpace.xs,
+          YapSpace.lg,
+          YapSpace.lg,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(
+                d.current
+                    ? DevicesStrings.removeThisDeviceQuestion
+                    : DevicesStrings.removeDeviceQuestion(d.name),
+                style: theme.textTheme.titleLarge,
+              ),
             ),
-          ),
-          const SizedBox(height: YapSpace.sm),
-          Text(
-            d.current
-                ? DevicesStrings.removeThisDeviceBody
-                : DevicesStrings.removeOtherBody,
-            style: theme.textTheme.bodyMedium,
-          ),
-          const SizedBox(height: YapSpace.xl),
-          Wrap(
-            alignment: WrapAlignment.end,
-            spacing: YapSpace.sm,
-            runSpacing: YapSpace.sm,
-            children: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text(DevicesStrings.cancel),
-              ),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: c.danger,
-                  foregroundColor: c.onDanger,
+            const SizedBox(height: YapSpace.sm),
+            Text(
+              d.current
+                  ? DevicesStrings.removeThisDeviceBody
+                  : DevicesStrings.removeOtherBody,
+              style: theme.textTheme.bodyMedium,
+            ),
+            const SizedBox(height: YapSpace.xl),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: YapSpace.sm,
+              runSpacing: YapSpace.sm,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text(DevicesStrings.cancel),
                 ),
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text(DevicesStrings.remove),
-              ),
-            ],
-          ),
-        ],
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: c.danger,
+                    foregroundColor: c.onDanger,
+                  ),
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text(DevicesStrings.remove),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

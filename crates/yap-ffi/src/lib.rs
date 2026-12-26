@@ -13,6 +13,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 /// using the same length.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn yap_call(req: *const u8, len: usize, out_len: *mut usize) -> *mut u8 {
+    if out_len.is_null() {
+        return std::ptr::null_mut();
+    }
     let request: &[u8] = if len == 0 || req.is_null() {
         &[]
     } else {
@@ -20,10 +23,12 @@ pub unsafe extern "C" fn yap_call(req: *const u8, len: usize, out_len: *mut usiz
         unsafe { std::slice::from_raw_parts(req, len) }
     };
     // A panic must never unwind into Dart; report it as an ordinary error response.
+    // Even if a panic unwinds while `yap_core::api`'s registry mutex is held, the registry
+    // recovers from poison so subsequent calls continue to work.
     let response = catch_unwind(AssertUnwindSafe(|| yap_core::api::call(request)))
         .unwrap_or_else(|_| yap_core::api::error_response("internal error"));
     let boxed = response.into_boxed_slice();
-    // SAFETY: the caller guarantees `out_len` is valid and writable.
+    // SAFETY: `out_len` was checked non-null above and the caller guarantees it is writable.
     unsafe { *out_len = boxed.len() };
     Box::into_raw(boxed) as *mut u8
 }
@@ -69,5 +74,50 @@ mod tests {
         assert_eq!(unsafe { *ptr }, 1);
         unsafe { yap_free(ptr, out_len) };
         unsafe { yap_free(std::ptr::null_mut(), 0) };
+        assert!(unsafe { yap_call(std::ptr::null(), 0, std::ptr::null_mut()) }.is_null());
+    }
+
+    #[test]
+    fn device_survives_many_abandoned_auth_starts_over_c_abi() {
+        fn ffi_call(method: u16, args: &[&[u8]]) -> (u8, Vec<Vec<u8>>) {
+            let mut req = method.to_le_bytes().to_vec();
+            req.extend((args.len() as u32).to_le_bytes());
+            for a in args {
+                req.extend((a.len() as u32).to_le_bytes());
+                req.extend(*a);
+            }
+            let mut out_len = 0usize;
+            let ptr = unsafe { yap_call(req.as_ptr(), req.len(), &mut out_len) };
+            let resp = unsafe { std::slice::from_raw_parts(ptr, out_len) }.to_vec();
+            unsafe { yap_free(ptr, out_len) };
+
+            let count = u32::from_le_bytes(resp[1..5].try_into().unwrap()) as usize;
+            let mut items = Vec::with_capacity(count);
+            let mut at = 5;
+            for _ in 0..count {
+                let len = u32::from_le_bytes(resp[at..at + 4].try_into().unwrap()) as usize;
+                items.push(resp[at + 4..at + 4 + len].to_vec());
+                at += 4 + len;
+            }
+            (resp[0], items)
+        }
+
+        let (status, dev) = ffi_call(yap_core::api::method::DEVICE_NEW, &[b"alice/ffi"]);
+        assert_eq!(status, 0);
+        let handle = &dev[0];
+
+        // Simulate 24 abandoned login starts (exceeding the auth handle cap).
+        for _ in 0..24 {
+            let (s, _) = ffi_call(yap_core::api::method::AUTH_LOGIN_START, &[b"pw"]);
+            assert_eq!(s, 0);
+        }
+
+        // Device handle must remain usable.
+        let (status, signer) = ffi_call(yap_core::api::method::DEVICE_SIGNER, &[handle]);
+        assert_eq!(status, 0);
+        assert!(!signer[0].is_empty());
+
+        let (status, _) = ffi_call(yap_core::api::method::DEVICE_FREE, &[handle]);
+        assert_eq!(status, 0);
     }
 }

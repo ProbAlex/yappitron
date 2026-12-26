@@ -33,7 +33,14 @@ pub struct Member {
 }
 
 type Conns = HashMap<Uuid, Vec<(u64, mpsc::Sender<Arc<str>>)>>;
-type MemberCache = HashMap<Uuid, (Instant, Arc<Vec<Member>>)>;
+
+#[derive(Default)]
+struct MemberCache {
+    /// Monotonically incremented on every `invalidate`, so an in-flight DB read that started
+    /// before an invalidation cannot repopulate the cache with stale membership.
+    generation: u64,
+    entries: HashMap<Uuid, (Instant, Arc<Vec<Member>>)>,
+}
 
 #[derive(Default)]
 pub struct Hub {
@@ -90,25 +97,46 @@ impl Hub {
         }
     }
 
-    pub fn cached_members(&self, conversation: Uuid) -> Option<Arc<Vec<Member>>> {
+    /// Return cached members for `conversation`, or `Err(generation)` to pass back to
+    /// `cache_members` after loading from the database.
+    pub fn cached_members(&self, conversation: Uuid) -> Result<Arc<Vec<Member>>, u64> {
         let cache = self.members.lock().unwrap();
-        let (at, members) = cache.get(&conversation)?;
-        (at.elapsed() < MEMBERS_TTL).then(|| members.clone())
+        if let Some((at, members)) = cache.entries.get(&conversation)
+            && at.elapsed() < MEMBERS_TTL
+        {
+            return Ok(members.clone());
+        }
+        Err(cache.generation)
     }
 
-    pub fn cache_members(&self, conversation: Uuid, members: Vec<Member>) -> Arc<Vec<Member>> {
+    /// Store `members` for `conversation` only if no invalidation occurred since `expected_gen`.
+    pub fn cache_members(
+        &self,
+        conversation: Uuid,
+        expected_gen: u64,
+        members: Vec<Member>,
+    ) -> Arc<Vec<Member>> {
         let members = Arc::new(members);
         let mut cache = self.members.lock().unwrap();
-        if cache.len() > 10_000 {
-            cache.retain(|_, (at, _)| at.elapsed() < MEMBERS_TTL);
+        if cache.generation != expected_gen {
+            return members;
         }
-        cache.insert(conversation, (Instant::now(), members.clone()));
+        if cache.entries.len() > 10_000 {
+            cache
+                .entries
+                .retain(|_, (at, _)| at.elapsed() < MEMBERS_TTL);
+        }
+        cache
+            .entries
+            .insert(conversation, (Instant::now(), members.clone()));
         members
     }
 
-    /// Drop the cached membership after it changes.
+    /// Drop the cached membership after it changes and advance the invalidation generation.
     pub fn invalidate(&self, conversation: Uuid) {
-        self.members.lock().unwrap().remove(&conversation);
+        let mut cache = self.members.lock().unwrap();
+        cache.generation = cache.generation.wrapping_add(1);
+        cache.entries.remove(&conversation);
     }
 }
 
@@ -136,10 +164,38 @@ mod tests {
     fn membership_cache_expires_and_invalidates() {
         let hub = Hub::default();
         let c = Uuid::new_v4();
-        assert!(hub.cached_members(c).is_none());
-        hub.cache_members(c, vec![]);
-        assert!(hub.cached_members(c).is_some());
+        let cache_gen = hub.cached_members(c).unwrap_err();
+        hub.cache_members(c, cache_gen, vec![]);
+        assert!(hub.cached_members(c).is_ok());
         hub.invalidate(c);
-        assert!(hub.cached_members(c).is_none());
+        assert!(hub.cached_members(c).is_err());
+    }
+
+    #[test]
+    fn stale_load_cannot_repopulate_cache_after_invalidate() {
+        let hub = Hub::default();
+        let c = Uuid::new_v4();
+        let stale_gen = hub.cached_members(c).unwrap_err();
+
+        // A concurrent membership mutation invalidates the cache while the stale DB read is in flight.
+        hub.invalidate(c);
+
+        // Attempting to populate with the pre-invalidation generation must be ignored.
+        let stale_member = Member {
+            device: Uuid::new_v4(),
+            account: Uuid::new_v4(),
+            state: MemberState::Joined,
+        };
+        let returned = hub.cache_members(c, stale_gen, vec![stale_member]);
+        assert_eq!(returned.len(), 1);
+        assert!(
+            hub.cached_members(c).is_err(),
+            "stale generation must not repopulate member cache"
+        );
+
+        // A fresh read using the post-invalidation generation caches normally.
+        let fresh_gen = hub.cached_members(c).unwrap_err();
+        hub.cache_members(c, fresh_gen, vec![]);
+        assert_eq!(hub.cached_members(c).unwrap().len(), 0);
     }
 }

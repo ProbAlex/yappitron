@@ -1,0 +1,4 @@
+module YapFfi {
+    header "yap_ffi.h"
+    export *
+}

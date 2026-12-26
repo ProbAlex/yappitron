@@ -3,12 +3,12 @@
 // never a native plugin.
 
 import 'dart:async';
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
-import 'dart:js_interop';
-import 'dart:js_interop_unsafe';
 
 import 'peaks.dart';
 import 'voice_limits.dart';
@@ -47,9 +47,21 @@ class WebVoiceRecorder implements VoiceRecorder {
   @override
   Duration get elapsed => _elapsed.elapsed;
 
+  void _armLimitTimer() {
+    _limit?.cancel();
+    final leftMs = maxVoiceMs - _elapsed.elapsedMilliseconds;
+    if (leftMs <= 0) {
+      _finishing ??= _finish();
+      return;
+    }
+    _limit = Timer(Duration(milliseconds: leftMs), () {
+      _finishing ??= _finish();
+    });
+  }
+
   @override
   Future<void> start() async {
-    if (_recorder != null) return;
+    if (_recorder != null || _cancelled || _disposed) return;
     final web.MediaStream stream;
     try {
       final constraints = {
@@ -58,6 +70,12 @@ class WebVoiceRecorder implements VoiceRecorder {
       stream = await web.window.navigator.mediaDevices.getUserMedia(constraints).toDart;
     } catch (e) {
       throw VoiceError(_kindFor(_errorName(e)));
+    }
+    if (_cancelled || _disposed) {
+      for (final track in stream.getTracks().toDart) {
+        track.stop();
+      }
+      return;
     }
     _stream = stream;
     try {
@@ -74,10 +92,12 @@ class WebVoiceRecorder implements VoiceRecorder {
       _elapsed
         ..reset()
         ..start();
-      _limit = Timer(const Duration(minutes: 5), () {
-        _finishing ??= _finish();
-      });
+      _armLimitTimer();
       await _keepScreenAwake();
+      if (_cancelled || _disposed) {
+        await (_finishing ??= _finish());
+        _release();
+      }
     } catch (_) {
       _release();
       throw const VoiceError(VoiceErrorKind.failed);
@@ -114,6 +134,8 @@ class WebVoiceRecorder implements VoiceRecorder {
     if (recorder == null) return null;
     final elapsedMs = _elapsed.elapsedMilliseconds;
     _elapsed.stop();
+    _limit?.cancel();
+    _limit = null;
     final stopped = Completer<void>();
     if (recorder.state != 'inactive') {
       recorder.onstop = (web.Event _) {
@@ -150,6 +172,7 @@ class WebVoiceRecorder implements VoiceRecorder {
   Future<void> cancel() async {
     _cancelled = true;
     await (_finishing ??= _finish());
+    _release();
   }
 
   @override
@@ -158,6 +181,8 @@ class WebVoiceRecorder implements VoiceRecorder {
     if (recorder == null || recorder.state != 'recording') return;
     recorder.pause();
     _elapsed.stop();
+    _limit?.cancel();
+    _limit = null;
   }
 
   @override
@@ -166,6 +191,7 @@ class WebVoiceRecorder implements VoiceRecorder {
     if (recorder == null || recorder.state != 'paused') return;
     recorder.resume();
     _elapsed.start();
+    _armLimitTimer();
   }
 
   Future<void> _keepScreenAwake() async {
@@ -174,7 +200,14 @@ class WebVoiceRecorder implements VoiceRecorder {
       final nav = web.window.navigator as JSObject;
       if (!nav.has('wakeLock')) return;
       final lock = nav['wakeLock'] as JSObject;
-      _wakeLock = await (lock.callMethod<JSPromise<JSAny?>>('request'.toJS, 'screen'.toJS)).toDart;
+      final acquired = await (lock.callMethod<JSPromise<JSAny?>>('request'.toJS, 'screen'.toJS)).toDart;
+      if (_cancelled || _disposed) {
+        try {
+          if (acquired != null) (acquired as JSObject).callMethod<JSAny?>('release'.toJS);
+        } catch (_) {}
+        return;
+      }
+      _wakeLock = acquired;
     } catch (_) {
       _wakeLock = null;
     }
@@ -192,6 +225,7 @@ class WebVoiceRecorder implements VoiceRecorder {
   /// Stops every track (which releases the microphone) and the analyser.
   void _release() {
     _limit?.cancel();
+    _limit = null;
     _tick?.cancel();
     _tick = null;
     _releaseScreen();

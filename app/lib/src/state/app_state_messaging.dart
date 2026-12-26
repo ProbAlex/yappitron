@@ -1,12 +1,31 @@
-// Link previews and attachments: part of [YapApp] (see app_state.dart).
+// Link previews, attachments, message sending and content reporting: part of [YapApp]
+// (see app_state.dart).
 
 part of 'app_state.dart';
 
 extension YapAppMessaging on YapApp {
   // ---------------------------------------------------------- link previews
 
-
   Future<void> setLinkPreviews(bool on) => updateSettings((s) => s.linkPreviews = on);
+
+  /// Submit a voluntary moderation report to the server (`POST /api/v1/reports`).
+  /// Returns the created report id.
+  Future<String> reportContent({
+    required String reason,
+    String? targetUsername,
+    String? conversationId,
+    int? messageSeq,
+    String? details,
+    String? excerpt,
+  }) =>
+      api.submitReport(
+        reason: reason,
+        targetUsername: targetUsername,
+        conversationId: conversationId,
+        messageSeq: messageSeq,
+        details: details,
+        excerpt: excerpt,
+      );
 
   /// A card for the first link in [text], or none. Never blocks sending for long and never
   /// fails the send: a message goes out without a card if the page cannot be fetched.
@@ -33,7 +52,8 @@ extension YapAppMessaging on YapApp {
         // The picture goes up encrypted like any attachment, so the recipient fetches it from
         // our server and never contacts the linked site.
         final key = randomBytes(32);
-        final id = await api.uploadBlob(c.id, core.blobSeal(key, bytes));
+        final sealed = await core.blobSealAsync(key, bytes);
+        final id = await api.uploadBlob(c.id, sealed);
         final size = await imageSize(bytes);
         image = Attachment(id: id, key: key, name: 'preview', mime: p.imageMime!, size: bytes.length, width: size?.$1, height: size?.$2);
       }
@@ -45,12 +65,21 @@ extension YapAppMessaging on YapApp {
     }
   }
 
-  /// Send files (with an optional caption) as one message. Each file is encrypted on this
-  /// device under its own random key and only the ciphertext is uploaded.
-  Future<int?> sendFiles(Conversation c, List<OutgoingFile> files, {String caption = '', List<LinkPreview> previews = const []}) async {
+  /// Send files (with an optional caption and optional reply target) as one message. Each file is
+  /// encrypted on this device under its own random key and only the ciphertext is uploaded.
+  Future<int?> sendFiles(
+    Conversation c,
+    List<OutgoingFile> files, {
+    String caption = '',
+    List<LinkPreview> previews = const [],
+    int? replyToSeq,
+  }) async {
     if (files.isEmpty) return null;
     if (files.length > maxAttachmentsPerMessage) {
       throw ApiException(0, 'You can send up to $maxAttachmentsPerMessage files at once.');
+    }
+    if (replyToSeq != null && replyToSeq <= 0) {
+      throw ArgumentError.value(replyToSeq, 'replyToSeq', 'must be a positive sequence number');
     }
     for (final f in files) {
       if (f.bytes.length > maxAttachmentBytes) {
@@ -62,16 +91,17 @@ extension YapAppMessaging on YapApp {
     final uploaded = <String>[];
     final atts = <Attachment>[];
     busy.add(c.id);
-    notifyListeners();
+    _notifyStateChange(mlsChanged: false);
     ChatMessage? sent;
     try {
       for (final f in prepared) {
         final key = randomBytes(32);
-        final id = await api.uploadBlob(c.id, core.blobSeal(key, f.bytes));
+        final sealed = await core.blobSealAsync(key, f.bytes);
+        final id = await api.uploadBlob(c.id, sealed);
         uploaded.add(id);
         atts.add(Attachment(id: id, key: key, name: f.name, mime: f.mime, size: f.bytes.length, width: f.width, height: f.height));
       }
-      sent = await _post(c, caption.trim(), atts, previews);
+      sent = await _post(c, caption.trim(), atts, previews, replyToSeq: replyToSeq);
     } catch (_) {
       diagnostics.record('send', 'send.failed', 'Files were not sent');
       // Do not leave orphaned ciphertext on the server.
@@ -81,11 +111,10 @@ extension YapAppMessaging on YapApp {
       rethrow;
     } finally {
       busy.remove(c.id);
-      notifyListeners();
+      _notifyStateChange(mlsChanged: false);
     }
     return sent.seq;
   }
-
 
   /// The files as they will be sent: photos converted or re-encoded where the plan says so, and
   /// metadata removed (see photo_plan.dart and photo_prepare.dart). A photo that cannot be sent
@@ -108,7 +137,9 @@ extension YapAppMessaging on YapApp {
             ? MediaStrings.photoDamaged
             : e.encoderMissing
                 ? MediaStrings.photoCannotSendHere
-                : MediaStrings.photoCannotSend);
+                : kIsWeb
+                    ? MediaStrings.photoCannotSend
+                    : MediaStrings.photoCannotSendHere);
       }
     }
     return out;
@@ -132,9 +163,10 @@ extension YapAppMessaging on YapApp {
     return sent;
   }
 
-  /// Encrypt and post one message and do the local bookkeeping. [ctl] makes it a control message
-  /// (see docs/CORE_API.md): `rcpt`, `meta`, `timer` change state on every device and are not
-  /// shown; `sys` is a line shown in the chat ("ana added bo").
+  /// Encrypt and post one message and do the local bookkeeping. Serialized via `_exclusive` so
+  /// MLS encryption can never collide with staged commits or incoming log commits.
+  /// [ctl] makes it a control message (see docs/CORE_API.md): `rcpt`, `meta`, `timer` change state
+  /// on every device and are not shown; `sys` is a line shown in the chat ("ana added bo").
   Future<ChatMessage> _send(
     Conversation c, {
     String body = '',
@@ -143,8 +175,10 @@ extension YapAppMessaging on YapApp {
     String? ctl,
     Map<String, dynamic>? data,
     int? replyToSeq,
-  }) async {
+    void Function()? onPosted,
+  }) => _exclusive(() async {
     _checkCanSend(c);
+    if (!c.messagesLoaded) await ensureMessagesLoaded(c.id);
     final now = DateTime.now();
     // Ordinary messages carry the chat's timer (see app_state_expiry.dart); control messages never expire.
     final ex = ctl == null ? _exFor(c) : 0;
@@ -164,6 +198,7 @@ extension YapAppMessaging on YapApp {
     await _saveDevice();
     // Only ordinary messages may notify the other people's devices; control messages never do.
     final seq = await api.postMessage(c.id, 1, ct, notify: ctl == null);
+    onPosted?.call();
     final m = ChatMessage(
       seq: seq,
       mine: true,
@@ -177,27 +212,36 @@ extension YapAppMessaging on YapApp {
       ex: ex,
       rp: replyToSeq,
     );
-    if (ctl == null || m.isSystem) c.addMessage(m);
+    var messagesChanged = false;
+    if (ctl == null || m.isSystem) {
+      c.addMessage(m);
+      messagesChanged = true;
+    }
     c.sentSeqs.add(seq);
     // In a direct chat, sending clears the other person's draft; in a group others may still be typing.
-    if (ctl == null && !c.isGroup) c.typers.clear();
+    if (ctl == null && !c.isGroup && c.typers.isNotEmpty) {
+      c.typers.clear();
+      _typingDirtyConvs.add(c.id);
+    }
     _advanceOwn(c);
     if (ctl != 'rcpt' && ctl != 'call') _archiveQueue.add((conv: c.id, message: m));
-    if (ctl != null) _applyControl(c, m);
-    await _saveMessages(c);
+    if (ctl != null) {
+      _applyControl(c, m);
+      if (_controlMutatesMessages(ctl)) messagesChanged = true;
+    }
+    if (messagesChanged) await _saveMessages(c);
     await _saveConvs();
     _rt?.sendAck(c.id, c.lastSeq);
-    notifyListeners();
+    _notifyStateChange(mlsChanged: false, forceCall: ctl == 'call');
     _armExpiry();
     unawaited(_flushArchive());
     if (ctl == null && settings.sounds && foreground && calls.session == null) {
       unawaited(_messageSounds.play(incoming: false));
     }
     return m;
-  }
+  });
 
   // ------------------------------------------------------------ attachments
-
 
   /// The decrypted bytes of an attachment: downloaded and decrypted on first use, then kept in
   /// memory (up to [_blobCacheLimit]). With [keep] false the bytes are not kept: a large video
@@ -221,7 +265,7 @@ extension YapAppMessaging on YapApp {
         }
         final Uint8List plain;
         try {
-          plain = core.blobOpen(a.key, sealed);
+          plain = await core.blobOpenAsync(a.key, sealed);
         } on CoreException {
           throw AttachmentException(AttachmentFailure.decrypt, 0, 'This file is damaged and cannot be opened');
         }

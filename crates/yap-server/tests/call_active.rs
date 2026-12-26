@@ -494,7 +494,7 @@ async fn active_call_is_rate_limited_per_account() {
     };
     let (alice, bob, conv) = joined_pair(&h, "rate").await;
 
-    for n in 0..120 {
+    for n in 0..600 {
         let (s, v) = active(&h, &alice, conv).await;
         assert_eq!(s, StatusCode::OK, "request {n}: {v}");
     }

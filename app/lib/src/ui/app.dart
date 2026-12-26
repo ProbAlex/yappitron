@@ -23,20 +23,60 @@ ThemeMode themeModeFor(ThemePreference preference) => switch (preference) {
   ThemePreference.dark => ThemeMode.dark,
 };
 
-class YapRoot extends StatelessWidget {
+class YapRoot extends StatefulWidget {
   const YapRoot({super.key, required this.app, this.startupError});
 
   final YapApp? app;
   final Object? startupError;
 
   @override
+  State<YapRoot> createState() => _YapRootState();
+}
+
+class _YapRootState extends State<YapRoot> {
+  Phase? _lastPhase;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastPhase = widget.app?.phase;
+    widget.app?.rootChanges.addListener(_onRootChanged);
+  }
+
+  @override
+  void didUpdateWidget(YapRoot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app) {
+      oldWidget.app?.rootChanges.removeListener(_onRootChanged);
+      _lastPhase = widget.app?.phase;
+      widget.app?.rootChanges.addListener(_onRootChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.app?.rootChanges.removeListener(_onRootChanged);
+    super.dispose();
+  }
+
+  void _onRootChanged() {
+    final phase = widget.app?.phase;
+    if (phase != _lastPhase) {
+      _lastPhase = phase;
+      // Clear any pushed routes (ChatScreen, SettingsScreen, DevicesScreen) when leaving signedIn
+      // so they never stay stacked above AuthScreen or LinkScreen.
+      if (phase == Phase.signedOut || phase == Phase.awaitingApproval) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          yapNavigatorKey.currentState?.popUntil((r) => r.isFirst);
+        });
+      }
+    }
+    if (mounted) setState(() {});
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final app = this.app;
-    if (app == null) return _root(null);
-    return ListenableBuilder(
-      listenable: app.rootChanges,
-      builder: (context, _) => _root(app),
-    );
+    return _root(widget.app);
   }
 
   Widget _root(YapApp? app) {
@@ -78,7 +118,7 @@ class YapRoot extends StatelessWidget {
               );
             },
       home: app == null
-          ? _StartupFailure(error: startupError)
+          ? _StartupFailure(error: widget.startupError)
           : switch (app.phase) {
               Phase.booting => const _Splash(),
               Phase.signedOut => AuthScreen(app: app),

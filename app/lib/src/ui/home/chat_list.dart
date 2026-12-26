@@ -80,8 +80,14 @@ class _ChatListState extends State<ChatList> {
     final colors = context.yap;
     final blocked = app.blockedUsernames;
     final everything = app.chatsFor(ChatFilter.all);
+    final filtered = _filter == ChatFilter.all
+        ? everything
+        : filterChats(everything, _filter, app.settings);
+    final requestCount = everything
+        .where((c) => c.state == ConversationState.invited)
+        .length;
     final visible = [
-      for (final c in app.chatsFor(_filter))
+      for (final c in filtered)
         if (matchesSearch(c, _query, blocked: blocked)) c,
     ];
     final requests = [
@@ -194,7 +200,7 @@ class _ChatListState extends State<ChatList> {
             titleSpacing: YapSpace.xs,
             title: Text(HomeStrings.title, style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700)),
           ),
-          SliverToBoxAdapter(child: _toolbar(context)),
+          SliverToBoxAdapter(child: _toolbar(context, requestCount)),
           body,
         ],
       ),
@@ -207,28 +213,36 @@ class _ChatListState extends State<ChatList> {
   Widget _chatRow(BuildContext context, Conversation c, DateTime now) {
     final settings = app.settings;
     final pref = settings.prefOf(c.id);
-    final preview = chatPreview(c, blocked: app.blockedUsernames);
     final last = lastVisibleMessage(c, blocked: app.blockedUsernames);
-    final acts = chatActions(context, app, c, onDeleted: widget.onDeleted);
-    return ChatRow(
-      leading: YapAvatar(name: c.peer, live: preview.typing),
-      title: c.title,
-      preview: preview.text,
-      previewIsTyping: preview.typing,
-      time: last == null ? null : listTime(last.time, now),
-      unread: c.unread,
-      markedUnread: pref.markedUnread && c.unread == 0,
-      pinned: pref.isPinned,
-      muted: app.isMuted(c.id),
-      delivery: last != null && last.mine && !c.isGroup && !preview.typing
-          ? receiptOf(c, last)
-          : null,
-      selected: c.id == widget.selectedId,
-      onTap: () => widget.onOpen(c),
-      swipeStart: acts.swipeStart,
-      swipeEnd: acts.swipeEnd,
-      menu: acts.menu,
-      menuLabel: HomeStrings.moreActions(c.title),
+    final swipeActions = isTouchSwipePlatform
+        ? chatActions(context, app, c, onDeleted: widget.onDeleted)
+        : null;
+    return ListenableBuilder(
+      listenable: app.typingChanges(c.id),
+      builder: (context, _) {
+        final preview = chatPreview(c, blocked: app.blockedUsernames);
+        return ChatRow(
+          leading: YapAvatar(name: c.peer, live: preview.typing),
+          title: c.title,
+          preview: preview.text,
+          previewIsTyping: preview.typing,
+          time: last == null ? null : listTime(last.time, now),
+          unread: c.unread,
+          markedUnread: pref.markedUnread && c.unread == 0,
+          pinned: pref.isPinned,
+          muted: app.isMuted(c.id),
+          delivery: last != null && last.mine && !c.isGroup && !preview.typing
+              ? receiptOf(c, last)
+              : null,
+          selected: c.id == widget.selectedId,
+          onTap: () => widget.onOpen(c),
+          swipeStart: swipeActions?.swipeStart ?? const [],
+          swipeEnd: swipeActions?.swipeEnd ?? const [],
+          menuBuilder: () =>
+              chatActions(context, app, c, onDeleted: widget.onDeleted).menu,
+          menuLabel: HomeStrings.moreActions(c.title),
+        );
+      },
     );
   }
 
@@ -241,22 +255,18 @@ class _ChatListState extends State<ChatList> {
       time: last == null ? null : listTime(last.time, now),
       onTap: () => widget.onOpen(c),
       trailing: requestButtons(context, app, c),
-      menu: requestMenu(context, app, c),
+      menuBuilder: () => requestMenu(context, app, c),
       menuLabel: HomeStrings.moreActions(c.title),
     );
   }
 
-  Widget _toolbar(BuildContext context) {
+  Widget _toolbar(BuildContext context, int requestCount) {
     final colors = context.yap;
     final filters = [
       (ChatFilter.all, ChatActionStrings.filterAll, 0),
       (ChatFilter.unread, ChatActionStrings.filterUnread, 0),
       (ChatFilter.groups, ChatActionStrings.filterGroups, 0),
-      (
-        ChatFilter.requests,
-        ChatActionStrings.filterRequests,
-        app.chatsFor(ChatFilter.requests).length,
-      ),
+      (ChatFilter.requests, ChatActionStrings.filterRequests, requestCount),
     ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(

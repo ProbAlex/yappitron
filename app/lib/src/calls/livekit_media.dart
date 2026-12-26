@@ -8,11 +8,11 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_background/flutter_background.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 import 'package:livekit_client/livekit_client.dart' as lk;
 
-import '../ui/strings/calls.dart';
+import '../audio/wakelock_guard.dart';
+import '../platform/native_call_bridge.dart';
 import 'call_media.dart';
 
 class LiveKitCallMedia implements CallMedia {
@@ -23,6 +23,9 @@ class LiveKitCallMedia implements CallMedia {
   final _decryptFailed = <String>{};
   CallMediaStatus _status = CallMediaStatus.idle;
   bool _closed = false;
+  bool _screenShareFgsActive = false;
+  bool _wakelockHeld = false;
+  lk.CameraPosition _cameraPosition = lk.CameraPosition.front;
 
   @override
   Stream<void> get changes => _changes.stream;
@@ -33,12 +36,85 @@ class LiveKitCallMedia implements CallMedia {
   @override
   bool get anyDecryptFailure => _decryptFailed.isNotEmpty;
 
+  @override
+  bool get canSwitchCamera =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.android);
+
   void _notify() {
     if (!_closed) _changes.add(null);
   }
 
+  Future<void> _setWakelock(bool enable) async {
+    if (enable == _wakelockHeld) return;
+    _wakelockHeld = enable;
+    if (enable) {
+      await WakelockGuard.acquire();
+    } else {
+      await WakelockGuard.release();
+    }
+  }
+
+  /// Coordinates iOS CallKit audio session activation with LiveKit's WebRTC audio engine.
+  static Future<void> prepareForCallKit({required bool alreadyActivated}) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
+    try {
+      // ignore: experimental_member_use
+      await lk.AudioManager.instance.setAudioSessionManagementMode(
+        // ignore: experimental_member_use
+        lk.AudioSessionManagementMode.externalCallSystem,
+      );
+      // ignore: experimental_member_use
+      await lk.AudioManager.instance.setEngineAvailability(
+        alreadyActivated
+            // ignore: experimental_member_use
+            ? lk.AudioEngineAvailability.defaultAvailability
+            // ignore: experimental_member_use
+            : lk.AudioEngineAvailability.none,
+      );
+    } catch (_) {}
+  }
+
+  /// Called when CallKit fires `onAudioSessionActivated` / `onAudioSessionDeactivated`.
+  static Future<void> setExternalAudioActive(bool active) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
+    try {
+      // ignore: experimental_member_use
+      await lk.AudioManager.instance.setEngineAvailability(
+        active
+            // ignore: experimental_member_use
+            ? lk.AudioEngineAvailability.defaultAvailability
+            // ignore: experimental_member_use
+            : lk.AudioEngineAvailability.none,
+      );
+    } catch (_) {}
+  }
+
+  /// Hands audio session management back to LiveKit after a CallKit call ends.
+  static Future<void> releaseCallKitAudio() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
+    try {
+      // ignore: experimental_member_use
+      await lk.AudioManager.instance.setEngineAvailability(
+        // ignore: experimental_member_use
+        lk.AudioEngineAvailability.defaultAvailability,
+      );
+      // ignore: experimental_member_use
+      await lk.AudioManager.instance.setAudioSessionManagementMode(
+        // ignore: experimental_member_use
+        lk.AudioSessionManagementMode.automatic,
+      );
+    } catch (_) {}
+  }
+
   @override
-  Future<void> connect({required Uri url, required String token, required Uint8List key, required int keyIndex}) async {
+  Future<void> connect({
+    required Uri url,
+    required String token,
+    required Uint8List key,
+    required int keyIndex,
+  }) async {
     _status = CallMediaStatus.connecting;
     final kp = await lk.BaseKeyProvider.create(sharedKey: true);
     await kp.setRawKey(key, keyIndex: keyIndex);
@@ -60,6 +136,7 @@ class LiveKitCallMedia implements CallMedia {
     _listen(room);
     await room.connect(url.toString(), token);
     await room.setE2EEEnabled(true);
+    unawaited(_setWakelock(true));
     _status = CallMediaStatus.connected;
     _notify();
   }
@@ -119,39 +196,91 @@ class LiveKitCallMedia implements CallMedia {
 
   @override
   Future<void> setCamera(bool on) async {
-    await _room?.localParticipant?.setCameraEnabled(on);
+    await _room?.localParticipant?.setCameraEnabled(
+      on,
+      cameraCaptureOptions: lk.CameraCaptureOptions(
+        cameraPosition: _cameraPosition,
+        params: const lk.VideoParameters(dimensions: lk.VideoDimensions(640, 360)),
+      ),
+    );
     _notify();
   }
 
   @override
-  Future<bool> setScreenShare(bool on, {Future<String?> Function(List<({String id, String name})> sources)? pickScreen}) async {
+  Future<void> setSpeakerphoneOn(bool on) async {
+    if (kIsWeb) return;
+    if (defaultTargetPlatform != TargetPlatform.android &&
+        defaultTargetPlatform != TargetPlatform.iOS) {
+      return;
+    }
+    await lk.AudioManager.instance.setSpeakerOutputPreferred(on, force: on);
+    _notify();
+  }
+
+  @override
+  Future<void> switchCamera() async {
+    if (!canSwitchCamera) return;
+    final local = _room?.localParticipant;
+    if (local == null) return;
+    lk.LocalVideoTrack? cameraTrack;
+    for (final pub in local.videoTrackPublications) {
+      if (pub.source == lk.TrackSource.camera && pub.track is lk.LocalVideoTrack) {
+        cameraTrack = pub.track as lk.LocalVideoTrack;
+        break;
+      }
+    }
+    if (cameraTrack == null) return;
+    final next = _cameraPosition.switched();
+    await cameraTrack.setCameraPosition(next);
+    _cameraPosition = next;
+    _notify();
+  }
+
+  bool get _isDesktopNative =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.linux);
+
+  Future<void> _stopAndroidScreenShareFgs() async {
+    if (!_screenShareFgsActive) return;
+    _screenShareFgsActive = false;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      await NativeCallBridge.instance.setScreenShare(active: false);
+    }
+  }
+
+  @override
+  Future<bool> setScreenShare(
+    bool on, {
+    Future<String?> Function(List<({String id, String name})> sources)? pickScreen,
+  }) async {
     final local = _room?.localParticipant;
     if (local == null) return false;
     if (!on) {
-      await local.setScreenShareEnabled(false);
-      if (defaultTargetPlatform == TargetPlatform.android && FlutterBackground.isBackgroundExecutionEnabled) {
-        await FlutterBackground.disableBackgroundExecution();
+      try {
+        await local.setScreenShareEnabled(false);
+      } finally {
+        await _stopAndroidScreenShareFgs();
       }
       _notify();
       return false;
     }
     lk.ScreenShareCaptureOptions? options;
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      // Android: the user consents to MediaProjection first, then a mediaProjection foreground
-      // service starts, and only then is the screen track published (see android/ in docs/CALLS.md).
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      // Android: consent to MediaProjection first, elevate YapCallService with mediaProjection FGS
+      // via `tech.leafyserver.yappitron/callkit`, then publish the screen track.
       if (!await rtc.Helper.requestCapturePermission()) return false;
-      const config = FlutterBackgroundAndroidConfig(
-        notificationTitle: CallText.androidShareTitle,
-        notificationText: CallText.androidShareText,
-        notificationImportance: AndroidNotificationImportance.normal,
-        notificationIcon: AndroidResource(name: 'ic_launcher', defType: 'mipmap'),
+      await NativeCallBridge.instance.setScreenShare(active: true);
+      _screenShareFgsActive = true;
+      options = const lk.ScreenShareCaptureOptions(maxFrameRate: 15);
+    } else if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      // iOS: ReplayKit Broadcast Extension.
+      options = const lk.ScreenShareCaptureOptions(
+        useiOSBroadcastExtension: true,
+        maxFrameRate: 15,
       );
-      if (!await FlutterBackground.initialize(androidConfig: config)) return false;
-      if (!FlutterBackground.isBackgroundExecutionEnabled) {
-        await FlutterBackground.enableBackgroundExecution();
-      }
-    }
-    if (!kIsWeb) {
+    } else if (_isDesktopNative) {
       // Desktop: libwebrtc needs the source picked explicitly (the browser shows its own picker).
       final sources = await rtc.desktopCapturer.getSources(types: [rtc.SourceType.Screen]);
       if (sources.isEmpty) throw StateError('no screen to share');
@@ -162,7 +291,12 @@ class LiveKitCallMedia implements CallMedia {
       }
       options = lk.ScreenShareCaptureOptions(sourceId: id, maxFrameRate: 15);
     }
-    await local.setScreenShareEnabled(true, screenShareCaptureOptions: options);
+    try {
+      await local.setScreenShareEnabled(true, screenShareCaptureOptions: options);
+    } catch (_) {
+      await _stopAndroidScreenShareFgs();
+      rethrow;
+    }
     _notify();
     return true;
   }
@@ -217,6 +351,8 @@ class LiveKitCallMedia implements CallMedia {
       c();
     }
     _cancels.clear();
+    await _stopAndroidScreenShareFgs();
+    await _setWakelock(false);
     final room = _room;
     _room = null;
     if (room != null) {

@@ -1,6 +1,7 @@
 // The app's brain: authentication, the device and its encryption state, conversations, the
-// realtime connection, live typing, and multiple devices per account. UI listens to it as a
-// ChangeNotifier.
+// realtime connection, live typing, and multiple devices per account. UI can listen to scoped
+// listenables (`rootChanges`, `callChanges`, `lockChanges`, `chatListChanges`, `messagesChanges`,
+// `typingChanges`) or to `YapApp` itself as a ChangeNotifier.
 
 import 'dart:async';
 import 'dart:convert';
@@ -9,24 +10,26 @@ import 'package:flutter/foundation.dart';
 
 import '../api/api_client.dart';
 import '../api/realtime.dart';
-import '../calls/call_keys.dart';
-import '../calls/call_media.dart';
+import '../audio/message_sounds.dart';
 import '../audio/voice_limits.dart';
 import '../audio/voice_recorder.dart';
-import '../audio/message_sounds.dart';
+import '../calls/call_keys.dart';
+import '../calls/call_media.dart';
 import '../calls/livekit_media.dart';
 import '../core/codec.dart';
 import '../core/yap_core.dart';
 import '../data/local_store.dart';
+import '../platform/native_call_bridge.dart';
 import '../push/push_registrar.dart';
 import '../ui/strings/calls.dart';
-import '../ui/strings/media.dart';
-
 import '../ui/strings/chat.dart';
+import '../ui/strings/groups.dart';
+import '../ui/strings/media.dart';
 import '../ui/strings/settings.dart';
 import '../ui/strings/timer.dart';
 import '../ui/strings/voice.dart';
 import 'attachment_failure.dart';
+import 'call_session.dart';
 import 'diagnostics.dart';
 import 'ids.dart';
 import 'image_size.dart';
@@ -38,9 +41,7 @@ import 'photo_plan.dart';
 import 'photo_prepare.dart';
 import 'receipt_policy.dart';
 import 'recovery_key.dart';
-import 'call_session.dart';
 import 'settings.dart';
-import '../ui/strings/groups.dart';
 import 'settings_device.dart';
 
 part 'app_state_session.dart';
@@ -124,7 +125,12 @@ class YapApp extends ChangeNotifier {
       : api = ApiClient(serverUrl),
         _serverUrl = serverUrl {
     _rootKey = _currentRootKey();
+    _lockKey = _currentLockKey();
+    _callKey = _currentCallKey();
+    device.addListener(_onDeviceChanged);
   }
+
+  static final _queueZoneKey = Object();
 
   final YapCore core;
   final LocalStore store;
@@ -172,6 +178,7 @@ class YapApp extends ChangeNotifier {
   final _receiptTimer = Debouncer(const Duration(milliseconds: 1500));
 
   final Map<String, Conversation> _convs = {};
+  final Map<String, Future<void>> _loadingMessages = {};
   int? _device;
   DeviceState _deviceState = DeviceState.approved;
   Uint8List? _localKey;
@@ -189,8 +196,19 @@ class YapApp extends ChangeNotifier {
   Timer? _expiryTimer;
   Timer? _typingNotifyTimer;
   bool _typingNotifyPending = false;
+  final Set<String> _typingDirtyConvs = {};
+
   late _RootKey _rootKey;
-  final _rootChanges = _RootChanges();
+  late _LockKey _lockKey;
+  late String _callKey;
+  final _rootChanges = _Signal();
+  final _callChanges = _Signal();
+  final _lockChanges = _Signal();
+  final _chatListChanges = _Signal();
+  final Map<String, _Signal> _messageChanges = {};
+  final Map<String, _Signal> _typingChanges = {};
+  final Map<String, int> _notifiedRevisions = {};
+  String _messagesGlobalKey = '';
   bool _disposed = false;
 
   /// Off until the person turns it on: building a card means the gateway fetches the page, so
@@ -199,7 +217,11 @@ class YapApp extends ChangeNotifier {
   bool get linkPreviews => settings.linkPreviews;
 
   /// Settings that stay on this device (app lock, screen privacy). Never synced.
-  late final DeviceSettings device = DeviceSettings(store: store, derive: core.deriveKey, kdfSlow: core.kdfSlow);
+  late final DeviceSettings device = DeviceSettings(
+    store: store,
+    derive: core.deriveKey,
+    kdfSlow: core.kdfSlowAsync,
+  );
 
   /// Sync bookkeeping for the synced settings copy (see app_state_settings.dart).
   final _SettingsSync _sync = _SettingsSync();
@@ -246,6 +268,28 @@ class YapApp extends ChangeNotifier {
   /// theme, text scale, motion and haptics. Message and typing updates do not touch it.
   Listenable get rootChanges => _rootChanges;
 
+  /// Notifies when call state changes: active call, failed call, ringing, ongoing calls, or media.
+  Listenable get callChanges => _callChanges;
+
+  /// Notifies when phase or app-lock/PIN settings change.
+  Listenable get lockChanges => _lockChanges;
+
+  /// Notifies when the conversation list, previews, unreads, pins, mutes, pending deletes,
+  /// blocked users, or connection status change (not on live typing!).
+  Listenable get chatListChanges => _chatListChanges;
+
+  /// Notifies when messages, pins, edits, receipts, reactions, expiry, or membership change for
+  /// one conversation (not on live typing!).
+  Listenable messagesChanges(String convId) => _messageChanges.putIfAbsent(convId, () {
+        final c = _convs[convId];
+        if (c != null) _notifiedRevisions[convId] = c.revision;
+        return _Signal();
+      });
+
+  /// Notifies when live typing preview or indicators change for one conversation (without firing
+  /// `messagesChanges`, `callChanges`, `lockChanges`, `chatListChanges`, or `rootChanges`).
+  Listenable typingChanges(String convId) => _typingChanges.putIfAbsent(convId, _Signal.new);
+
   _RootKey _currentRootKey() => (
     phase: phase,
     theme: settings.theme,
@@ -255,11 +299,138 @@ class YapApp extends ChangeNotifier {
     haptics: settings.haptics,
   );
 
+  _LockKey _currentLockKey() => (
+    phase: phase,
+    hasPin: device.hasPin,
+    lockTimeout: device.lockTimeout,
+    hideInSwitcher: device.hideInSwitcher,
+  );
+
+  String _currentCallKey() {
+    final s = calls.session;
+    final f = calls.failed;
+    final out = StringBuffer()
+      ..write(calls.enabled)
+      ..write('|')
+      ..write(s == null ? '-' : '${s.callId}:${s.state.index}:${s.screenOpen}:${s.mic}:${s.camera}:${s.screen}:${s.speakerphone}:${s.reconnecting}:${s.notice}:${s.mediaSignature}')
+      ..write('|')
+      ..write(f == null ? '-' : '${f.callId}:${f.failure.index}')
+      ..write('|')
+      ..write(calls.activeCallLookupFailed.length)
+      ..write('|');
+    for (final e in calls.ongoingByChat.entries) {
+      out
+        ..write(e.key)
+        ..write('=')
+        ..write(e.value.callId)
+        ..write(',');
+    }
+    out.write('|');
+    for (final c in _convs.values) {
+      if (c.incomingCall != null) {
+        out
+          ..write(c.id)
+          ..write(':')
+          ..write(c.incomingCall!.callId)
+          ..write(',');
+      }
+    }
+    return out.toString();
+  }
+
+  String _currentMessagesGlobalKey() {
+    final blocked = blockedUsernames.toList()..sort();
+    return '${phase.index}|${settings.renderMarkdown}|${settings.confirmLinks}|${settings.sendRead}|${settings.sendDelivered}|${settings.typingMode.index}|${blocked.join(",")}|${busy.join(",")}';
+  }
+
+  void _onDeviceChanged() {
+    if (_disposed) return;
+    _notifyLockIfChanged();
+  }
+
   void _notifyRootIfChanged() {
     final next = _currentRootKey();
     if (next == _rootKey) return;
     _rootKey = next;
     _rootChanges.notify();
+  }
+
+  void _notifyLockIfChanged() {
+    final next = _currentLockKey();
+    if (next == _lockKey) return;
+    _lockKey = next;
+    _lockChanges.notify();
+  }
+
+  void _notifyCallIfChanged({bool force = false}) {
+    final next = _currentCallKey();
+    if (!force && next == _callKey) return;
+    _callKey = next;
+    _callChanges.notify();
+  }
+
+  void _notifyMessagesIfChanged({bool forceAll = false}) {
+    if (_messageChanges.isEmpty) return;
+    final gKey = _currentMessagesGlobalKey();
+    final globalChanged = forceAll || gKey != _messagesGlobalKey;
+    _messagesGlobalKey = gKey;
+    for (final id in _messageChanges.keys.toList()) {
+      final c = _convs[id];
+      final rev = c?.revision;
+      final prev = _notifiedRevisions[id];
+      if (globalChanged || rev != prev) {
+        if (rev == null) {
+          _notifiedRevisions.remove(id);
+        } else {
+          _notifiedRevisions[id] = rev;
+        }
+        _messageChanges[id]?.notify();
+      }
+    }
+  }
+
+  /// Typing-only notification: fires `typingChanges(convId)` and `YapApp` listeners without
+  /// touching `messagesChanges`, `callChanges`, `lockChanges`, `chatListChanges`, `rootChanges`,
+  /// or `callsOnStateChanged`.
+  void _notifyTypingOnly(Set<String> convIds) {
+    if (_disposed) return;
+    for (final id in convIds) {
+      _typingChanges[id]?.notify();
+    }
+    super.notifyListeners();
+  }
+
+  /// Call-only notification: fires `callChanges` and `YapApp` listeners without rebuilding
+  /// message lists, chat list, lock gate, root theme, or re-running `callsOnStateChanged`.
+  void _notifyCallOnly() {
+    if (_disposed) return;
+    _notifyCallIfChanged(force: true);
+    super.notifyListeners();
+  }
+
+  /// General state notification with fine-grained control over whether MLS membership changed
+  /// (and thus whether `callsOnStateChanged` must inspect the MLS epoch).
+  void _notifyStateChange({bool mlsChanged = false, bool forceCall = false}) {
+    if (_disposed) return;
+    // Flush any pending typing notifications cleanly before the general update.
+    _typingNotifyTimer?.cancel();
+    _typingNotifyTimer = null;
+    _typingNotifyPending = false;
+    if (_typingDirtyConvs.isNotEmpty) {
+      final dirty = Set<String>.of(_typingDirtyConvs);
+      _typingDirtyConvs.clear();
+      for (final id in dirty) {
+        _typingChanges[id]?.notify();
+      }
+    }
+    // Update the root first: a listener that throws must not leave the root on an old phase or theme.
+    _notifyRootIfChanged();
+    _notifyLockIfChanged();
+    _notifyMessagesIfChanged();
+    _notifyCallIfChanged(force: forceCall);
+    _chatListChanges.notify();
+    super.notifyListeners();
+    if (mlsChanged && calls.session != null) callsOnStateChanged();
   }
 
   /// Calls: availability, the call in progress and the ring state (see app_state_calls.dart).
@@ -298,6 +469,7 @@ class YapApp extends ChangeNotifier {
   Future<void> debugActAs(String name) async {
     username = name;
     _localKey = await store.secretKey('local.$name');
+    await device.setActiveUser(name);
   }
 
   /// Tests only: take in one decrypted history-archive row (see [YapAppArchive.archiveRow]).
@@ -342,25 +514,27 @@ class YapApp extends ChangeNotifier {
   Conversation? conversation(String id) => _convs[id];
 
   @override
-  void notifyListeners() {
-    if (_disposed) return;
-    // A full notification already carries the latest typing state, so drop any pending trailing one.
-    _typingNotifyTimer?.cancel();
-    _typingNotifyTimer = null;
-    _typingNotifyPending = false;
-    // Update the root first: a listener that throws must not leave the root on an old phase or theme.
-    _notifyRootIfChanged();
-    super.notifyListeners();
-    // A call in progress follows the group's key schedule: rotate when the epoch moved on.
-    if (calls.session != null) callsOnStateChanged();
-  }
+  void notifyListeners() => _notifyStateChange(mlsChanged: true);
 
   @override
   void dispose() {
     _disposed = true;
+    device.removeListener(_onDeviceChanged);
     _typingNotifyTimer?.cancel();
     _typingNotifyTimer = null;
+    _typingDirtyConvs.clear();
     _rootChanges.dispose();
+    _callChanges.dispose();
+    _lockChanges.dispose();
+    _chatListChanges.dispose();
+    for (final s in _messageChanges.values) {
+      s.dispose();
+    }
+    _messageChanges.clear();
+    for (final s in _typingChanges.values) {
+      s.dispose();
+    }
+    _typingChanges.clear();
     _approvalTimer?.cancel();
     _expiryTimer?.cancel();
     _deleteTimer?.cancel();
@@ -371,6 +545,10 @@ class YapApp extends ChangeNotifier {
     for (final s in _subs) {
       s.cancel();
     }
+    for (final s in calls.nativeSubs) {
+      s.cancel();
+    }
+    calls.nativeSubs.clear();
     for (final t in _draftExpiry.values) {
       t.cancel();
     }
@@ -394,7 +572,7 @@ class YapApp extends ChangeNotifier {
   }
 }
 
-class _RootChanges extends ChangeNotifier {
+class _Signal extends ChangeNotifier {
   void notify() => notifyListeners();
 }
 
@@ -405,6 +583,13 @@ typedef _RootKey = ({
   double textScale,
   bool reduceMotion,
   bool haptics,
+});
+
+typedef _LockKey = ({
+  Phase phase,
+  bool hasPin,
+  LockTimeout lockTimeout,
+  bool hideInSwitcher,
 });
 
 class _OutgoingDraft {

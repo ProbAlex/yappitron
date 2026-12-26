@@ -266,10 +266,12 @@ Rules and payloads are in [PUSH.md](PUSH.md); what the push service learns is in
 
 | Request | Response |
 |---|---|
-| `GET /api/v1/push/config` | `{web: {vapid_public}, fcm: bool}` (the VAPID key is generated on first start and sealed in the database under `YAP_SERVER_SECRET`) |
+| `GET /api/v1/push/config` | `{web: {vapid_public}, fcm: bool, apns_voip: bool}` (the VAPID key is generated on first start and sealed in the database under `YAP_SERVER_SECRET`) |
 | `PUT /api/v1/push/subscription` `{kind:"web", endpoint, p256dh, auth, show_sender, muted}` | `204`; one subscription per device (upsert) |
 | `PUT /api/v1/push/subscription` `{kind:"fcm", token, platform:"ios"\|"android", show_sender, muted}` | `204` (requires `YAP_FCM_PROJECT_ID` and `YAP_FCM_SERVICE_ACCOUNT_FILE` on the gateway) |
 | `DELETE /api/v1/push/subscription` | `204` |
+| `PUT /api/v1/push/voip` `{token, sandbox?, show_sender?}` | `204`; registers an iOS PushKit VoIP token for direct APNs HTTP/2 incoming calls (requires `YAP_APNS_*`) |
+| `DELETE /api/v1/push/voip` | `204` |
 | `PUT /api/v1/push/muted` `{muted:{conversationId: expiryMs}}` | `204`; `-1` means until turned off, at most 500 entries |
 
 Web Push endpoints must be `https` and public (unless the development-only
@@ -286,7 +288,9 @@ ports. Operator setup: [deploy/home/README.md](../deploy/home/README.md). The ve
 behaviour: [CALLS.md](CALLS.md) ("Spike results").
 
 - `GET /api/v1/calls/config` -> `{enabled, max_participants: 10}` (needs a session).
-- `POST /api/v1/conversations/{id}/call` with `{call_id}` -> `{token, room, identity, url}`.
+- `POST /api/v1/conversations/{id}/call` with `{call_id, video?}` -> `{token, room, identity, url}`.
+  - `video` is an optional boolean (default `false`) carried into native incoming-call notifications so Lock Screen CallKit / Android `CallStyle` displays audio vs. video.
+- `POST /api/v1/conversations/{id}/call/cancel` with `{call_id}` -> `204` (sends a silent/data `call_cancel` push so ringing devices stop immediately if the caller hangs up before anyone answers).
   - `call_id` is 16 to 32 random bytes, base64url. The caller picks it and the members share it
     inside the encrypted conversation. The gateway sees the random id in this token request, but
     it is never stored in the database.
@@ -323,6 +327,13 @@ behaviour: [CALLS.md](CALLS.md) ("Spike results").
 - Nothing about calls is persisted in the database. The token counters and mute/ring rate limits are
   in memory; active rooms are discovered from the SFU's room list (which keeps a room for the
   configured departure timeout after the last participant leaves, but empty rooms are ignored).
+
+## Moderation, session logout, and legal / discovery routes
+
+- `POST /api/v1/logout` -> `204` (revokes the current session token and closes its WebSocket).
+- `POST /api/v1/reports` `{reason, target_username?, conversation_id?, message_seq?, details?, excerpt?}` -> `201 {id}` (rate-limited to 20 per account per hour; reasons: `harassment`, `hate`, `spam`, `ncii`, `csae`, `threats`, `other`). Atomically records a moderation report and event for 24-hour review. Blocking a user (`PUT /api/v1/blocks/{username}`) also atomically records an idempotent developer moderation event. Suspended accounts (`accounts.suspended_at IS NOT NULL`) receive `403`.
+- `GET /privacy`, `GET /terms`, `GET /support`, `GET /delete-account`, `GET /child-safety` -> public HTML pages (no third-party assets or scripts).
+- `GET /.well-known/apple-app-site-association`, `GET /.well-known/assetlinks.json` -> Universal Links and Android App Links JSON (populated when `YAP_APPLE_TEAM_ID` / `YAP_ANDROID_SHA256` are set).
 
 ## Other
 

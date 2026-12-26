@@ -35,7 +35,11 @@ class GroupAppBarTitle extends StatelessWidget {
       excludeSemantics: true,
       child: InkWell(
         onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (_) => GroupInfoScreen(app: app, conversationId: c.id),
+          builder: (_) => GroupInfoScreen(
+            app: app,
+            conversationId: c.id,
+            onOpenChatSettings: (ctx) => showChatSettingsSheet(ctx, app, app.conversation(c.id) ?? c),
+          ),
         )),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -64,45 +68,68 @@ class ChatMenuButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = conversation;
-    final sharing = app.typingModeFor(c) == TypingMode.preview;
-    final actions = ChatActionsScope.maybeOf(context);
-    final entries = [
-      YapMenuAction(label: ChatStrings.searchInChat, icon: Icons.search, onTap: () async {
-        final seq = await showChatSearch(context, app, c);
-        if (seq != null) actions?.scrollToSeq(seq);
-      }),
-      YapMenuAction(label: ChatStrings.sharedMedia, icon: Icons.photo_library_outlined, onTap: () async {
-        final seq = await showSharedMedia(context, app, c);
-        if (seq != null) actions?.scrollToSeq(seq);
-      }),
-      const YapMenuDivider(),
-      YapMenuAction(
-        label: GroupStrings.shareTyping,
-        icon: sharing ? Icons.check_box_outlined : Icons.check_box_outline_blank,
-        onTap: () => app.setTypingMode(c, sharing ? TypingMode.indicator : TypingMode.preview),
-      ),
-      if (c.isGroup)
-        YapMenuAction(
-          label: GroupStrings.groupInfo,
-          icon: Icons.group_outlined,
-          onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => GroupInfoScreen(
-              app: app,
-              conversationId: c.id,
-              onChatSettings: () => showChatSettingsSheet(context, app, c),
-            ),
-          )),
-        ),
-      const YapMenuDivider(),
-      ...chatActions(context, app, c, onDeleted: onDeleted).menu,
-    ];
     return IconButton(
       tooltip: ChatStrings.chatMenuTooltip,
       icon: const Icon(Icons.more_vert),
       onPressed: () {
+        final c = app.conversation(conversation.id) ?? conversation;
+        final sharing = app.typingModeFor(c) == TypingMode.preview;
+        final actions = ChatActionsScope.maybeOf(context);
+        final entries = [
+          YapMenuAction(
+            label: ChatStrings.searchInChat,
+            icon: Icons.search,
+            onTap: () async {
+              final seq = await showChatSearch(context, app, c);
+              if (seq != null) actions?.scrollToSeq(seq);
+            },
+          ),
+          YapMenuAction(
+            label: ChatStrings.sharedMedia,
+            icon: Icons.photo_library_outlined,
+            onTap: () async {
+              final seq = await showSharedMedia(context, app, c);
+              if (seq != null) actions?.scrollToSeq(seq);
+            },
+          ),
+          const YapMenuDivider(),
+          YapMenuAction(
+            label: GroupStrings.shareTyping,
+            icon: sharing
+                ? Icons.check_box_outlined
+                : Icons.check_box_outline_blank,
+            onTap: () => app.setTypingMode(
+              c,
+              sharing ? TypingMode.indicator : TypingMode.preview,
+            ),
+          ),
+          if (c.isGroup)
+            YapMenuAction(
+              label: GroupStrings.groupInfo,
+              icon: Icons.group_outlined,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => GroupInfoScreen(
+                    app: app,
+                    conversationId: c.id,
+                    onOpenChatSettings: (ctx) => showChatSettingsSheet(
+                      ctx,
+                      app,
+                      app.conversation(c.id) ?? c,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          const YapMenuDivider(),
+          ...chatActions(context, app, c, onDeleted: onDeleted).menu,
+        ];
         final box = context.findRenderObject() as RenderBox;
-        showYapActionMenu(context, entries: entries, anchor: box.localToGlobal(Offset.zero) & box.size);
+        showYapActionMenu(
+          context,
+          entries: entries,
+          anchor: box.localToGlobal(Offset.zero) & box.size,
+        );
       },
     );
   }

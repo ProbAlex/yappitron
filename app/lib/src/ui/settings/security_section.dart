@@ -1,6 +1,8 @@
 // Security: the PIN and when it applies, the app switcher and screenshots (this device only),
 // the recovery key, linked devices and signing out.
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../../api/api_client.dart';
@@ -21,12 +23,29 @@ String describeWait(Duration d) {
   return '${(s / 3600).ceil()} hours';
 }
 
-class SecuritySection extends StatelessWidget {
+class SecuritySection extends StatefulWidget {
   const SecuritySection({super.key, required this.app, this.largeTitle});
   final YapApp app;
   final String? largeTitle;
 
+  @override
+  State<SecuritySection> createState() => _SecuritySectionState();
+}
+
+class _SecuritySectionState extends State<SecuritySection> {
+  late Listenable _listenable = _merge(widget.app);
+
+  static Listenable _merge(YapApp app) =>
+      Listenable.merge([app.rootChanges, app.chatListChanges, app.device]);
+
+  YapApp get app => widget.app;
   DeviceSettings get device => app.device;
+
+  @override
+  void didUpdateWidget(SecuritySection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app) _listenable = _merge(widget.app);
+  }
 
   Future<void> _setPin(BuildContext context) async {
     final pin = await showDialog<String>(context: context, builder: (_) => const _NewPinDialog());
@@ -85,9 +104,9 @@ class SecuritySection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([app, device]),
+      listenable: _listenable,
       builder: (context, _) {
-        return SettingsList(largeTitle: largeTitle, children: [
+        return SettingsList(largeTitle: widget.largeTitle, children: [
           SettingsGroup(
             children: [
               SettingsSwitchRow(
@@ -128,13 +147,14 @@ class SecuritySection extends StatelessWidget {
                 value: device.hideInSwitcher,
                 onChanged: (v) => device.setHideInSwitcher(v),
               ),
-              SettingsSwitchRow(
-                title: SettingsStrings.noCaptureTitle,
-                subtitle: SettingsStrings.noCaptureHelp,
-                icon: Icons.screenshot_monitor_outlined,
-                value: device.blockScreenshots,
-                onChanged: (v) => device.setBlockScreenshots(v),
-              ),
+              if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+                SettingsSwitchRow(
+                  title: SettingsStrings.noCaptureTitle,
+                  subtitle: SettingsStrings.noCaptureHelp,
+                  icon: Icons.screenshot_monitor_outlined,
+                  value: device.blockScreenshots,
+                  onChanged: (v) => device.setBlockScreenshots(v),
+                ),
             ],
           ),
           SettingsGroup(

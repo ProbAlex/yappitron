@@ -125,7 +125,7 @@ final List<SettingsSectionInfo> settingsSections = [
     icon: Icons.notifications_outlined,
     tone: SettingsTone.accent,
     visible: (app) => app.pushSupportedHere,
-    build: (app, t) => NotificationsSection(app: app),
+    build: (app, t) => NotificationsSection(app: app, largeTitle: t),
   ),
 ];
 
@@ -153,8 +153,18 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   String _selected = settingsSections.first.id;
+  late Listenable _listenable = _merge(widget.app);
+
+  static Listenable _merge(YapApp app) =>
+      Listenable.merge([app.rootChanges, app.chatListChanges]);
 
   YapApp get app => widget.app;
+
+  @override
+  void didUpdateWidget(SettingsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app) _listenable = _merge(widget.app);
+  }
 
   void _openPage(SettingsSectionInfo section) {
     Navigator.of(context).push(MaterialPageRoute<void>(
@@ -165,9 +175,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return Adaptive(
-      compact: (_) => _PhoneList(app: app, onOpen: _openPage),
-      medium: (_) => _TwoPane(app: app, selected: _selected, onSelect: (id) => setState(() => _selected = id)),
-      expanded: (_) => _TwoPane(app: app, selected: _selected, onSelect: (id) => setState(() => _selected = id)),
+      compact: (_) => _PhoneList(app: app, listenable: _listenable, onOpen: _openPage),
+      medium: (_) => _TwoPane(app: app, listenable: _listenable, selected: _selected, onSelect: (id) => setState(() => _selected = id)),
+      expanded: (_) => _TwoPane(app: app, listenable: _listenable, selected: _selected, onSelect: (id) => setState(() => _selected = id)),
     );
   }
 }
@@ -254,15 +264,16 @@ List<Widget> _sectionRows(
 }
 
 class _PhoneList extends StatelessWidget {
-  const _PhoneList({required this.app, required this.onOpen});
+  const _PhoneList({required this.app, required this.listenable, required this.onOpen});
   final YapApp app;
+  final Listenable listenable;
   final ValueChanged<SettingsSectionInfo> onOpen;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: ListenableBuilder(
-        listenable: app,
+        listenable: listenable,
         builder: (context, _) => SettingsList(
           largeTitle: SettingsStrings.settings,
           children: [
@@ -276,8 +287,9 @@ class _PhoneList extends StatelessWidget {
 }
 
 class _TwoPane extends StatelessWidget {
-  const _TwoPane({required this.app, required this.selected, required this.onSelect});
+  const _TwoPane({required this.app, required this.listenable, required this.selected, required this.onSelect});
   final YapApp app;
+  final Listenable listenable;
   final String selected;
   final ValueChanged<String> onSelect;
 
@@ -292,7 +304,7 @@ class _TwoPane extends StatelessWidget {
           SizedBox(
             width: 300,
             child: ListenableBuilder(
-              listenable: app,
+              listenable: listenable,
               builder: (context, _) => ListView(
                 padding: const EdgeInsets.only(bottom: YapSpace.xxl),
                 children: [

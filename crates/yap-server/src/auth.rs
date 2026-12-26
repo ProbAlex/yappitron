@@ -4,10 +4,13 @@
 //! never reach the server (OPAQUE); rate-limit counters live in RAM; nothing here logs
 //! request data.
 
+use std::convert::Infallible;
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{ConnectInfo, FromRequestParts, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
@@ -59,17 +62,43 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Optional peer socket address populated when served via `into_make_service_with_connect_info`.
+/// In-memory unit tests without `ConnectInfo` receive `PeerAddr(None)`.
+pub struct PeerAddr(pub Option<SocketAddr>);
+
+impl<S: Send + Sync> FromRequestParts<S> for PeerAddr {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        Ok(Self(
+            parts
+                .extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|ci| ci.0),
+        ))
+    }
+}
+
 /// Client address for in-RAM rate limiting only (never stored or logged).
 ///
-/// The gateway sits behind exactly one trusted proxy, which appends the address it saw to
-/// `X-Forwarded-For`. The LAST entry is therefore the real client; earlier entries are whatever
-/// the client claimed and can be forged to dodge per-address limits.
-fn client_ip(headers: &HeaderMap) -> String {
+/// The gateway sits behind at most one trusted proxy, which appends the address it saw to
+/// `X-Forwarded-For` (either by extending the last header or by adding a new header line).
+/// Reading the LAST `X-Forwarded-For` header's LAST non-empty entry prevents clients from
+/// forging earlier headers/entries to dodge per-address limits; when absent, falls back to the
+/// TCP peer address (`ConnectInfo<SocketAddr>`).
+fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
     headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.rsplit(',').map(str::trim).find(|s| !s.is_empty()))
+        .get_all("x-forwarded-for")
+        .iter()
+        .rev()
+        .filter_map(|v| v.to_str().ok())
+        .find_map(|v| {
+            v.rsplit(',')
+                .map(str::trim)
+                .find(|s| !s.is_empty() && s.len() <= 64)
+        })
         .map(str::to_string)
+        .or_else(|| peer.map(|addr| addr.ip().to_string()))
         .unwrap_or_else(|| "unknown".into())
 }
 
@@ -115,6 +144,7 @@ pub struct VerifyBody {
 async fn request_code(
     st: &AppState,
     headers: &HeaderMap,
+    peer: Option<SocketAddr>,
     purpose: Purpose,
     email_in: &str,
 ) -> ApiResult<StatusCode> {
@@ -122,18 +152,19 @@ async fn request_code(
         Secrets::normalize_email(email_in).ok_or(ApiError::BadRequest("invalid email address"))?;
     let email_hmac = st.secrets.email_hmac(&email);
 
-    let ip = client_ip(headers);
-    let per_ip = st.limiter.allow(
+    let ip = client_ip(headers, peer);
+    if !st.auth_limiter.allow(
         &format!("code-ip:{ip}"),
         st.code_limit_per_ip,
         Duration::from_secs(3600),
-    );
-    let per_email = st.limiter.allow(
+    ) {
+        return Err(ApiError::TooManyRequests);
+    }
+    if !st.auth_limiter.allow(
         &format!("code-email:{}", hex(&email_hmac)),
         3,
         Duration::from_secs(900),
-    );
-    if !(per_ip && per_email) {
+    ) {
         return Err(ApiError::TooManyRequests);
     }
 
@@ -198,14 +229,15 @@ async fn request_code(
 async fn verify_code(
     st: &AppState,
     headers: &HeaderMap,
+    peer: Option<SocketAddr>,
     purpose: Purpose,
     email_in: &str,
     code: &str,
 ) -> ApiResult<Value> {
     const INVALID: ApiError = ApiError::BadRequest("invalid or expired code");
 
-    let ip = client_ip(headers);
-    if !st.limiter.allow(
+    let ip = client_ip(headers, peer);
+    if !st.auth_limiter.allow(
         &format!("verify-ip:{ip}"),
         // Three tries per code requested (30 an hour by default).
         st.code_limit_per_ip.saturating_mul(3),
@@ -255,37 +287,41 @@ async fn verify_code(
 
 pub async fn signup_request_code(
     State(st): State<AppState>,
+    PeerAddr(peer): PeerAddr,
     headers: HeaderMap,
     Json(b): Json<EmailBody>,
 ) -> ApiResult<StatusCode> {
-    request_code(&st, &headers, Purpose::Signup, &b.email).await
+    request_code(&st, &headers, peer, Purpose::Signup, &b.email).await
 }
 
 pub async fn signup_verify_code(
     State(st): State<AppState>,
+    PeerAddr(peer): PeerAddr,
     headers: HeaderMap,
     Json(b): Json<VerifyBody>,
 ) -> ApiResult<Json<Value>> {
     Ok(Json(
-        verify_code(&st, &headers, Purpose::Signup, &b.email, &b.code).await?,
+        verify_code(&st, &headers, peer, Purpose::Signup, &b.email, &b.code).await?,
     ))
 }
 
 pub async fn reset_request_code(
     State(st): State<AppState>,
+    PeerAddr(peer): PeerAddr,
     headers: HeaderMap,
     Json(b): Json<EmailBody>,
 ) -> ApiResult<StatusCode> {
-    request_code(&st, &headers, Purpose::Reset, &b.email).await
+    request_code(&st, &headers, peer, Purpose::Reset, &b.email).await
 }
 
 pub async fn reset_verify_code(
     State(st): State<AppState>,
+    PeerAddr(peer): PeerAddr,
     headers: HeaderMap,
     Json(b): Json<VerifyBody>,
 ) -> ApiResult<Json<Value>> {
     Ok(Json(
-        verify_code(&st, &headers, Purpose::Reset, &b.email, &b.code).await?,
+        verify_code(&st, &headers, peer, Purpose::Reset, &b.email, &b.code).await?,
     ))
 }
 
@@ -322,9 +358,27 @@ pub struct SignupFinishBody {
 
 pub async fn signup_start(
     State(st): State<AppState>,
+    PeerAddr(peer): PeerAddr,
+    headers: HeaderMap,
     Json(b): Json<SignupStartBody>,
 ) -> ApiResult<Json<Value>> {
-    ticket_email(&st, &b.ticket, Purpose::Signup).await?;
+    let ip = client_ip(&headers, peer);
+    let ip_limit = st.code_limit_per_ip.saturating_mul(2).max(20);
+    if !st.auth_limiter.allow(
+        &format!("signup-ip:{ip}"),
+        ip_limit,
+        Duration::from_secs(1800),
+    ) {
+        return Err(ApiError::TooManyRequests);
+    }
+    let email_hmac = ticket_email(&st, &b.ticket, Purpose::Signup).await?;
+    if !st.auth_limiter.allow(
+        &format!("signup-email:{}", hex(&email_hmac)),
+        20,
+        Duration::from_secs(1800),
+    ) {
+        return Err(ApiError::TooManyRequests);
+    }
     let name =
         username::canonicalize(&b.username).map_err(|e| ApiError::BadRequest(e.message()))?;
     let taken: bool =
@@ -404,22 +458,41 @@ pub struct LoginFinishBody {
     finalization: String,
 }
 
+/// Constant-length placeholder for invalid usernames in `login_start` so huge unvalidated
+/// inputs can never bloat `RateLimiter` or `login_states`. Leading `_` is forbidden for real
+/// accounts, so it can never collide with a registered username.
+const INVALID_LOGIN_USER: &str = "_invalid_";
+
 pub async fn login_start(
     State(st): State<AppState>,
+    PeerAddr(peer): PeerAddr,
     headers: HeaderMap,
     Json(b): Json<LoginStartBody>,
 ) -> ApiResult<Json<Value>> {
-    // An invalid username can't exist; carry on as for an unknown user so the reply is the same.
-    let name = username::canonicalize(&b.username).unwrap_or_else(|_| b.username.to_lowercase());
+    // An invalid (or >24-char) username can't exist; carry on with a fixed-length dummy key and
+    // identifier so the reply shape stays identical without storing attacker-controlled blobs.
+    let (name, rl_user_key) = match username::canonicalize(&b.username) {
+        Ok(canonical) => {
+            let key = format!("login-user:{canonical}");
+            (canonical, key)
+        }
+        Err(_) => (
+            INVALID_LOGIN_USER.to_string(),
+            format!("login-user:{INVALID_LOGIN_USER}"),
+        ),
+    };
 
-    let ip = client_ip(&headers);
-    let ok_ip = st
-        .limiter
-        .allow(&format!("login-ip:{ip}"), 60, Duration::from_secs(600));
-    let ok_user = st
-        .limiter
-        .allow(&format!("login-user:{name}"), 10, Duration::from_secs(300));
-    if !(ok_ip && ok_user) {
+    let ip = client_ip(&headers, peer);
+    if !st
+        .auth_limiter
+        .allow(&format!("login-ip:{ip}"), 60, Duration::from_secs(600))
+    {
+        return Err(ApiError::TooManyRequests);
+    }
+    if !st
+        .auth_limiter
+        .allow(&rl_user_key, 10, Duration::from_secs(300))
+    {
         return Err(ApiError::TooManyRequests);
     }
 
@@ -485,6 +558,17 @@ pub async fn login_finish(
         .map_err(|_| ApiError::Unauthorized)?;
     // Unknown users never get here with a valid finalization, but make that explicit.
     let account_id = account_id.ok_or(ApiError::Unauthorized)?;
+
+    let suspended: Option<bool> =
+        sqlx::query_scalar("SELECT (suspended_at IS NOT NULL) FROM accounts WHERE id = $1")
+            .bind(account_id)
+            .fetch_optional(&st.db)
+            .await?;
+    match suspended {
+        Some(true) => return Err(ApiError::Forbidden("account suspended")),
+        None => return Err(ApiError::Unauthorized),
+        Some(false) => {}
+    }
 
     let (token, token_hash) = random_token();
     sqlx::query(
@@ -563,12 +647,18 @@ pub async fn reset_finish(
     .await?
     .ok_or(ApiError::Unauthorized)?;
 
-    // A password reset signs out every session.
+    let device_ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM devices WHERE account_id = $1")
+        .bind(account_id)
+        .fetch_all(&mut *tx)
+        .await?;
+
+    // A password reset signs out every session and closes live sockets.
     sqlx::query("DELETE FROM sessions WHERE account_id = $1")
         .bind(account_id)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    st.hub.close_devices(&device_ids);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -587,15 +677,20 @@ pub struct Session {
 /// Resolve a raw session token.
 pub async fn session_for_token(st: &AppState, token: &str) -> ApiResult<Session> {
     let token_hash = hash_token(token)?;
-    let row: Option<(Uuid, Option<Uuid>, Option<String>)> = sqlx::query_as(
-        "SELECT s.account_id, s.device_id, d.status
-         FROM sessions s LEFT JOIN devices d ON d.id = s.device_id
+    let row: Option<(Uuid, Option<Uuid>, Option<String>, bool)> = sqlx::query_as(
+        "SELECT s.account_id, s.device_id, d.status, (a.suspended_at IS NOT NULL)
+         FROM sessions s
+         JOIN accounts a ON a.id = s.account_id
+         LEFT JOIN devices d ON d.id = s.device_id
          WHERE s.token_hash = $1 AND s.expires_at > now()",
     )
     .bind(&token_hash)
     .fetch_optional(&st.db)
     .await?;
-    let (account, device, device_status) = row.ok_or(ApiError::Unauthorized)?;
+    let (account, device, device_status, suspended) = row.ok_or(ApiError::Unauthorized)?;
+    if suspended {
+        return Err(ApiError::Forbidden("account suspended"));
+    }
     // A removed device is signed out everywhere, even if a session row somehow survived.
     if device_status.as_deref() == Some("revoked") {
         return Err(ApiError::Unauthorized);
@@ -623,6 +718,19 @@ pub async fn authenticate(st: &AppState, headers: &HeaderMap) -> ApiResult<Uuid>
     Ok(session(st, headers).await?.account)
 }
 
+/// `POST /api/v1/logout`: revoke the caller's current session and close its device's WebSocket.
+pub async fn logout(State(st): State<AppState>, headers: HeaderMap) -> ApiResult<StatusCode> {
+    let s = session(&st, &headers).await?;
+    sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
+        .bind(&s.token_hash)
+        .execute(&st.db)
+        .await?;
+    if let Some(device) = s.device {
+        st.hub.close_devices(&[device]);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub async fn me(State(st): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let account_id = authenticate(&st, &headers).await?;
     let name: String = sqlx::query_scalar("SELECT username FROM accounts WHERE id = $1")
@@ -636,32 +744,40 @@ pub async fn me(State(st): State<AppState>, headers: HeaderMap) -> ApiResult<Jso
 mod tests {
     use super::*;
 
-    fn headers(xff: Option<&str>) -> HeaderMap {
+    fn headers(xffs: &[&str]) -> HeaderMap {
         let mut h = HeaderMap::new();
-        if let Some(v) = xff {
-            h.insert("x-forwarded-for", v.parse().unwrap());
+        for v in xffs {
+            h.append("x-forwarded-for", v.parse().unwrap());
         }
         h
     }
 
     #[test]
-    fn client_ip_is_the_last_forwarded_entry() {
-        assert_eq!(client_ip(&headers(Some("203.0.113.9"))), "203.0.113.9");
+    fn client_ip_is_the_last_forwarded_entry_of_the_last_header() {
+        assert_eq!(client_ip(&headers(&["203.0.113.9"]), None), "203.0.113.9");
         // A forged first entry must not be trusted: the proxy appended the real one last.
         assert_eq!(
-            client_ip(&headers(Some("6.6.6.6, 203.0.113.9"))),
+            client_ip(&headers(&["6.6.6.6, 203.0.113.9"]), None),
             "203.0.113.9"
         );
         assert_eq!(
-            client_ip(&headers(Some("6.6.6.6,  203.0.113.9 "))),
+            client_ip(&headers(&["6.6.6.6,  203.0.113.9 "]), None),
             "203.0.113.9"
         );
-        assert_eq!(client_ip(&headers(Some("203.0.113.9, "))), "203.0.113.9");
+        assert_eq!(client_ip(&headers(&["203.0.113.9, "]), None), "203.0.113.9");
+        // Multiple X-Forwarded-For headers: trust the LAST header added by the proxy.
+        assert_eq!(
+            client_ip(&headers(&["1.2.3.4", "5.6.7.8, 203.0.113.9"]), None),
+            "203.0.113.9"
+        );
     }
 
     #[test]
-    fn missing_header_falls_back() {
-        assert_eq!(client_ip(&headers(None)), "unknown");
-        assert_eq!(client_ip(&headers(Some(""))), "unknown");
+    fn missing_header_falls_back_to_peer_then_unknown() {
+        let peer: SocketAddr = "198.51.100.42:54321".parse().unwrap();
+        assert_eq!(client_ip(&headers(&[]), Some(peer)), "198.51.100.42");
+        assert_eq!(client_ip(&headers(&[""]), Some(peer)), "198.51.100.42");
+        assert_eq!(client_ip(&headers(&[]), None), "unknown");
+        assert_eq!(client_ip(&headers(&[""]), None), "unknown");
     }
 }

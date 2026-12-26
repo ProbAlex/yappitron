@@ -17,6 +17,9 @@ import 'package:yappitron/src/state/settings.dart';
 class _NoCore implements CoreBackend {
   @override
   Uint8List call(Uint8List request) => throw StateError('no core in this test');
+
+  @override
+  Future<Uint8List> callAsync(Uint8List request) async => call(request);
 }
 
 YapApp _app({int defaultTimer = 0}) {

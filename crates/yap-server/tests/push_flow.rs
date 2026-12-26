@@ -7,6 +7,7 @@
 mod common;
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,18 +16,24 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64_STD;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use common::{Client, Harness, Ws, push_harness};
 use p256::SecretKey;
 use p256::ecdh::diffie_hellman;
 use p256::elliptic_curve::sec1::ToEncodedPoint;
 use rand::RngCore;
-use ring::signature::{RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
+use ring::rand::SystemRandom;
+use ring::signature::{
+    ECDSA_P256_SHA256_FIXED, ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair,
+    RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey,
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 use yap_server::calls::Calls;
 use yap_server::config::CallsConfig;
 use yap_server::push::PushOptions;
+use yap_server::push::apns::Apns;
 use yap_server::push::fcm::Fcm;
 
 // ---------------------------------------------------------------- fake push service and FCM
@@ -41,6 +48,7 @@ struct Fake {
     plan: Arc<Mutex<HashMap<String, Script>>>,
     /// The service account's public key, to check the FCM token request's signature.
     rsa_public: Arc<Vec<u8>>,
+    token_seq: Arc<AtomicUsize>,
 }
 
 #[derive(Clone, Debug)]
@@ -56,6 +64,7 @@ impl Fake {
             got: Arc::default(),
             plan: Arc::default(),
             rsa_public: Arc::new(rsa_public),
+            token_seq: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -100,13 +109,25 @@ async fn route(
     });
     if path == "/token" {
         verify_assertion(&body, &f.rsa_public);
+        let n = f.token_seq.fetch_add(1, Ordering::SeqCst) + 1;
         return (
             StatusCode::OK,
-            json!({"access_token": "tok-1", "expires_in": 3600}).to_string(),
+            json!({"access_token": format!("tok-{n}"), "expires_in": 3600}).to_string(),
         );
     }
+    if let Some((status, text)) = f
+        .plan
+        .lock()
+        .unwrap()
+        .get_mut(&path)
+        .and_then(VecDeque::pop_front)
+    {
+        return (StatusCode::from_u16(status).unwrap(), text);
+    }
     if path.ends_with(":send") {
-        if headers.get("authorization").map(String::as_str) != Some("Bearer tok-1") {
+        let current = f.token_seq.load(Ordering::SeqCst);
+        let expected = format!("Bearer tok-{current}");
+        if headers.get("authorization").map(String::as_str) != Some(expected.as_str()) {
             return (StatusCode::UNAUTHORIZED, String::new());
         }
         let text = String::from_utf8_lossy(&body);
@@ -119,14 +140,10 @@ async fn route(
             json!({"name": "projects/x/messages/1"}).to_string(),
         );
     }
-    let (status, text) = f
-        .plan
-        .lock()
-        .unwrap()
-        .get_mut(&path)
-        .and_then(VecDeque::pop_front)
-        .unwrap_or((201, String::new()));
-    (StatusCode::from_u16(status).unwrap(), text)
+    if path.starts_with("/3/device/") {
+        return (StatusCode::OK, String::new());
+    }
+    (StatusCode::CREATED, String::new())
 }
 
 /// Checks the RS256 signature of the service account's JWT (RFC 7523 assertion) and its claims.
@@ -368,6 +385,7 @@ async fn config_and_subscription_routes_are_checked() {
     assert_eq!(public.len(), 65);
     assert_eq!(public[0], 0x04);
     assert_eq!(v["fcm"], false);
+    assert_eq!(v["apns_voip"], false);
 
     let browser = Browser::new();
     let path = "/api/v1/push/subscription";
@@ -448,6 +466,7 @@ async fn web_ping_is_encrypted_and_carries_only_the_chat_id() {
         PushOptions {
             allow_http: true,
             fcm: None,
+            apns: None,
         },
         None,
     )
@@ -513,6 +532,7 @@ async fn show_sender_adds_the_username_and_nothing_else() {
         PushOptions {
             allow_http: true,
             fcm: None,
+            apns: None,
         },
         None,
     )
@@ -545,6 +565,7 @@ async fn old_clients_and_explicit_false_never_push() {
         PushOptions {
             allow_http: true,
             fcm: None,
+            apns: None,
         },
         None,
     )
@@ -573,6 +594,7 @@ async fn the_sender_never_gets_a_push_and_a_connected_device_gets_none() {
         PushOptions {
             allow_http: true,
             fcm: None,
+            apns: None,
         },
         None,
     )
@@ -622,6 +644,7 @@ async fn a_muted_chat_gets_no_push_until_unmuted() {
         PushOptions {
             allow_http: true,
             fcm: None,
+            apns: None,
         },
         None,
     )
@@ -662,6 +685,7 @@ async fn a_blocked_sender_never_pushes_until_unblocked() {
         PushOptions {
             allow_http: true,
             fcm: None,
+            apns: None,
         },
         None,
     )
@@ -698,6 +722,7 @@ async fn a_dead_subscription_is_deleted() {
         PushOptions {
             allow_http: true,
             fcm: None,
+            apns: None,
         },
         None,
     )
@@ -733,6 +758,7 @@ async fn a_server_error_is_retried_once_and_then_given_up() {
         PushOptions {
             allow_http: true,
             fcm: None,
+            apns: None,
         },
         None,
     )
@@ -783,6 +809,7 @@ async fn one_push_per_device_per_chat_every_three_seconds() {
         PushOptions {
             allow_http: true,
             fcm: None,
+            apns: None,
         },
         None,
     )
@@ -817,6 +844,7 @@ async fn a_call_rings_once_with_a_call_payload() {
         PushOptions {
             allow_http: true,
             fcm: None,
+            apns: None,
         },
         Some(calls),
     )
@@ -854,9 +882,20 @@ async fn a_call_rings_once_with_a_call_payload() {
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].headers["ttl"], "30");
     assert_eq!(got[0].headers["urgency"], "high");
-    // A call carries no sender name, even with show_sender on.
+    // Call honors show_sender and carries call_id, deterministic UUIDv5, and video flag.
     let payload: Value = serde_json::from_slice(&browser.decrypt(&got[0].body)).unwrap();
-    assert_eq!(payload, json!({"t": "call", "c": conv.to_string()}));
+    let expected_uuid = yap_server::push::call_uuid(conv, &call_id).to_string();
+    assert_eq!(
+        payload,
+        json!({
+            "t": "call",
+            "c": conv.to_string(),
+            "f": alice.username,
+            "call_id": call_id,
+            "uuid": expected_uuid,
+            "video": false,
+        })
+    );
 
     // Joining the same call again does not ring Bob again; the sender is never rung.
     let (s, _) = alice
@@ -883,6 +922,7 @@ async fn native_push_goes_through_fcm_with_collapse_keys() {
         PushOptions {
             allow_http: true,
             fcm: Some(fcm),
+            apns: None,
         },
         None,
     )
@@ -907,9 +947,15 @@ async fn native_push_goes_through_fcm_with_collapse_keys() {
         json!({"title": "Yappitron", "body": "New message"})
     );
     assert_eq!(m["data"], json!({"c": conv.to_string(), "t": "msg"}));
+    assert_eq!(m["android"]["priority"], "HIGH");
+    assert_eq!(m["android"]["ttl"], "3600s");
     assert_eq!(m["android"]["collapse_key"], conv.to_string());
     assert_eq!(m["android"]["notification"]["tag"], conv.to_string());
+    assert_eq!(m["android"]["notification"]["channel_id"], "messages");
+    assert_eq!(m["apns"]["headers"]["apns-push-type"], "alert");
+    assert_eq!(m["apns"]["headers"]["apns-priority"], "10");
     assert_eq!(m["apns"]["headers"]["apns-collapse-id"], conv.to_string());
+    assert_eq!(m["apns"]["payload"]["aps"]["sound"], "default");
     assert!(!sent[0].body.is_empty());
 
     // With show_sender, the username is the title. Nothing else changes. (Same chat within 3 s:
@@ -936,4 +982,497 @@ async fn native_push_goes_through_fcm_with_collapse_keys() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let _ = std::fs::remove_file(sa_path);
+}
+
+fn apns_key() -> (String, Vec<u8>) {
+    let rng = SystemRandom::new();
+    let doc = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+    let pair =
+        EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, doc.as_ref(), &rng).unwrap();
+    let public = pair.public_key().as_ref().to_vec();
+    let pem = format!(
+        "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+        B64_STD.encode(doc.as_ref())
+    );
+    (pem, public)
+}
+
+async fn voip_rows(h: &Harness, device: &Client) -> i64 {
+    let id: Uuid = device.device_id.parse().unwrap();
+    sqlx::query_scalar("SELECT count(*) FROM voip_subscriptions WHERE device_id = $1")
+        .bind(id)
+        .fetch_one(&h.db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn apns_voip_delivers_without_duplicate_fcm_and_call_cancel_uses_same_uuid() {
+    let (rsa_pem, rsa_pub) = fcm_key();
+    let (p8_pem, p256_pub) = apns_key();
+    let fake = Fake::new(rsa_pub);
+    let base = serve_fake(fake.clone()).await;
+    let sa_path = write_service_account(&rsa_pem, &base);
+    let fcm = Fcm::load(&sa_path, "yap-test", &base).expect("fcm loads");
+    let apns = Apns::from_pkcs8_pem(
+        &p8_pem,
+        "KEY1234567",
+        "TEAM123456",
+        "tech.leafyserver.yappitron",
+        Some(base.clone()),
+    )
+    .expect("apns loads");
+    let calls = Calls::new(&CallsConfig {
+        key: "APItest".into(),
+        secret: "test-livekit-secret-0123456789abcdef".into(),
+        internal: url::Url::parse("http://127.0.0.1:9").unwrap(),
+    });
+    let Some(h) = push_harness(
+        PushOptions {
+            allow_http: true,
+            fcm: Some(fcm),
+            apns: Some(apns),
+        },
+        Some(calls),
+    )
+    .await
+    else {
+        return;
+    };
+    let (alice, bob, conv) = pair(&h).await;
+
+    let (_, cfg) = bob.get(&h, "/api/v1/push/config").await;
+    assert_eq!(cfg["fcm"], true);
+    assert_eq!(cfg["apns_voip"], true);
+
+    // Invalid VoIP tokens are refused.
+    for bad in ["", "has space", "../etc/passwd", "a?b=1"] {
+        let (s, _) = h
+            .authed(
+                Method::PUT,
+                "/api/v1/push/voip",
+                &bob.token,
+                Some(json!({"token": bad})),
+            )
+            .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad:?}");
+    }
+
+    // Bob's iOS device registers BOTH an FCM token (for messages & call_cancel) AND a VoIP token.
+    subscribe(
+        &h,
+        &bob,
+        json!({"kind": "fcm", "token": "tok-bob-ios", "platform": "ios", "show_sender": true, "muted": {}}),
+    )
+    .await;
+    let (s, v) = h
+        .authed(
+            Method::PUT,
+            "/api/v1/push/voip",
+            &bob.token,
+            Some(json!({"token": "aabbccdd11223344", "sandbox": true, "show_sender": true})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
+    assert_eq!(voip_rows(&h, &bob).await, 1);
+
+    // Alice starts a video call: Bob gets a direct APNs VoIP push and NO duplicate FCM alert.
+    let call_id = B64.encode([42u8; 16]);
+    let expected_uuid = yap_server::push::call_uuid(conv, &call_id).to_string();
+    let (s, v) = alice
+        .post(
+            &h,
+            &format!("/api/v1/conversations/{conv}/call"),
+            json!({"call_id": call_id, "video": true}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+
+    let voip_hits = wait_for(&fake, "/3/device/aabbccdd11223344", 1, 5000).await;
+    assert_eq!(voip_hits.len(), 1);
+    settle().await;
+    assert!(
+        fake.captured("/v1/projects/yap-test/messages:send")
+            .is_empty(),
+        "iOS device with VoIP token must not receive a duplicate FCM call alert"
+    );
+
+    let req = &voip_hits[0];
+    assert_eq!(req.headers["apns-topic"], "tech.leafyserver.yappitron.voip");
+    assert_eq!(req.headers["apns-push-type"], "voip");
+    assert_eq!(req.headers["apns-priority"], "10");
+    assert!(req.headers["apns-expiration"].parse::<u64>().is_ok());
+
+    // Verify ES256 provider JWT signature and claims.
+    let jwt = req.headers["authorization"]
+        .strip_prefix("bearer ")
+        .expect("bearer jwt");
+    let parts: Vec<&str> = jwt.split('.').collect();
+    assert_eq!(parts.len(), 3);
+    let jwt_header: Value = serde_json::from_slice(&B64.decode(parts[0]).unwrap()).unwrap();
+    let jwt_claims: Value = serde_json::from_slice(&B64.decode(parts[1]).unwrap()).unwrap();
+    assert_eq!(jwt_header, json!({"alg": "ES256", "kid": "KEY1234567"}));
+    assert_eq!(jwt_claims["iss"], "TEAM123456");
+    UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &p256_pub)
+        .verify(
+            format!("{}.{}", parts[0], parts[1]).as_bytes(),
+            &B64.decode(parts[2]).unwrap(),
+        )
+        .expect("valid ES256 signature");
+
+    let payload: Value = serde_json::from_slice(&req.body).unwrap();
+    assert_eq!(
+        payload,
+        json!({
+            "c": conv.to_string(),
+            "call_id": call_id,
+            "uuid": expected_uuid,
+            "caller": alice.username,
+            "video": true,
+        })
+    );
+
+    // Alice cancels the call: sent via regular FCM background push with exact same UUID, NEVER VoIP.
+    let (s, v) = alice
+        .post(
+            &h,
+            &format!("/api/v1/conversations/{conv}/call/cancel"),
+            json!({"call_id": call_id}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
+    let fcm_hits = wait_for(&fake, "/v1/projects/yap-test/messages:send", 1, 5000).await;
+    assert_eq!(fcm_hits.len(), 1);
+    let cancel_msg: Value = serde_json::from_slice(&fcm_hits[0].body).unwrap();
+    let cm = &cancel_msg["message"];
+    assert!(cm.get("notification").is_none());
+    assert_eq!(
+        cm["data"],
+        json!({
+            "t": "call_cancel",
+            "c": conv.to_string(),
+            "call_id": call_id,
+            "uuid": expected_uuid,
+        })
+    );
+    assert_eq!(cm["apns"]["headers"]["apns-push-type"], "background");
+    assert_eq!(cm["apns"]["headers"]["apns-priority"], "5");
+    assert_eq!(cm["apns"]["payload"]["aps"]["content-available"], 1);
+    settle().await;
+    assert_eq!(
+        fake.captured("/3/device/aabbccdd11223344").len(),
+        1,
+        "call_cancel must never send a second VoIP push"
+    );
+
+    // APNs 410 Gone cleans up the dead VoIP token.
+    fake.script(
+        "/3/device/deadvoip410",
+        &[(410, r#"{"reason":"Unregistered"}"#)],
+    );
+    let (s, _) = h
+        .authed(
+            Method::PUT,
+            "/api/v1/push/voip",
+            &bob.token,
+            Some(json!({"token": "deadvoip410", "sandbox": false, "show_sender": false})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    tokio::time::sleep(Duration::from_millis(3100)).await;
+    let call_id2 = B64.encode([43u8; 16]);
+    let (s, _) = alice
+        .post(
+            &h,
+            &format!("/api/v1/conversations/{conv}/call"),
+            json!({"call_id": call_id2}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while voip_rows(&h, &bob).await != 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "APNs 410 did not delete voip_subscriptions row"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // APNs 400 BadDeviceToken also cleans up the dead VoIP token.
+    fake.script(
+        "/3/device/badvoip400",
+        &[(400, r#"{"reason":"BadDeviceToken"}"#)],
+    );
+    let (s, _) = h
+        .authed(
+            Method::PUT,
+            "/api/v1/push/voip",
+            &bob.token,
+            Some(json!({"token": "badvoip400", "sandbox": false, "show_sender": false})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    tokio::time::sleep(Duration::from_millis(3100)).await;
+    let call_id3 = B64.encode([44u8; 16]);
+    let (s, _) = alice
+        .post(
+            &h,
+            &format!("/api/v1/conversations/{conv}/call"),
+            json!({"call_id": call_id3}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while voip_rows(&h, &bob).await != 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "APNs 400 BadDeviceToken did not delete voip_subscriptions row"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // DELETE /api/v1/push/voip removes a live token cleanly.
+    let (s, _) = h
+        .authed(
+            Method::PUT,
+            "/api/v1/push/voip",
+            &bob.token,
+            Some(json!({"token": "livevoiptok", "sandbox": false})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(voip_rows(&h, &bob).await, 1);
+    let (s, _) = h
+        .authed(Method::DELETE, "/api/v1/push/voip", &bob.token, None)
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(voip_rows(&h, &bob).await, 0);
+
+    let _ = std::fs::remove_file(sa_path);
+}
+
+#[tokio::test]
+async fn fcm_401_refreshes_token_and_android_call_is_data_only() {
+    let (rsa_pem, rsa_pub) = fcm_key();
+    let fake = Fake::new(rsa_pub);
+    let base = serve_fake(fake.clone()).await;
+    let sa_path = write_service_account(&rsa_pem, &base);
+    let fcm = Fcm::load(&sa_path, "yap-test", &base).expect("fcm loads");
+    let calls = Calls::new(&CallsConfig {
+        key: "APItest".into(),
+        secret: "test-livekit-secret-0123456789abcdef".into(),
+        internal: url::Url::parse("http://127.0.0.1:9").unwrap(),
+    });
+    let Some(h) = push_harness(
+        PushOptions {
+            allow_http: true,
+            fcm: Some(fcm),
+            apns: None,
+        },
+        Some(calls),
+    )
+    .await
+    else {
+        return;
+    };
+    let (alice, bob, conv) = pair(&h).await;
+    subscribe(
+        &h,
+        &bob,
+        json!({"kind": "fcm", "token": "tok-android", "platform": "android", "show_sender": true, "muted": {}}),
+    )
+    .await;
+
+    // First :send returns 401 Unauthorized: Fcm must clear the cached OAuth2 token, fetch a
+    // second token, and immediately retry the send.
+    fake.script(
+        "/v1/projects/yap-test/messages:send",
+        &[(401, r#"{"error":{"code":401,"status":"UNAUTHENTICATED"}}"#)],
+    );
+    let call_id = B64.encode([77u8; 16]);
+    let expected_uuid = yap_server::push::call_uuid(conv, &call_id).to_string();
+    let (s, v) = alice
+        .post(
+            &h,
+            &format!("/api/v1/conversations/{conv}/call"),
+            json!({"call_id": call_id, "video": true}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+
+    let sends = wait_for(&fake, "/v1/projects/yap-test/messages:send", 2, 5000).await;
+    assert_eq!(sends.len(), 2, "401 must trigger an immediate retry");
+    assert_eq!(
+        fake.captured("/token").len(),
+        2,
+        "401 must fetch a fresh OAuth2 access token"
+    );
+    assert_eq!(sends[0].headers["authorization"], "Bearer tok-1");
+    assert_eq!(sends[1].headers["authorization"], "Bearer tok-2");
+
+    // Android call payload must be pure data-only (no top-level `notification`).
+    let msg: Value = serde_json::from_slice(&sends[1].body).unwrap();
+    let m = &msg["message"];
+    assert!(m.get("notification").is_none());
+    assert!(m["android"].get("notification").is_none());
+    assert_eq!(m["android"]["priority"], "HIGH");
+    assert_eq!(m["android"]["ttl"], "30s");
+    assert_eq!(
+        m["data"],
+        json!({
+            "t": "call",
+            "c": conv.to_string(),
+            "call_id": call_id,
+            "uuid": expected_uuid,
+            "caller": alice.username,
+            "video": "true",
+        })
+    );
+    assert_eq!(m["apns"]["headers"]["apns-push-type"], "alert");
+    assert_eq!(m["apns"]["headers"]["apns-priority"], "10");
+    assert_eq!(
+        m["apns"]["payload"]["aps"]["interruption-level"],
+        "time-sensitive"
+    );
+
+    let _ = std::fs::remove_file(sa_path);
+}
+
+#[tokio::test]
+async fn message_requests_and_group_invites_push_to_offline_devices() {
+    let fake = Fake::new(vec![]);
+    let base = serve_fake(fake.clone()).await;
+    let Some(h) = push_harness(
+        PushOptions {
+            allow_http: true,
+            fcm: None,
+            apns: None,
+        },
+        None,
+    )
+    .await
+    else {
+        return;
+    };
+    let alice = h.user("alice").await;
+    let bob = h.user("bob").await;
+    let carol = h.user("carol").await;
+    let dan = h.user("dan").await;
+
+    let bob_browser = Browser::new();
+    subscribe(
+        &h,
+        &bob,
+        bob_browser.subscription(&format!("{base}/bob"), true, json!({})),
+    )
+    .await;
+
+    // 1. Creating a 1:1 conversation pushes a message request to Bob immediately.
+    let dm = alice.start_conversation(&h, &bob.username).await;
+    let got = wait_for(&fake, "/bob", 1, 5000).await;
+    assert_eq!(got.len(), 1);
+    let payload: Value = serde_json::from_slice(&bob_browser.decrypt(&got[0].body)).unwrap();
+    assert_eq!(
+        payload,
+        json!({"t": "msg", "c": dm.to_string(), "f": alice.username})
+    );
+
+    // 2. Sending a message while Bob is still `invited` (not yet accepted) also pushes!
+    tokio::time::sleep(Duration::from_millis(3100)).await;
+    say(&h, &alice, dm, "hello request", Some(true)).await;
+    let got = wait_for(&fake, "/bob", 2, 5000).await;
+    assert_eq!(got.len(), 2, "invited recipient receives message pushes");
+
+    // 3. Adding Dan to a group pushes an invite to Dan only (not to already-joined Carol).
+    let carol_browser = Browser::new();
+    let dan_browser = Browser::new();
+    let conv = Uuid::new_v4();
+    let mut recipients = vec![];
+    let mut kps = vec![];
+    for who in [&bob.username, &carol.username] {
+        let (_, v) = alice
+            .post(&h, &format!("/api/v1/users/{who}/key-packages"), json!({}))
+            .await;
+        for d in v["devices"].as_array().unwrap() {
+            recipients.push(d["device_id"].as_str().unwrap().to_string());
+            kps.push(B64.decode(d["key_package"].as_str().unwrap()).unwrap());
+        }
+    }
+    alice.mls.create_conversation(conv.as_bytes()).unwrap();
+    let refs: Vec<&[u8]> = kps.iter().map(|k| k.as_slice()).collect();
+    let (_c, welcome) = alice.mls.add_members(conv.as_bytes(), &refs).unwrap();
+    let (s, v) = alice
+        .post(
+            &h,
+            "/api/v1/conversations",
+            json!({"id": conv, "members": [&bob.username, &carol.username], "welcome": B64.encode(welcome), "recipients": recipients}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    carol.join_pending(&h).await;
+    carol
+        .post(
+            &h,
+            &format!("/api/v1/conversations/{conv}/accept"),
+            json!({}),
+        )
+        .await;
+
+    subscribe(
+        &h,
+        &carol,
+        carol_browser.subscription(&format!("{base}/carol"), false, json!({})),
+    )
+    .await;
+    subscribe(
+        &h,
+        &dan,
+        dan_browser.subscription(&format!("{base}/dan"), true, json!({})),
+    )
+    .await;
+
+    let (_, dv) = alice
+        .post(
+            &h,
+            &format!("/api/v1/users/{}/key-packages", dan.username),
+            json!({}),
+        )
+        .await;
+    let dan_dev = dv["devices"][0]["device_id"].as_str().unwrap().to_string();
+    let dan_kp = B64
+        .decode(dv["devices"][0]["key_package"].as_str().unwrap())
+        .unwrap();
+    let (commit, welcome) = alice
+        .mls
+        .add_members_staged(conv.as_bytes(), &[dan_kp.as_slice()])
+        .unwrap();
+    let (s, v) = alice
+        .post(
+            &h,
+            &format!("/api/v1/conversations/{conv}/members"),
+            json!({
+                "username": dan.username,
+                "commit": B64.encode(commit),
+                "welcome": B64.encode(welcome),
+                "recipients": [dan_dev],
+                "base_seq": 0,
+            }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    alice.mls.confirm_pending(conv.as_bytes()).unwrap();
+
+    let dan_got = wait_for(&fake, "/dan", 1, 5000).await;
+    assert_eq!(dan_got.len(), 1);
+    let dan_payload: Value =
+        serde_json::from_slice(&dan_browser.decrypt(&dan_got[0].body)).unwrap();
+    assert_eq!(
+        dan_payload,
+        json!({"t": "msg", "c": conv.to_string(), "f": alice.username})
+    );
+    settle().await;
+    assert!(
+        fake.captured("/carol").is_empty(),
+        "already-joined members do not get a push when someone else is invited"
+    );
 }

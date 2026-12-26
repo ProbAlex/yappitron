@@ -143,6 +143,13 @@ void main() {
         const LiveGlow(active: false, child: SizedBox(width: 40, height: 40)),
       );
       expect(_shadowCount(tester), 0);
+      expect(
+        find.descendant(
+          of: find.byType(LiveGlow),
+          matching: find.byType(FadeTransition),
+        ),
+        findsNothing,
+      );
     });
 
     testWidgets('breathes while active, then stops when it turns off', (
@@ -151,15 +158,26 @@ void main() {
       Widget glow(bool on) =>
           LiveGlow(active: on, child: const SizedBox(width: 40, height: 40));
       await _pump(tester, glow(true));
-      final first = _firstShadowAlpha(tester);
+      final firstOpacity = _glowFadeOpacity(tester);
+      final firstShadow = _glowShadow(tester);
       await tester.pump(const Duration(milliseconds: 800));
-      final later = _firstShadowAlpha(tester);
-      expect(later, isNot(first));
+      final laterOpacity = _glowFadeOpacity(tester);
+      final laterShadow = _glowShadow(tester);
+      expect(laterOpacity, isNot(firstOpacity));
+      expect(laterShadow.blurRadius, firstShadow.blurRadius);
+      expect(laterShadow.color, firstShadow.color);
       expect(_shadowCount(tester), 1);
 
       await _pump(tester, glow(false));
       await tester.pump(const Duration(milliseconds: 100));
       expect(_shadowCount(tester), 0);
+      expect(
+        find.descendant(
+          of: find.byType(LiveGlow),
+          matching: find.byType(FadeTransition),
+        ),
+        findsNothing,
+      );
       expect(tester.binding.hasScheduledFrame, isFalse);
     });
 
@@ -171,9 +189,13 @@ void main() {
         const LiveGlow(active: true, child: SizedBox(width: 40, height: 40)),
         reduceMotion: true,
       );
-      final first = _firstShadowAlpha(tester);
+      final firstOpacity = _glowFadeOpacity(tester);
+      final firstShadow = _glowShadow(tester);
       await tester.pump(const Duration(milliseconds: 800));
-      expect(_firstShadowAlpha(tester), first);
+      expect(_glowFadeOpacity(tester), firstOpacity);
+      final laterShadow = _glowShadow(tester);
+      expect(laterShadow.blurRadius, firstShadow.blurRadius);
+      expect(laterShadow.color, firstShadow.color);
       expect(tester.binding.hasScheduledFrame, isFalse);
     });
   });
@@ -417,16 +439,27 @@ int _shadowCount(WidgetTester tester) {
   return n;
 }
 
-double _firstShadowAlpha(WidgetTester tester) {
-  for (final box in tester.widgetList<DecoratedBox>(
-    find.byType(DecoratedBox),
-  )) {
-    final d = box.decoration;
-    if (d is BoxDecoration && d.boxShadow != null && d.boxShadow!.isNotEmpty) {
-      return d.boxShadow!.first.color.a;
-    }
-  }
-  return -1;
+double _glowFadeOpacity(WidgetTester tester) {
+  final fade = tester.widget<FadeTransition>(
+    find.descendant(
+      of: find.byType(LiveGlow),
+      matching: find.byType(FadeTransition),
+    ),
+  );
+  return fade.opacity.value;
+}
+
+BoxShadow _glowShadow(WidgetTester tester) {
+  final box = tester.widget<DecoratedBox>(
+    find
+        .descendant(
+          of: find.byType(LiveGlow),
+          matching: find.byType(DecoratedBox),
+        )
+        .first,
+  );
+  final decoration = box.decoration as BoxDecoration;
+  return decoration.boxShadow!.single;
 }
 
 TextSpan _ghostText(WidgetTester tester) =>

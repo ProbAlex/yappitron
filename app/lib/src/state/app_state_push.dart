@@ -1,8 +1,8 @@
 part of 'app_state.dart';
 
-// Push notifications for this device: registration with the server, the mute map, and the
-// tap that opens a chat. The server side and the rules are in docs/PUSH.md and the routes in
-// docs/API.md. Nothing here reads a message.
+// Push notifications for this device: registration with the server (Web Push, FCM, and iOS
+// PushKit VoIP tokens), the mute map, and the tap that opens a chat. The server side and the rules
+// are in docs/PUSH.md and the routes in docs/API.md. Nothing here reads a message.
 //
 // Flow: the settings switch calls enablePush (a tap, so the browser may ask for permission). After
 // every sign-in the device registers again when it is on here, because sign-out removed its row.
@@ -10,7 +10,7 @@ part of 'app_state.dart';
 
 /// The server's answer to GET /api/v1/push/config.
 class PushServerConfig {
-  const PushServerConfig({this.webVapid, this.fcm = false});
+  const PushServerConfig({this.webVapid, this.fcm = false, this.apnsVoip = false});
 
   /// The VAPID public key for browsers, or null when Web Push is off on this server.
   final String? webVapid;
@@ -18,10 +18,17 @@ class PushServerConfig {
   /// Native push through FCM is on on this server.
   final bool fcm;
 
+  /// iOS PushKit VoIP call pushes through APNs are on on this server.
+  final bool apnsVoip;
+
   factory PushServerConfig.fromJson(Map<String, dynamic> j) {
     final web = j['web'];
     final vapid = web is Map ? web['vapid_public'] : null;
-    return PushServerConfig(webVapid: vapid is String && vapid.isNotEmpty ? vapid : null, fcm: j['fcm'] == true);
+    return PushServerConfig(
+      webVapid: vapid is String && vapid.isNotEmpty ? vapid : null,
+      fcm: j['fcm'] == true,
+      apnsVoip: j['apns_voip'] == true,
+    );
   }
 }
 
@@ -48,6 +55,7 @@ class PushState {
   bool _listening = false;
   StreamSubscription<String>? _openSub;
   StreamSubscription<PushRegistration>? _refreshSub;
+  StreamSubscription<NativeVoipToken>? _voipSub;
   StreamSubscription<void>? _muteSub;
   Timer? _muteTimer;
   Timer? _subscriptionTimer;
@@ -69,6 +77,7 @@ class PushState {
     _cancelTimers();
     _openSub?.cancel();
     _refreshSub?.cancel();
+    _voipSub?.cancel();
     _muteSub?.cancel();
     pendingOpen.dispose();
   }
@@ -94,10 +103,11 @@ extension PushActions on YapApp {
     return device.pushOnHere ? PushStatus.on : PushStatus.off;
   }
 
-  /// Reads the platform permission again (the person may have changed it in the browser). No network.
+  /// Reads the platform permission again (the person may have changed it in the browser or OS).
+  /// No network.
   Future<void> pushRefreshPermission() async {
     push.permission = await push.registrar.permission();
-    notifyListeners();
+    _notifyStateChange(mlsChanged: false);
   }
 
   /// Loads the server config and the platform permission. Called at sign-in and by the settings page.
@@ -109,7 +119,7 @@ extension PushActions on YapApp {
       push.config = null;
     }
     push.configLoaded = true;
-    notifyListeners();
+    _notifyStateChange(mlsChanged: false);
   }
 
   /// The settings switch turned on. Must be called straight from the tap: the browser asks for
@@ -119,23 +129,27 @@ extension PushActions on YapApp {
     final reg = await push.registrar.subscribe(PushConfig(vapidPublic: push.config!.webVapid));
     if (reg == null) {
       push.permission = await push.registrar.permission();
-      notifyListeners();
-      return push.permission == PushPermission.denied ? PushResult.blocked : PushResult.declined;
+      _notifyStateChange(mlsChanged: false);
+      if (push.permission == PushPermission.denied) return PushResult.blocked;
+      // Permission was granted (for example on iOS) but APNs/FCM token is not ready yet:
+      // report a transient failure rather than telling the user they declined permission.
+      if (push.permission == PushPermission.granted) return PushResult.failed;
+      return PushResult.declined;
     }
     push.permission = PushPermission.granted;
     if (!await _putRegistration(reg)) {
-      notifyListeners();
+      _notifyStateChange(mlsChanged: false);
       return PushResult.failed;
     }
     await device.setPushOnHere(true);
     await updateSettings((s) => s.notifyDesktop = true);
     _startPushListeners();
+    unawaited(_syncVoipToken());
     return PushResult.on;
   }
 
-  /// The settings switch turned off: drop the platform subscription, then the server row. A
-  /// subscription the platform dropped is also removed by the server on its next failed push, so
-  /// a failed DELETE here is not a leak.
+  /// The settings switch turned off: drop the platform subscription, then the server rows (push
+  /// and iOS VoIP).
   Future<PushResult> disablePush() async {
     try {
       await push.registrar.unsubscribe();
@@ -147,10 +161,15 @@ extension PushActions on YapApp {
     } on ApiException {
       // Offline: see above.
     }
+    try {
+      await api.deleteVoipPush();
+    } on ApiException {
+      // Offline or VoIP not registered.
+    }
     await device.setPushOnHere(false);
     await updateSettings((s) => s.notifyDesktop = false);
     push._cancelTimers();
-    notifyListeners();
+    _notifyStateChange(mlsChanged: false);
     return PushResult.off;
   }
 
@@ -160,17 +179,34 @@ extension PushActions on YapApp {
     _startPushListeners();
     await pushRefresh();
     await _resendRegistration();
+    await _syncVoipToken();
   }
 
-  /// Sign-out: remove this device's server row. The browser keeps its subscription, and the
-  /// next sign-in on this device registers again.
+  /// Sign-out or revocation: drop the platform subscription, remove server push & VoIP rows, and
+  /// clear this account's local opt-in flag so the device receives nothing for a signed-out user.
   Future<void> pushOnSignOut() async {
     push._cancelTimers();
-    if (!device.pushOnHere) return;
-    try {
-      await api.deletePushSubscription();
-    } on ApiException {
-      // Offline at sign-out: the row stays until the next push to it fails, or the next sign-in.
+    final wasOn = device.pushOnHere;
+    if (!wasOn && calls.nativeBridge.lastVoipToken == null) return;
+    if (wasOn) {
+      try {
+        await push.registrar.unsubscribe();
+      } catch (_) {}
+      try {
+        await api.deletePushSubscription();
+      } on ApiException {
+        // Offline or already revoked.
+      }
+    }
+    if (wasOn || calls.nativeBridge.lastVoipToken != null) {
+      try {
+        await api.deleteVoipPush();
+      } on ApiException {
+        // Offline, unsupported, or already revoked.
+      }
+    }
+    if (wasOn) {
+      await device.setPushOnHere(false);
     }
   }
 
@@ -178,11 +214,12 @@ extension PushActions on YapApp {
     if (!device.pushOnHere || username == null || !pushAvailable) return;
     push.permission = await push.registrar.permission();
     if (push.permission != PushPermission.granted) {
-      notifyListeners();
+      _notifyStateChange(mlsChanged: false);
       return;
     }
     final reg = await push.registrar.subscribe(PushConfig(vapidPublic: push.config!.webVapid));
     if (reg != null) await _putRegistration(reg);
+    await _syncVoipToken();
   }
 
   Future<bool> _putRegistration(PushRegistration reg) async {
@@ -196,8 +233,26 @@ extension PushActions on YapApp {
     }
   }
 
-  /// Listeners for mutes, token refresh, notification taps and the show-sender switch. Attached
-  /// once per app.
+  /// Uploads the iOS PushKit VoIP token when push is enabled on this device and the server
+  /// supports APNs VoIP pushes.
+  Future<void> _syncVoipToken([NativeVoipToken? explicit]) async {
+    final tok = explicit ?? calls.nativeBridge.lastVoipToken;
+    if (tok == null || !device.pushOnHere || username == null) return;
+    final cfg = push.config;
+    if (cfg != null && !cfg.apnsVoip) return;
+    try {
+      await api.putVoipPush(
+        token: tok.token,
+        sandbox: tok.sandbox,
+        showSender: settings.notifyShowSender,
+      );
+    } on ApiException {
+      // Offline or server does not have APNs VoIP enabled.
+    }
+  }
+
+  /// Listeners for mutes, token refresh, VoIP tokens, notification taps and the show-sender
+  /// switch. Attached once per app.
   void _startPushListeners() {
     if (push._listening) return;
     push._listening = true;
@@ -205,6 +260,9 @@ extension PushActions on YapApp {
     push._openSub = push.registrar.onOpenChat.listen((id) => push.pendingOpen.value = id);
     push._refreshSub = push.registrar.onRefresh.listen((reg) {
       if (device.pushOnHere && username != null) unawaited(_putRegistration(reg));
+    });
+    push._voipSub = calls.nativeBridge.onVoipToken.listen((tok) {
+      if (device.pushOnHere && username != null) unawaited(_syncVoipToken(tok));
     });
     push._lastShowSender = settings.notifyShowSender;
     push._settingsListener = _pushSettingsChanged;

@@ -142,16 +142,7 @@ originals, remove the `yappitron-livekit` and `yappitron-frpc` containers and th
 
 ## Manual steps for iOS (Xcode)
 
-These cannot be scripted, and were not done on a Mac:
-
-1. Open `app/ios/Runner.xcworkspace`. Add a **Broadcast Upload Extension** target named
-   `BroadcastExtension`, bundle id `app.yappitron.ios.BroadcastExtension`.
-2. Replace its generated sources with the files in `app/ios/broadcast_extension/` (`SampleHandler.swift`
-   and friends) and its `Info.plist` and `BroadcastExtension.entitlements`.
-3. Add the **App Groups** capability with `group.app.yappitron.ios` to both the `Runner` and the
-   `BroadcastExtension` targets. Use `app/ios/Runner/Runner.entitlements` for `Runner`.
-4. Check that `RTCAppGroupIdentifier` and `RTCScreenSharingExtension` in `Info.plist` match the
-   group and extension bundle ids.
+The `BroadcastExtension` target (`tech.leafyserver.yappitron.BroadcastExtension`), App Group (`group.tech.leafyserver.yappitron`), entitlements, and `YapFfi` SwiftPM reference are already wired in `app/ios/Runner.xcodeproj/project.pbxproj`. When signing on macOS / CI, assign your Apple Development Team and provisioning profiles for both `tech.leafyserver.yappitron` and `tech.leafyserver.yappitron.BroadcastExtension` (see [STORE_LAUNCH.md](STORE_LAUNCH.md)).
 
 ## Known limits and gaps
 

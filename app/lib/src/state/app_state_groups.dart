@@ -76,6 +76,7 @@ extension YapAppGroups on YapApp {
           await _fetchMissing(c);
           if (c.stale) throw ApiException(0, GroupStrings.readOnlyGroup);
           final staged = core.convAddMembersStaged(_device!, gid, [for (final d in theirs) d.keyPackage]);
+          var confirmed = false;
           try {
             final seq = await api.addMember(c.id,
                 username: who,
@@ -84,18 +85,26 @@ extension YapAppGroups on YapApp {
                 recipients: [for (final d in theirs) d.deviceId],
                 baseSeq: c.lastSeq);
             core.convCommitConfirm(_device!, gid);
+            confirmed = true;
             c.sentSeqs.add(seq);
             _advanceOwn(c);
             await _saveDevice();
             _setMember(c, who, 'invited');
             await _send(c, ctl: 'sys', body: GroupStrings.sysAdded(username!, who), data: {'e': 'added', 'u': who});
-            notifyListeners();
+            _notifyStateChange(mlsChanged: true);
             return;
           } on ApiException catch (e) {
-            core.convCommitDiscard(_device!, gid);
             if (e.status == 409 && e.message.contains('already')) throw ApiException(409, GroupStrings.alreadyInGroup(who));
             if (e.status == 409 && e.message.contains('changed')) continue;
             rethrow;
+          } finally {
+            if (!confirmed && _device != null) {
+              try {
+                core.convCommitDiscard(_device!, gid);
+              } on CoreException {
+                // Already discarded or group no longer present.
+              }
+            }
           }
         }
         throw ApiException(409, GroupStrings.groupBusy);
@@ -181,19 +190,29 @@ extension YapAppGroups on YapApp {
       final present = core.convRoster(_device!, gid).any((d) => d.identity.split('/').first == who);
       if (!present) return false;
       final commit = core.convRemoveMembersStaged(_device!, gid, ['$who/']);
+      var confirmed = false;
       try {
         final seq = await api.removeMember(c.id, username: who, commit: commit, baseSeq: c.lastSeq);
         core.convCommitConfirm(_device!, gid);
+        confirmed = true;
         c.sentSeqs.add(seq);
         _advanceOwn(c);
         await _saveDevice();
         await _saveConvs();
+        if (calls.session != null) callsOnStateChanged();
         return true;
       } on ApiException catch (e) {
-        core.convCommitDiscard(_device!, gid);
         if (e.status == 409 && e.message.contains('already removed')) return false;
         if (e.status == 409 && e.message.contains('changed')) continue;
         rethrow;
+      } finally {
+        if (!confirmed && _device != null) {
+          try {
+            core.convCommitDiscard(_device!, gid);
+          } on CoreException {
+            // Already discarded or group no longer present.
+          }
+        }
       }
     }
     throw ApiException(409, GroupStrings.groupBusy);
@@ -223,6 +242,7 @@ extension YapAppGroups on YapApp {
       c.members.add(m);
     }
     if (!m.active) c.typers.remove(who);
+    c.touch();
   }
 
   /// Fill kind, creator, members and (for groups) the names of the other people from the
@@ -237,6 +257,7 @@ extension YapAppGroups on YapApp {
       final other = d.members.where((m) => m.username != username).firstOrNull?.username;
       if (other != null) c.peer = other;
     }
+    c.touch();
   }
 
   /// "ana, bo": the other people who are in the group (or invited), else everyone else.

@@ -15,7 +15,6 @@ import '../attachments.dart';
 import '../home_screen.dart' show isTouchPlatform;
 import '../strings/chat.dart';
 import '../strings/media.dart';
-import '../theme/glass_bar.dart';
 import '../theme/glow_send_button.dart';
 import '../theme/theme.dart';
 import 'chat_timeline.dart';
@@ -87,8 +86,23 @@ class _ChatComposerState extends State<ChatComposer> {
   String? _error;
   bool _attaching = false;
   late final VoidCallback _stopPasteListener;
+  late final ValueNotifier<bool> _hasContent = ValueNotifier<bool>(
+    _computeHasContent(),
+  );
 
   YapApp get app => widget.app;
+
+  bool _computeHasContent() =>
+      widget.controller.text.trim().isNotEmpty ||
+      widget.editing != null ||
+      _staged.isNotEmpty;
+
+  void _syncHasContent() {
+    final next = _computeHasContent();
+    if (_hasContent.value != next) {
+      _hasContent.value = next;
+    }
+  }
 
   /// The newest message of mine with this text: the one that was just sent.
   ChatMessage? _latestOwn(String text) {
@@ -160,7 +174,12 @@ class _ChatComposerState extends State<ChatComposer> {
         final sent = _latestOwn(body);
         if (sent != null && app.canUndo(sent)) widget.onSentUndoable(sent.seq);
       } else {
-        final seq = await app.sendFiles(c, staged, caption: text);
+        final seq = await app.sendFiles(
+          c,
+          staged,
+          caption: text,
+          replyToSeq: reply?.seq,
+        );
         if (!mounted) return;
         _consumeSentText(text);
         setState(() {
@@ -170,6 +189,7 @@ class _ChatComposerState extends State<ChatComposer> {
               if (!staged.any((s) => identical(s, f))) f,
           ];
         });
+        _syncHasContent();
         if (reply != null) widget.onCancelReply();
         final sent = seq == null ? null : _ownSeq(seq);
         if (sent != null && app.canUndo(sent)) widget.onSentUndoable(sent.seq);
@@ -248,11 +268,13 @@ class _ChatComposerState extends State<ChatComposer> {
       _staged = [..._staged, ...files];
       _error = null;
     });
+    _syncHasContent();
   }
 
   void _removeStaged(OutgoingFile file) {
     if (_sending) return;
     setState(() => _staged = [for (final f in _staged) if (!identical(f, file)) f]);
+    _syncHasContent();
   }
 
   Future<void> _receivePasted(Future<List<OutgoingFile>> pending) async {
@@ -269,6 +291,7 @@ class _ChatComposerState extends State<ChatComposer> {
   @override
   void initState() {
     super.initState();
+    widget.controller.addListener(_syncHasContent);
     // Enter is read before the text field sees it (a hardware handler runs ahead of focus handling,
     // which on the web does not reliably see Enter in a multi-line field).
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
@@ -287,7 +310,19 @@ class _ChatComposerState extends State<ChatComposer> {
   }
 
   @override
+  void didUpdateWidget(ChatComposer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_syncHasContent);
+      widget.controller.addListener(_syncHasContent);
+    }
+    _syncHasContent();
+  }
+
+  @override
   void dispose() {
+    widget.controller.removeListener(_syncHasContent);
+    _hasContent.dispose();
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     _stopPasteListener();
     super.dispose();
@@ -298,6 +333,10 @@ class _ChatComposerState extends State<ChatComposer> {
   bool _onHardwareKey(KeyEvent event) {
     if (!mounted || !widget.focus.hasFocus) return false;
     if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.enter) {
+      return false;
+    }
+    final composing = widget.controller.value.composing;
+    if (composing.isValid && !composing.isCollapsed) {
       return false;
     }
     if (isTouchPlatform ||
@@ -314,8 +353,11 @@ class _ChatComposerState extends State<ChatComposer> {
     final c = context.yap;
     final enabled = widget.enabled;
     final theme = Theme.of(context);
-    return GlassBar(
-      bottomHairline: false,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: c.surface,
+        border: Border(top: BorderSide(color: c.divider)),
+      ),
       child: SafeArea(
         top: false,
         child: Padding(
@@ -384,11 +426,9 @@ class _ChatComposerState extends State<ChatComposer> {
                     SizedBox(
                       width: YapSpace.tapTarget,
                       height: YapSpace.tapTarget,
-                      child: ListenableBuilder(
-                        listenable: widget.controller,
-                        builder: (context, _) {
-                          final hasText = widget.controller.text.trim().isNotEmpty || widget.editing != null;
-                          final hasContent = hasText || _staged.isNotEmpty;
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: _hasContent,
+                        builder: (context, hasContent, _) {
                           if (!hasContent) {
                             // Reserved for the mic, so the row does not jump when the first letter lands.
                             return Center(child: widget.micSlotBuilder?.call(context) ?? microphone);

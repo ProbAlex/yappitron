@@ -20,10 +20,28 @@ final timerChoices = [
   for (final s in const [0, 3600, 86400, 604800, 2419200]) ChoiceOption(s, TimerStrings.label(s)),
 ];
 
-class ChatsSection extends StatelessWidget {
+class ChatsSection extends StatefulWidget {
   const ChatsSection({super.key, required this.app, this.largeTitle});
   final YapApp app;
   final String? largeTitle;
+
+  @override
+  State<ChatsSection> createState() => _ChatsSectionState();
+}
+
+class _ChatsSectionState extends State<ChatsSection> {
+  late Listenable _listenable = _merge(widget.app);
+
+  static Listenable _merge(YapApp app) =>
+      Listenable.merge([app.rootChanges, app.chatListChanges]);
+
+  YapApp get app => widget.app;
+
+  @override
+  void didUpdateWidget(ChatsSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app) _listenable = _merge(widget.app);
+  }
 
   Future<void> _clearAll(BuildContext context) async {
     final ok = await confirmDialog(
@@ -56,11 +74,11 @@ class ChatsSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: app,
+      listenable: _listenable,
       builder: (context, _) {
         final s = app.settings;
         return SettingsList(
-          largeTitle: largeTitle,
+          largeTitle: widget.largeTitle,
           children: [
             SettingsGroup(
               header: SettingsStrings.defaultsHeader,
@@ -148,20 +166,37 @@ final photoQualityChoices = [
 ];
 
 /// The automatic download rules are device-local (not synced): they change this device only.
-class MediaSection extends StatelessWidget {
+class MediaSection extends StatefulWidget {
   const MediaSection({super.key, required this.app, this.largeTitle});
   final YapApp app;
   final String? largeTitle;
 
   @override
+  State<MediaSection> createState() => _MediaSectionState();
+}
+
+class _MediaSectionState extends State<MediaSection> {
+  late Listenable _listenable = _merge(widget.app);
+
+  static Listenable _merge(YapApp app) =>
+      Listenable.merge([app.rootChanges, app.chatListChanges, app.device]);
+
+  @override
+  void didUpdateWidget(MediaSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app) _listenable = _merge(widget.app);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final app = widget.app;
     final d = app.device;
     return ListenableBuilder(
-      listenable: Listenable.merge([app, d]),
+      listenable: _listenable,
       builder: (context, _) {
         final s = app.settings;
         return SettingsList(
-          largeTitle: largeTitle,
+          largeTitle: widget.largeTitle,
           children: [
             SettingsGroup(
               header: SettingsStrings.downloadsHeader,

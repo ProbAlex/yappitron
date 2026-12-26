@@ -4,10 +4,12 @@
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api_client.dart';
+import '../platform/native_media.dart';
 import '../state/app_state.dart';
 import '../state/image_size.dart';
 import '../state/mime.dart';
@@ -190,14 +192,39 @@ class AttachmentChip extends StatelessWidget {
 // ---------------------------------------------------------------- saving
 
 Future<void> saveAttachment(BuildContext context, YapApp app, Attachment a) async {
-  final messenger = ScaffoldMessenger.of(context);
+  final messenger = ScaffoldMessenger.maybeOf(context);
   try {
     final bytes = await app.loadAttachment(a);
+    if (!context.mounted) return;
+    final mediaKind = classifyAttachment(a.name, a.mime);
+    final isGalleryMedia = mediaKind == MediaKind.image ||
+        mediaKind == MediaKind.video ||
+        a.kind == AttachmentKind.image ||
+        a.kind == AttachmentKind.video;
+    if (NativeMedia.isSupported && isGalleryMedia) {
+      final saved = await NativeMedia.saveToGallery(
+        bytes: bytes,
+        name: a.name,
+        mime: a.mime,
+      );
+      if (!context.mounted) return;
+      final label = defaultTargetPlatform == TargetPlatform.iOS
+          ? 'Saved to Photos'
+          : 'Saved to gallery';
+      (ScaffoldMessenger.maybeOf(context) ?? messenger)?.showSnackBar(
+        SnackBar(content: Text(saved ? label : MediaStrings.couldNotSave)),
+      );
+      return;
+    }
     await FilePicker.saveFile(fileName: a.name, bytes: bytes, mimeType: a.mime);
   } on ApiException catch (e) {
-    messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    if (!context.mounted) return;
+    (ScaffoldMessenger.maybeOf(context) ?? messenger)?.showSnackBar(SnackBar(content: Text(e.message)));
   } catch (_) {
-    messenger.showSnackBar(const SnackBar(content: Text(MediaStrings.couldNotSave)));
+    if (!context.mounted) return;
+    (ScaffoldMessenger.maybeOf(context) ?? messenger)?.showSnackBar(
+      const SnackBar(content: Text(MediaStrings.couldNotSave)),
+    );
   }
 }
 
@@ -251,7 +278,7 @@ class AttachmentGroup extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (photos.isNotEmpty) ImageGroup(host: host, images: photos, maxWidth: width, gallery: gallery),
-        for (final a in others) Padding(padding: const EdgeInsets.only(top: 4), child: _one(a)),
+        for (final a in others) Padding(key: ValueKey(a.id), padding: const EdgeInsets.only(top: 4), child: _one(a)),
       ],
     );
   }

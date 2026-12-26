@@ -37,29 +37,37 @@ class GroupChatTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = conversation;
-    final preview = chatPreview(c, blocked: app.blockedUsernames);
     final last = lastVisibleMessage(c, blocked: app.blockedUsernames);
     final pref = app.settings.prefOf(c.id);
-    final acts = chatActions(context, app, c, onDeleted: onDeleted);
+    final swipeActions = isTouchSwipePlatform
+        ? chatActions(context, app, c, onDeleted: onDeleted)
+        : null;
     final now = DateTime.now();
-    return ChatRow(
-      selected: selected,
-      leading: GroupAvatar(names: _others(c, app.username)),
-      title: c.title,
-      preview: c.stale && !preview.typing
-          ? GroupStrings.removedLine
-          : preview.text,
-      previewIsTyping: preview.typing,
-      time: last == null ? null : listTime(last.time, now),
-      unread: c.unread,
-      markedUnread: pref.markedUnread && c.unread == 0,
-      pinned: pref.isPinned,
-      muted: app.isMuted(c.id),
-      onTap: onTap,
-      swipeStart: acts.swipeStart,
-      swipeEnd: acts.swipeEnd,
-      menu: acts.menu,
-      menuLabel: HomeStrings.moreActions(c.title),
+    return ListenableBuilder(
+      listenable: app.typingChanges(c.id),
+      builder: (context, _) {
+        final preview = chatPreview(c, blocked: app.blockedUsernames);
+        return ChatRow(
+          selected: selected,
+          leading: GroupAvatar(names: _others(c, app.username)),
+          title: c.title,
+          preview: c.stale && !preview.typing
+              ? GroupStrings.removedLine
+              : preview.text,
+          previewIsTyping: preview.typing,
+          time: last == null ? null : listTime(last.time, now),
+          unread: c.unread,
+          markedUnread: pref.markedUnread && c.unread == 0,
+          pinned: pref.isPinned,
+          muted: app.isMuted(c.id),
+          onTap: onTap,
+          swipeStart: swipeActions?.swipeStart ?? const [],
+          swipeEnd: swipeActions?.swipeEnd ?? const [],
+          menuBuilder: () =>
+              chatActions(context, app, c, onDeleted: onDeleted).menu,
+          menuLabel: HomeStrings.moreActions(c.title),
+        );
+      },
     );
   }
 }
@@ -85,11 +93,12 @@ class GroupInviteTile extends StatelessWidget {
     return ChatRow(
       leading: GroupAvatar(names: who),
       title: c.title,
-      preview:
-          '${GroupStrings.invitedYou(creator, c.title)}\n${GroupStrings.withPeople(who.join(', '))}',
+      preview: who.isEmpty
+          ? GroupStrings.invitedYou(creator, c.title)
+          : '${GroupStrings.invitedYou(creator, c.title)} · ${GroupStrings.withPeople(who.join(', '))}',
       onTap: onOpen,
       trailing: requestButtons(context, app, c),
-      menu: requestMenu(context, app, c),
+      menuBuilder: () => requestMenu(context, app, c),
       menuLabel: HomeStrings.moreActions(c.title),
     );
   }

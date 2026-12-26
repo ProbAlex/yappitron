@@ -9,7 +9,7 @@
 //   retract {t}           the author deletes message t (message_controls.dart, docs/CORE_API.md)
 //   react   {t, e, on}    a reaction to message t (one per person)
 //   edit    {t, b}        the author's new text for message t
-//   pin     {t, on}      any member pins or unpins message t (highest sequence number wins)
+//   pin     {t, on}       any member pins or unpins message t (highest sequence number wins)
 
 part of 'app_state.dart';
 
@@ -36,9 +36,12 @@ extension YapAppControl on YapApp {
           final n = (d['n'] as String).trim();
           c.name = n.isEmpty ? null : (n.length > 64 ? n.substring(0, 64) : n);
           c.nameSeq = m.seq;
+          c.touch();
         }
       case 'timer':
+        final prevSeq = c.timerSeq;
         applyTimerControl(c, m.seq, d);
+        if (c.timerSeq != prevSeq) c.touch();
       case 'sys':
         break;
       case 'retract' || 'react' || 'edit' || 'pin':
@@ -57,10 +60,11 @@ extension YapAppControl on YapApp {
     final cur = c.receipts[who] ?? (delivered: 0, read: 0);
     final delivered = d['d'] is int ? d['d'] as int : 0;
     final read = d['r'] is int ? d['r'] as int : 0;
+    final nextD = delivered > cur.delivered ? delivered : cur.delivered;
+    final nextR = read > cur.read ? read : cur.read;
+    if (nextD == cur.delivered && nextR == cur.read) return;
     // Watermarks only move forward.
-    c.receipts[who] = (
-      delivered: delivered > cur.delivered ? delivered : cur.delivered,
-      read: read > cur.read ? read : cur.read,
-    );
+    c.receipts[who] = (delivered: nextD, read: nextR);
+    c.touch();
   }
 }

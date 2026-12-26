@@ -185,6 +185,14 @@ class _SpeakingRingState extends State<_SpeakingRing>
     vsync: this,
     duration: YapMotion.breath,
   );
+  late final CurvedAnimation _curve = CurvedAnimation(
+    parent: _fade,
+    curve: Curves.easeInOut,
+  );
+  late final Animation<double> _opacity = Tween<double>(
+    begin: 0.45,
+    end: 1.0,
+  ).animate(_curve);
 
   @override
   void initState() {
@@ -205,6 +213,7 @@ class _SpeakingRingState extends State<_SpeakingRing>
 
   @override
   void dispose() {
+    _curve.dispose();
     _fade.dispose();
     super.dispose();
   }
@@ -219,14 +228,7 @@ class _SpeakingRingState extends State<_SpeakingRing>
       ),
     );
     if (!widget.animate) return ring;
-    return AnimatedBuilder(
-      animation: _fade,
-      child: ring,
-      builder: (context, child) => Opacity(
-        opacity: 0.45 + 0.55 * Curves.easeInOut.transform(_fade.value),
-        child: child,
-      ),
-    );
+    return FadeTransition(opacity: _opacity, child: ring);
   }
 }
 

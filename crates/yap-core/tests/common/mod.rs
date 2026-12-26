@@ -892,3 +892,137 @@ pub fn kdf_slow_is_deterministic_salted_and_strict() {
         "salts shorter than 8 bytes are refused"
     );
 }
+
+pub fn typing_keys_stay_identical_within_epoch_and_rotate_on_commit() {
+    let (alice, bob) = paired();
+    let k1 = alice.typing_key(GID).unwrap();
+    assert_eq!(alice.typing_key(GID).unwrap(), k1);
+    assert_eq!(bob.typing_key(GID).unwrap(), k1);
+
+    let frame_e1 = alice
+        .typing_seal(GID, 1, typing::MODE_PREVIEW, "epoch one")
+        .unwrap();
+    assert_eq!(bob.typing_open(GID, &frame_e1).unwrap().text, "epoch one");
+
+    // Advance epoch by adding Carol.
+    let carol = Device::new(b"carol/phone").unwrap();
+    let (commit, welcome) = alice
+        .add_members(GID, &[&carol.key_package().unwrap()])
+        .unwrap();
+    let k2 = alice.typing_key(GID).unwrap();
+    assert_ne!(k2, k1, "typing key must rotate immediately after commit");
+    assert_eq!(alice.typing_key(GID).unwrap(), k2);
+
+    // Cross-epoch frames must fail in both directions.
+    let frame_e2 = alice
+        .typing_seal(GID, 2, typing::MODE_PREVIEW, "epoch two")
+        .unwrap();
+    assert!(
+        bob.typing_open(GID, &frame_e2).is_err(),
+        "old epoch rejects new epoch frame"
+    );
+    assert!(
+        alice.typing_open(GID, &frame_e1).is_err(),
+        "new epoch rejects old epoch frame"
+    );
+
+    // After applying the commit, Bob and Carol converge on k2 and can open epoch-2 frames,
+    // while epoch-1 frames remain rejected.
+    bob.apply_commit(GID, &commit).unwrap();
+    carol.join(&welcome).unwrap();
+    assert_eq!(bob.typing_key(GID).unwrap(), k2);
+    assert_eq!(carol.typing_key(GID).unwrap(), k2);
+    assert_eq!(bob.typing_open(GID, &frame_e2).unwrap().text, "epoch two");
+    assert_eq!(carol.typing_open(GID, &frame_e2).unwrap().text, "epoch two");
+    assert!(bob.typing_open(GID, &frame_e1).is_err());
+}
+
+pub fn api_parallel_registrations_and_logins_succeed() {
+    let setup = ServerSetup::<YapOpaque>::new(&mut OsRng);
+    let users: [(&[u8], &[u8]); 4] = [
+        (b"alice_p", b"password-one-111"),
+        (b"bob_p", b"password-two-222"),
+        (b"carol_p", b"password-three-333"),
+        (b"dave_p", b"password-four-444"),
+    ];
+
+    // Start all 4 registrations before finishing any of them.
+    let started_regs: Vec<(Vec<u8>, Vec<u8>)> = users
+        .iter()
+        .map(|&(_u, pw)| {
+            let mut s = rpc(method::AUTH_REGISTER_START, &[pw]).unwrap();
+            let req = s.remove(1);
+            let handle = s.remove(0);
+            (handle, req)
+        })
+        .collect();
+
+    // Finish in reverse order.
+    let mut records: Vec<Option<Record>> = vec![None, None, None, None];
+    for (idx, ((user, pw), (handle, req))) in users.iter().zip(started_regs).enumerate().rev() {
+        let response = ServerRegistration::<YapOpaque>::start(
+            &setup,
+            RegistrationRequest::deserialize(&req).unwrap(),
+            user,
+        )
+        .unwrap()
+        .message
+        .serialize();
+        let upload = rpc(
+            method::AUTH_REGISTER_FINISH,
+            &[&handle, pw, user, SERVER_ID, &response],
+        )
+        .unwrap()
+        .remove(0);
+        records[idx] = Some(ServerRegistration::finish(
+            RegistrationUpload::<YapOpaque>::deserialize(&upload).unwrap(),
+        ));
+    }
+
+    // Start all 4 logins in parallel before finishing any of them.
+    let started_logins: Vec<(Vec<u8>, Vec<u8>)> = users
+        .iter()
+        .map(|&(_u, pw)| {
+            let mut s = rpc(method::AUTH_LOGIN_START, &[pw]).unwrap();
+            let req = s.remove(1);
+            let handle = s.remove(0);
+            (handle, req)
+        })
+        .collect();
+
+    for ((user, pw), (record, (handle, req))) in users
+        .iter()
+        .zip(records.into_iter().zip(started_logins))
+        .rev()
+    {
+        let params = || ServerLoginParameters {
+            context: Some(CONTEXT),
+            identifiers: Identifiers {
+                client: Some(user),
+                server: Some(SERVER_ID),
+            },
+        };
+        let server = ServerLogin::start(
+            &mut OsRng,
+            &setup,
+            record,
+            CredentialRequest::deserialize(&req).unwrap(),
+            user,
+            params(),
+        )
+        .unwrap();
+        let out = rpc(
+            method::AUTH_LOGIN_FINISH,
+            &[&handle, pw, user, SERVER_ID, &server.message.serialize()],
+        )
+        .unwrap();
+        let finished = server
+            .state
+            .finish(
+                CredentialFinalization::deserialize(&out[0]).unwrap(),
+                params(),
+            )
+            .unwrap();
+        assert_eq!(out[1], finished.session_key.to_vec());
+    }
+}

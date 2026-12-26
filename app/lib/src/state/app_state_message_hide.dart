@@ -15,26 +15,28 @@ extension YapAppMessageHide on YapApp {
   Future<void> deleteMessageForMe(String conversationId, int seq) async {
     final c = _convs[conversationId];
     if (c == null) return;
+    if (!c.messagesLoaded) await ensureMessagesLoaded(c.id);
     final m = c.messageAt(seq);
     await api.deleteArchive(c.id, [seq]);
     if (m != null) {
+      final unreadSeqs = _unreadIncomingSeqs(c);
       for (final a in m.attachments) {
         _forgetCachedBlob(a.id);
       }
       for (final p in m.previews) {
         if (p.image != null) _forgetCachedBlob(p.image!.id);
       }
-      if (!m.mine && m.ctl == null && c.unread > 0) c.unread--;
+      if (unreadSeqs.contains(m.seq) && c.unread > 0) c.unread--;
     }
     c.hideSeq(seq);
     _archiveQueue.removeWhere((e) => e.conv == c.id && e.message.seq == seq);
     await _saveMessages(c);
     await _saveConvs();
-    notifyListeners();
+    _notifyStateChange(mlsChanged: false);
   }
 
   /// Tests only: forget what is in memory and load this account's stored chats again, as after a
   /// restart. The local key must be set first (see [debugSetLocalKey]).
   @visibleForTesting
-  Future<void> debugReloadLocal() => _loadLocal(username!);
+  Future<void> debugReloadLocal({bool? lazy}) => _loadLocal(username!, lazy: lazy);
 }

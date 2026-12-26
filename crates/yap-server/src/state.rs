@@ -7,6 +7,7 @@ use yap_proto::auth::{YapOpaque, opaque_ke};
 
 use crate::blobs::BlobStore;
 use crate::calls::Calls;
+use crate::config::DEFAULT_MODERATION_EMAIL;
 use crate::hub::Hub;
 use crate::limiter::RateLimiter;
 use crate::mail::Mailer;
@@ -23,6 +24,9 @@ pub struct AppState {
     pub setup: Arc<Setup>,
     pub mailer: Arc<dyn Mailer>,
     pub limiter: Arc<RateLimiter>,
+    /// Separate rate limiter for unauthenticated / pre-account auth endpoints so unauthenticated
+    /// traffic can never evict authenticated per-account buckets (`recover`, `report`, `delete`).
+    pub auth_limiter: Arc<RateLimiter>,
     /// Live connections and the typing relay (in-process; becomes a bus across nodes).
     pub hub: Arc<Hub>,
     /// Public hostname; the OPAQUE server identifier.
@@ -35,9 +39,15 @@ pub struct AppState {
     pub links: Option<Arc<LinkFetcher>>,
     /// LiveKit calls; `None` (the default) turns them off.
     pub calls: Option<Arc<Calls>>,
-    /// Push notifications. Web Push is always on (the VAPID key is made on first start); FCM only
-    /// when configured. See `with_push`.
+    /// Push notifications. Web Push is always on (the VAPID key is made on first start); FCM and
+    /// APNs VoIP only when configured. See `with_push`.
     pub push: Arc<Push>,
+    /// Operator email notified on new moderation reports and shown on legal/support pages.
+    pub moderation_email: Arc<str>,
+    /// Apple Developer Team ID for `/.well-known/apple-app-site-association`.
+    pub apple_team_id: Option<Arc<str>>,
+    /// Android signing certificate SHA-256 fingerprints for `/.well-known/assetlinks.json`.
+    pub android_sha256: Arc<[String]>,
 }
 
 impl AppState {
@@ -56,6 +66,7 @@ impl AppState {
             setup: Arc::new(setup),
             mailer,
             limiter: Arc::new(RateLimiter::default()),
+            auth_limiter: Arc::new(RateLimiter::default()),
             hub: Arc::new(Hub::default()),
             domain: domain.into(),
             code_limit_per_ip: 10,
@@ -63,10 +74,13 @@ impl AppState {
             links: None,
             calls: None,
             push: Arc::new(Push::new(Arc::new(vapid), domain, PushOptions::default())),
+            moderation_email: DEFAULT_MODERATION_EMAIL.into(),
+            apple_team_id: None,
+            android_sha256: Arc::from([]),
         })
     }
 
-    /// Development switches and FCM for push (see `PushOptions`). Keeps the same VAPID key.
+    /// Development switches, FCM and APNs VoIP for push (see `PushOptions`). Keeps the same VAPID key.
     pub fn with_push(mut self, opts: PushOptions) -> Self {
         let vapid = self.push.vapid();
         self.push = Arc::new(Push::new(vapid, &self.domain, opts));
@@ -94,6 +108,24 @@ impl AppState {
     /// Override how many emailed codes one address may request per hour (default 10).
     pub fn with_code_limit_per_ip(mut self, limit: u32) -> Self {
         self.code_limit_per_ip = limit;
+        self
+    }
+
+    /// Set the operator email for moderation alerts and legal/support pages.
+    pub fn with_moderation_email(mut self, email: &str) -> Self {
+        self.moderation_email = email.into();
+        self
+    }
+
+    /// Set the Apple Developer Team ID for `/.well-known/apple-app-site-association`.
+    pub fn with_apple_team_id(mut self, team_id: Option<&str>) -> Self {
+        self.apple_team_id = team_id.map(Into::into);
+        self
+    }
+
+    /// Set Android signing certificate SHA-256 fingerprints for `/.well-known/assetlinks.json`.
+    pub fn with_android_sha256(mut self, fingerprints: Vec<String>) -> Self {
+        self.android_sha256 = Arc::from(fingerprints);
         self
     }
 }

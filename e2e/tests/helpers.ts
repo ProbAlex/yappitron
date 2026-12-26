@@ -113,16 +113,28 @@ export async function enterCode(page: Page, email: string, beforeVerify: () => P
   }
 }
 
+export async function acceptTerms(page: Page) {
+  const box = page.getByRole('checkbox', { name: /Terms of Use/i });
+  if (await box.isVisible().catch(() => false)) {
+    if (!(await box.isChecked().catch(() => false))) {
+      await box.click();
+    }
+    await expect(box).toBeChecked();
+  }
+}
+
 export async function signup(page: Page, username_: string) {
   const email = emailFor(username_);
   await page.goto('/');
   await button(page, 'Create an account').click();
   await fill(page, 'Email address', email);
+  await acceptTerms(page);
   await button(page, 'Send me a code').click();
   await enterCode(page, email, async () => {});
   await fill(page, 'Username', username_);
   await fill(page, 'Password', PASSWORD);
   await fill(page, 'Repeat password', PASSWORD);
+  await acceptTerms(page);
   await button(page, 'Create account').click();
   // The first device of a new account is shown its recovery key exactly once and must confirm it
   // was saved before going on.

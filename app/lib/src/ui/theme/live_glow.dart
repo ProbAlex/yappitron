@@ -38,9 +38,21 @@ class LiveGlow extends StatefulWidget {
 
 class _LiveGlowState extends State<LiveGlow>
     with SingleTickerProviderStateMixin {
+  /// Peak alpha baked into the static blurred shadow layer; the breathing opacity scales it
+  /// between [_minOpacity] (0.16 effective alpha) and 1.0 (0.36 effective alpha).
+  static const double _peakAlpha = 0.36;
+  static const double _minOpacity = 0.16 / _peakAlpha;
+
   late final AnimationController _breath = AnimationController(
     vsync: this,
     duration: YapMotion.breath,
+  );
+  late final CurvedAnimation _curved = CurvedAnimation(
+    parent: _breath,
+    curve: Curves.easeInOut,
+  );
+  late final Animation<double> _opacity = _curved.drive(
+    Tween<double>(begin: _minOpacity, end: 1.0),
   );
 
   @override
@@ -67,6 +79,7 @@ class _LiveGlowState extends State<LiveGlow>
 
   @override
   void dispose() {
+    _curved.dispose();
     _breath.dispose();
     super.dispose();
   }
@@ -75,30 +88,41 @@ class _LiveGlowState extends State<LiveGlow>
   Widget build(BuildContext context) {
     if (!widget.active) return widget.child;
     final color = widget.color ?? context.yap.glow;
-    final still = YapMotion.reduced(context);
-    return AnimatedBuilder(
-      animation: _breath,
-      child: widget.child,
-      builder: (context, child) {
-        // Steady at mid strength when motion is reduced; breathes between two strengths otherwise.
-        final t = still ? 0.5 : Curves.easeInOut.transform(_breath.value);
-        return DecoratedBox(
-          decoration: BoxDecoration(
-            shape: widget.circle ? BoxShape.circle : BoxShape.rectangle,
-            borderRadius: widget.circle ? null : widget.borderRadius,
-            boxShadow: [
-              BoxShadow(
-                color: color.withValues(alpha: 0.16 + 0.20 * t),
-                // Static mid-strength geometry: only the shadow opacity animates, so the blur is
-                // not re-rasterized every frame.
-                blurRadius: widget.spread * 0.85,
-                spreadRadius: 2,
+    // The blurred shadow is rasterized once inside its own RepaintBoundary and composited via
+    // FadeTransition's OpacityLayer, so breathing never re-executes the Gaussian blur per frame.
+    // The outer RepaintBoundary isolates the opacity layer updates from widget.child and ancestors.
+    return Stack(
+      clipBehavior: Clip.none,
+      fit: StackFit.passthrough,
+      children: [
+        Positioned.fill(
+          child: IgnorePointer(
+            child: RepaintBoundary(
+              child: FadeTransition(
+                opacity: _opacity,
+                child: RepaintBoundary(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      shape: widget.circle
+                          ? BoxShape.circle
+                          : BoxShape.rectangle,
+                      borderRadius: widget.circle ? null : widget.borderRadius,
+                      boxShadow: [
+                        BoxShadow(
+                          color: color.withValues(alpha: _peakAlpha),
+                          blurRadius: widget.spread * 0.85,
+                          spreadRadius: 2,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
-            ],
+            ),
           ),
-          child: child,
-        );
-      },
+        ),
+        widget.child,
+      ],
     );
   }
 }

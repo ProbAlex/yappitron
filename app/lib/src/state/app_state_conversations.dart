@@ -12,14 +12,36 @@ extension YapAppConversations on YapApp {
     if (c.unread == 0) return;
     c.unread = 0;
     _saveConvs();
-    notifyListeners();
+    _notifyStateChange(mlsChanged: false);
+  }
+
+  /// Finds an existing non-declined, non-stale 1:1 conversation with [peerInput], including chats
+  /// previously deleted locally, so deleting a 1:1 chat never permanently blocks messaging them again.
+  String? findExistingDirectId(String peerInput) {
+    final peer = peerInput.trim().toLowerCase();
+    if (peer.isEmpty) return null;
+    for (final c in _convs.values) {
+      if (!c.isGroup &&
+          c.peer.toLowerCase() == peer &&
+          c.state != ConversationState.declined &&
+          !c.stale) {
+        return c.id;
+      }
+    }
+    return null;
   }
 
   /// Start a conversation with [peerInput]; returns its id.
-  Future<String> startConversation(String peerInput) async {
+  Future<String> startConversation(String peerInput) => _exclusive(() async {
     final peer = _canonical(peerInput);
     if (peer == username) throw ApiException(0, 'You cannot start a chat with yourself');
-    if (_convs.values.any((c) => !c.isGroup && c.peer == peer && c.state != ConversationState.declined && !c.stale)) {
+    final existingId = findExistingDirectId(peer);
+    if (existingId != null) {
+      final existing = _convs[existingId]!;
+      // Re-opening a previously deleted 1:1 chat reuses its active MLS group seamlessly.
+      if (isChatDeleted(existing, settings.prefOf(existing.id), blocked: blockedUsernames)) {
+        return existingId;
+      }
       throw ApiException(0, 'You already have a conversation with $peer');
     }
     final theirs = await api.takeKeyPackages(peer);
@@ -40,15 +62,16 @@ extension YapAppConversations on YapApp {
     );
     _convs[id] = Conversation(id: id, peer: peer, state: ConversationState.joined);
     await _saveConvs();
-    notifyListeners();
+    _notifyStateChange(mlsChanged: false);
     return id;
-  }
+  });
 
   Future<void> accept(Conversation c) async {
     await api.accept(c.id);
     c.state = ConversationState.joined;
+    c.touch();
     await _saveConvs();
-    notifyListeners();
+    _notifyStateChange(mlsChanged: false);
     scheduleReceipts(c);
   }
 
@@ -57,7 +80,7 @@ extension YapAppConversations on YapApp {
     _convs.remove(c.id);
     await store.delete('msgs.$username.${c.id}');
     await _saveConvs();
-    notifyListeners();
+    _notifyStateChange(mlsChanged: false);
   }
 
   Future<void> send(Conversation c, String text) => sendMessage(c, text);

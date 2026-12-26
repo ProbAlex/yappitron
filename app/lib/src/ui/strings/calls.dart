@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 import '../../state/call_session.dart';
 
 // Copy for calls. Plain, human wording: no jargon and never a device id (see docs/CALLS.md).
@@ -70,11 +72,13 @@ abstract final class CallText {
   static const errFailedTitle = "The call ended";
   static const errReach = "Couldn't reach the call";
   static const errMicDeniedTitle = "Microphone is blocked";
-  static const errMicDenied =
-      'Allow the microphone for Yappitron in your browser or system settings, then try again.';
+  static const errMicDenied = kIsWeb
+      ? 'Allow the microphone for Yappitron in your browser or system settings, then try again.'
+      : 'Allow the microphone for Yappitron in your device settings, then try again.';
   static const errCameraDeniedTitle = "Camera is blocked";
-  static const errCameraDenied =
-      'Allow the camera for Yappitron in your browser or system settings, then try again.';
+  static const errCameraDenied = kIsWeb
+      ? 'Allow the camera for Yappitron in your browser or system settings, then try again.'
+      : 'Allow the camera for Yappitron in your device settings, then try again.';
   static const errBrokenLink = 'This call link is damaged.';
   static const errNoScreen = 'There is no screen to share.';
   static const errCheckCall = "Couldn't check for an active call. Try again.";

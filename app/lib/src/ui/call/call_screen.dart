@@ -15,7 +15,6 @@ import '../../calls/screen_share_support.dart';
 import '../../state/app_state.dart';
 import '../../state/call_session.dart';
 import '../strings/calls.dart';
-import '../theme/glass_bar.dart';
 import '../theme/theme.dart';
 import '../theme/skeleton.dart';
 import 'call_controls.dart';
@@ -77,7 +76,7 @@ class CallScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     // A call is always a dark surface, in either app theme. Its ink is the dark palette's.
     return Theme(
-      data: yapTheme(Brightness.dark, accent: context.yap.paletteId),
+      data: yapThemeFor(Brightness.dark, context.yap.paletteId),
       child: _CallView(app: app, session: session, title: title),
     );
   }
@@ -176,78 +175,98 @@ class _CallViewState extends State<_CallView> {
     return Material(
       color: colors.canvas,
       child: SafeArea(
-        child: Stack(
+        child: Column(
           children: [
-            Positioned.fill(
-              top: 64,
-              bottom: 0,
-              child: MouseRegion(
-                onHover: (_) => _reveal(),
-                child: Listener(
-                  behavior: HitTestBehavior.translucent,
-                  onPointerDown: (_) => _reveal(),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      YapSpace.sm,
-                      YapSpace.xs,
-                      YapSpace.sm,
-                      _barReserve,
-                    ),
-                    child: _stage(
-                      context,
-                      local: local,
-                      remote: remote,
-                      sharing: sharing,
-                      all: peers,
-                    ),
-                  ),
-                ),
-              ),
+            _Header(
+              app: app,
+              title: widget.title,
+              since: _connectedAt[session],
+              reconnecting: session.reconnecting,
             ),
-            Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              child: _Header(
-                app: app,
-                title: widget.title,
-                since: _connectedAt[session],
-                reconnecting: session.reconnecting,
-              ),
-            ),
-            Positioned(
-              left: YapSpace.md,
-              right: YapSpace.md,
-              bottom: YapSpace.lg,
-              child: Center(
-                child: AnimatedOpacity(
-                  duration: YapMotion.duration(context, YapMotion.medium),
-                  opacity: _barVisible ? 1 : 0,
-                  child: IgnorePointer(
-                    ignoring: !_barVisible,
-                    child: CallControls(
-                      micOn: session.mic,
-                      cameraOn: session.camera,
-                      screenOn: session.screen,
-                      onMic: () => app.toggleMic(),
-                      onCamera: () => app.toggleCamera(),
-                      onScreen: () => app.toggleScreenShare(
-                        pickScreen: kIsWeb ? null : pickScreenDialog,
+            Expanded(
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: MouseRegion(
+                      onHover: (_) => _reveal(),
+                      child: Listener(
+                        behavior: HitTestBehavior.translucent,
+                        onPointerDown: (_) => _reveal(),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            YapSpace.sm,
+                            YapSpace.xs,
+                            YapSpace.sm,
+                            _barReserve,
+                          ),
+                          child: _stage(
+                            context,
+                            local: local,
+                            remote: remote,
+                            sharing: sharing,
+                            all: peers,
+                          ),
+                        ),
                       ),
-                      onLeave: () => app.leaveCall(),
-                      canShareScreen: screenShareAvailable,
                     ),
                   ),
-                ),
+                  Positioned(
+                    left: YapSpace.md,
+                    right: YapSpace.md,
+                    bottom: YapSpace.lg,
+                    child: Center(
+                      child: Focus(
+                        canRequestFocus: false,
+                        onFocusChange: (focused) {
+                          if (focused) _reveal();
+                        },
+                        child: AnimatedOpacity(
+                          duration: YapMotion.duration(context, YapMotion.medium),
+                          opacity: _barVisible ? 1 : 0,
+                          child: IgnorePointer(
+                            ignoring: !_barVisible,
+                            child: CallControls(
+                              micOn: session.mic,
+                              cameraOn: session.camera,
+                              screenOn: session.screen,
+                              speakerOn: session.speakerphone,
+                              canFlipCamera: session.canFlipCamera,
+                              onMic: () => app.toggleMic(),
+                              onCamera: () => app.toggleCamera(),
+                              onScreen: () => app.toggleScreenShare(
+                                pickScreen: kIsWeb
+                                    ? null
+                                    : (sources) =>
+                                          pickCallScreenSource(context, sources),
+                              ),
+                              onSpeaker: !kIsWeb &&
+                                      (defaultTargetPlatform ==
+                                              TargetPlatform.android ||
+                                          defaultTargetPlatform ==
+                                              TargetPlatform.iOS)
+                                  ? () => app.toggleSpeakerphone()
+                                  : null,
+                              onFlipCamera: session.canFlipCamera
+                                  ? () => app.switchCamera()
+                                  : null,
+                              onLeave: () => app.leaveCall(),
+                              canShareScreen: screenShareAvailable,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (_noticeCard(session, app) case final card?)
+                    Positioned(
+                      left: YapSpace.lg,
+                      right: YapSpace.lg,
+                      top: YapSpace.sm,
+                      child: card,
+                    ),
+                ],
               ),
             ),
-            if (_noticeCard(session, app) case final card?)
-              Positioned(
-                left: YapSpace.lg,
-                right: YapSpace.lg,
-                top: 72,
-                child: card,
-              ),
           ],
         ),
       ),
@@ -588,10 +607,8 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.yap;
-    return GlassBar(
-      blur: 12,
-      opacity: 0.6,
-      bottomHairline: false,
+    return DecoratedBox(
+      decoration: BoxDecoration(color: colors.surface.withValues(alpha: 0.76)),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(
           YapSpace.xs,

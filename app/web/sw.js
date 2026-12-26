@@ -5,7 +5,8 @@
 // then keep showing the old build until the worker itself changed (the stale-app bug). The app
 // files are revalidated on every load by the server (no-cache), which is what keeps them current.
 //
-// A push carries no message text. Its JSON is {t: "msg" | "call", c: chat id, f?: sender name}.
+// A push carries no message text. Its JSON is
+// {t: "msg" | "call" | "call_cancel", c: chat id, f?: sender name}.
 // Nothing about a message is ever put into a notification or logged here.
 
 const TITLE = 'Yappitron';
@@ -19,20 +20,28 @@ function parsePush(event) {
     data = null;
   }
   if (!data || typeof data !== 'object') data = {};
-  const call = data.t === 'call';
+  const type = typeof data.t === 'string' ? data.t : '';
   const chat = typeof data.c === 'string' && data.c.length > 0 && data.c.length <= 128 ? data.c : '';
   const sender = typeof data.f === 'string' && data.f.length > 0 && data.f.length <= 128 ? data.f : '';
-  return { call, chat, sender };
+  return { type, call: type === 'call', chat, sender };
 }
 
 async function onPush(event) {
-  const { call, chat, sender } = parsePush(event);
+  const { type, call, chat, sender } = parsePush(event);
+  if (type === 'call_cancel') {
+    const tag = `call:${chat || 'yappitron'}`;
+    const open = await self.registration.getNotifications({ tag });
+    for (const n of open) {
+      n.close();
+    }
+    return;
+  }
   const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   // The person is looking at the app: the open chat shows the message, no banner needed.
   if (windows.some((w) => w.visibilityState === 'visible' && w.focused)) return;
   await self.registration.showNotification(sender || TITLE, {
     body: call ? 'Incoming call' : 'New message',
-    tag: chat || 'yappitron',
+    tag: `${call ? 'call' : 'msg'}:${chat || 'yappitron'}`,
     renotify: true,
     data: { c: chat },
     icon: ICON,

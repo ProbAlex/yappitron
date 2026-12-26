@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+    <!-- Centered 112dp Tidepool rounded square inside the 192dp Android 12+ safe circle -->
+    <path android:pathData="M112,88 H176 C189.3,88 200,98.7 200,112 V176 C200,189.3 189.3,200 176,200 H112 C98.7,200 88,189.3 88,176 V112 C88,98.7 98.7,88 112,88 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="88"
+                android:startY="88"
+                android:endX="200"
+                android:endY="200">
+                <item android:offset="0.0" android:color="#FF0B6B68" />
+                <item android:offset="0.5" android:color="#FF0B5F66" />
+                <item android:offset="1.0" android:color="#FF1E4D7E" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M127.2,112.9 H160.8 C171.1,112.9 179.3,121.1 179.3,131.4 V150.5 C179.3,160.8 171.1,169.0 160.8,169.0 H130.0 L113.4,177.1 C111.0,178.2 108.7,176.4 108.7,173.8 V131.4 C108.7,121.1 116.9,112.9 127.2,112.9 Z" />
+    <path
+        android:fillColor="#FF0B6666"
+        android:pathData="M126.0,128.7 H162.1 C164.2,128.7 165.9,130.4 165.9,132.5 C165.9,134.6 164.2,136.3 162.1,136.3 H126.0 C123.9,136.3 122.2,134.6 122.2,132.5 C122.2,130.4 123.9,128.7 126.0,128.7 Z" />
+    <path
+        android:fillColor="#FF18567E"
+        android:pathData="M126.0,145.5 H143.1 C145.2,145.5 146.9,147.2 146.9,149.3 C146.9,151.4 145.2,153.1 143.1,153.1 H126.0 C123.9,153.1 122.2,151.4 122.2,149.3 C122.2,147.2 123.9,145.5 126.0,145.5 Z" />
+    <path
+        android:fillColor="#FF0EA398"
+        android:pathData="M153.5,141.1 C155.3,141.1 156.7,142.5 156.7,144.3 V154.3 C156.7,156.1 155.3,157.5 153.5,157.5 C151.7,157.5 150.3,156.1 150.3,154.3 V144.3 C150.3,142.5 151.7,141.1 153.5,141.1 Z" />
+</vector>

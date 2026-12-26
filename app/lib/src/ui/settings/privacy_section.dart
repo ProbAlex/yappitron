@@ -24,6 +24,10 @@ class _PrivacySectionState extends State<PrivacySection> {
   Audience? _groups;
   bool _loading = true;
   bool _failed = false;
+  late Listenable _listenable = _merge(widget.app);
+
+  static Listenable _merge(YapApp app) =>
+      Listenable.merge([app.rootChanges, app.chatListChanges]);
 
   YapApp get app => widget.app;
 
@@ -31,6 +35,12 @@ class _PrivacySectionState extends State<PrivacySection> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void didUpdateWidget(PrivacySection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app) _listenable = _merge(widget.app);
   }
 
   Future<void> _load() async {
@@ -47,7 +57,7 @@ class _PrivacySectionState extends State<PrivacySection> {
         _groups = p.groups;
         _loading = false;
       });
-    } on ApiException {
+    } catch (_) {
       if (mounted) {
         setState(() {
           _loading = false;
@@ -136,22 +146,25 @@ class _PrivacySectionState extends State<PrivacySection> {
   @override
   Widget build(BuildContext context) {
     if (_failed) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(YapSpace.xl),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(SettingsStrings.loadFailed, textAlign: TextAlign.center),
-              const SizedBox(height: YapSpace.lg),
-              OutlinedButton(onPressed: _load, child: const Text(SettingsStrings.retry)),
-            ],
+      return SettingsList(
+        largeTitle: widget.largeTitle,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: YapSpace.xl, vertical: YapSpace.xxl),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(SettingsStrings.loadFailed, textAlign: TextAlign.center),
+                const SizedBox(height: YapSpace.lg),
+                OutlinedButton(onPressed: _load, child: const Text(SettingsStrings.retry)),
+              ],
+            ),
           ),
-        ),
+        ],
       );
     }
     return ListenableBuilder(
-      listenable: app,
+      listenable: _listenable,
       builder: (context, _) {
         final s = app.settings;
         final ready = !_loading && _requests != null && _groups != null;

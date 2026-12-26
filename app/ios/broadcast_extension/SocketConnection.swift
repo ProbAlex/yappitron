@@ -20,8 +20,11 @@ class SocketConnection: NSObject {
 
     private var inputStream: InputStream?
     private var outputStream: OutputStream?
-    
-    private var networkQueue: DispatchQueue?
+    private var streamsOwnSocket = false
+
+    private var streamThread: Thread?
+    private var streamRunLoop: CFRunLoop?
+    private let runLoopLock = NSLock()
     private var shouldKeepRunning = false
 
     init?(filePath path: String) {
@@ -31,6 +34,13 @@ class SocketConnection: NSObject {
         guard socketHandle != -1 else {
             os_log(.debug, log: broadcastLogger, "failure: create socket")
             return nil
+        }
+    }
+
+    deinit {
+        if !streamsOwnSocket && socketHandle != -1 {
+            Darwin.close(socketHandle)
+            socketHandle = -1
         }
     }
 
@@ -114,17 +124,19 @@ private extension SocketConnection {
   
     func setupAddress() -> Bool {
         var addr = sockaddr_un()
-        guard filePath.count < MemoryLayout.size(ofValue: addr.sun_path) else {
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let utf8Count = filePath.utf8.count
+        guard utf8Count < MemoryLayout.size(ofValue: addr.sun_path) else {
             os_log(.debug, log: broadcastLogger, "failure: fd path is too long")
             return false
         }
 
         _ = withUnsafeMutablePointer(to: &addr.sun_path.0) { ptr in
             filePath.withCString {
-                strncpy(ptr, $0, filePath.count)
+                strncpy(ptr, $0, utf8Count)
             }
         }
-        
+
         address = addr
         return true
     }
@@ -161,34 +173,88 @@ private extension SocketConnection {
         outputStream = writeStream?.takeRetainedValue()
         outputStream?.delegate = self
         outputStream?.setProperty(kCFBooleanTrue, forKey: Stream.PropertyKey(kCFStreamPropertyShouldCloseNativeSocket as String))
+        streamsOwnSocket = true
 
         scheduleStreams()
     }
-  
+
     func scheduleStreams() {
-        shouldKeepRunning = true
-        
-        networkQueue = DispatchQueue.global(qos: .userInitiated)
-        networkQueue?.async { [weak self] in
-            self?.inputStream?.schedule(in: .current, forMode: .common)
-            self?.outputStream?.schedule(in: .current, forMode: .common)
-            RunLoop.current.run()
-            
-            var isRunning = false
-                        
-            repeat {
-                isRunning = self?.shouldKeepRunning ?? false && RunLoop.current.run(mode: .default, before: .distantFuture)
-            } while (isRunning)
+        let readySemaphore = DispatchSemaphore(value: 0)
+        let thread = Thread { [weak self] in
+            guard let self = self else {
+                readySemaphore.signal()
+                return
+            }
+            let runLoop = RunLoop.current
+            let cfRunLoop = CFRunLoopGetCurrent()
+
+            self.runLoopLock.lock()
+            self.streamRunLoop = cfRunLoop
+            self.shouldKeepRunning = true
+            self.runLoopLock.unlock()
+
+            self.inputStream?.schedule(in: runLoop, forMode: .common)
+            self.outputStream?.schedule(in: runLoop, forMode: .common)
+            readySemaphore.signal()
+
+            while true {
+                self.runLoopLock.lock()
+                let keepRunning = self.shouldKeepRunning
+                self.runLoopLock.unlock()
+                if !keepRunning {
+                    break
+                }
+                CFRunLoopRunInMode(.defaultMode, 1.0, true)
+            }
+
+            self.inputStream?.remove(from: runLoop, forMode: .common)
+            self.outputStream?.remove(from: runLoop, forMode: .common)
+
+            self.runLoopLock.lock()
+            self.streamRunLoop = nil
+            self.streamThread = nil
+            self.runLoopLock.unlock()
         }
+        thread.name = "tech.leafyserver.yappitron.broadcast.socket"
+        thread.qualityOfService = .userInitiated
+
+        runLoopLock.lock()
+        streamThread = thread
+        runLoopLock.unlock()
+
+        thread.start()
+        readySemaphore.wait()
     }
-    
+
     func unscheduleStreams() {
-        networkQueue?.sync { [weak self] in
-            self?.inputStream?.remove(from: .current, forMode: .common)
-            self?.outputStream?.remove(from: .current, forMode: .common)
-        }
-        
+        runLoopLock.lock()
         shouldKeepRunning = false
+        let cfRunLoop = streamRunLoop
+        let thread = streamThread
+        runLoopLock.unlock()
+
+        guard let cfRunLoop = cfRunLoop else {
+            return
+        }
+
+        if Thread.current == thread {
+            let runLoop = RunLoop.current
+            inputStream?.remove(from: runLoop, forMode: .common)
+            outputStream?.remove(from: runLoop, forMode: .common)
+            CFRunLoopStop(cfRunLoop)
+            return
+        }
+
+        let doneSemaphore = DispatchSemaphore(value: 0)
+        CFRunLoopPerformBlock(cfRunLoop, CFRunLoopMode.commonModes.rawValue) { [weak self] in
+            let runLoop = RunLoop.current
+            self?.inputStream?.remove(from: runLoop, forMode: .common)
+            self?.outputStream?.remove(from: runLoop, forMode: .common)
+            CFRunLoopStop(cfRunLoop)
+            doneSemaphore.signal()
+        }
+        CFRunLoopWakeUp(cfRunLoop)
+        _ = doneSemaphore.wait(timeout: .now() + .seconds(2))
     }
     
     func notifyDidClose(error: Error?) {

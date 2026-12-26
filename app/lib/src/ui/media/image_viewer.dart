@@ -109,7 +109,15 @@ class _ImageViewerState extends State<_ImageViewer> {
 
   void _onZoomChanged() {
     final zoomed = _zoom[_page].value.getMaxScaleOnAxis() > 1.01;
-    if (zoomed != _zoomed) setState(() => _zoomed = zoomed);
+    if (zoomed != _zoomed || (zoomed && (_dragY != 0 || _dragging))) {
+      setState(() {
+        _zoomed = zoomed;
+        if (zoomed) {
+          _dragY = 0;
+          _dragging = false;
+        }
+      });
+    }
   }
 
   void _turn(int to) {
@@ -147,6 +155,15 @@ class _ImageViewerState extends State<_ImageViewer> {
       _dragY = 0;
       _dragging = false;
     });
+  }
+
+  void _dragCancel() {
+    if (_dragY != 0 || _dragging) {
+      setState(() {
+        _dragY = 0;
+        _dragging = false;
+      });
+    }
   }
 
   void _say(String text) {
@@ -190,6 +207,7 @@ class _ImageViewerState extends State<_ImageViewer> {
     final count = widget.items.length;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final size = MediaQuery.sizeOf(context);
+    final padding = MediaQuery.paddingOf(context);
     // Decoded at twice the screen width: sharp when zoomed a little, never the full original.
     final decodeWidth = (size.width * dpr * 2).round();
     final a = _current;
@@ -214,6 +232,7 @@ class _ImageViewerState extends State<_ImageViewer> {
             child: GestureDetector(
               onVerticalDragUpdate: _zoomed ? null : _dragUpdate,
               onVerticalDragEnd: _zoomed ? null : _dragEnd,
+              onVerticalDragCancel: _zoomed ? null : _dragCancel,
               child: PageView.builder(
                 controller: _pages,
                 physics: _zoomed ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
@@ -302,7 +321,7 @@ class _ImageViewerState extends State<_ImageViewer> {
           ),
           if (_details || _notice != null)
             Positioned(
-              top: 64 + MediaQuery.paddingOf(context).top,
+              top: 64 + padding.top,
               left: 12,
               right: 12,
               child: Align(
@@ -312,7 +331,7 @@ class _ImageViewerState extends State<_ImageViewer> {
             ),
           if (wide && count > 1 && _page > 0)
             Positioned(
-              left: 8,
+              left: padding.left + YapSpace.sm,
               top: 0,
               bottom: 0,
               child: Center(
@@ -325,7 +344,7 @@ class _ImageViewerState extends State<_ImageViewer> {
             ),
           if (wide && count > 1 && _page < count - 1)
             Positioned(
-              right: 8,
+              right: padding.right + YapSpace.sm,
               top: 0,
               bottom: 0,
               child: Center(

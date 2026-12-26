@@ -60,6 +60,9 @@ class YapCore {
   List<Uint8List> _call(int method, List<Uint8List> args) =>
       decodeResponse(_backend.call(encodeRequest(method, args)));
 
+  Future<List<Uint8List>> _callAsync(int method, List<Uint8List> args) async =>
+      decodeResponse(await _backend.callAsync(encodeRequest(method, args)));
+
   // ----- devices -----
 
   int deviceNew(String name) => readU32(_call(_M.deviceNew, [_s(name)]).first);
@@ -148,6 +151,9 @@ class YapCore {
   /// second on a phone).
   Uint8List kdfSlow(Uint8List secret, Uint8List salt) => _call(_M.kdfSlow, [secret, salt]).first;
 
+  Future<Uint8List> kdfSlowAsync(Uint8List secret, Uint8List salt) async =>
+      (await _callAsync(_M.kdfSlow, [secret, salt])).first;
+
   // ----- live typing -----
 
   /// [mode] is [typingModePreview] (the draft text is sent) or [typingModeIndicator] (the frame
@@ -194,13 +200,29 @@ class YapCore {
     return (state: readU32(r[0]), request: r[1]);
   }
 
+  Future<({int state, Uint8List request})> authRegisterStartAsync(String password) async {
+    final r = await _callAsync(_M.authRegisterStart, [_s(password)]);
+    return (state: readU32(r[0]), request: r[1]);
+  }
+
   Uint8List authRegisterFinish(
           int state, String password, String username, String serverId, Uint8List response) =>
       _call(_M.authRegisterFinish,
           [u32le(state), _s(password), _s(username), _s(serverId), response]).first;
 
+  Future<Uint8List> authRegisterFinishAsync(
+          int state, String password, String username, String serverId, Uint8List response) async =>
+      (await _callAsync(_M.authRegisterFinish,
+              [u32le(state), _s(password), _s(username), _s(serverId), response]))
+          .first;
+
   ({int state, Uint8List request}) authLoginStart(String password) {
     final r = _call(_M.authLoginStart, [_s(password)]);
+    return (state: readU32(r[0]), request: r[1]);
+  }
+
+  Future<({int state, Uint8List request})> authLoginStartAsync(String password) async {
+    final r = await _callAsync(_M.authLoginStart, [_s(password)]);
     return (state: readU32(r[0]), request: r[1]);
   }
 
@@ -208,6 +230,14 @@ class YapCore {
   ({Uint8List finalization, Uint8List sessionKey}) authLoginFinish(
       int state, String password, String username, String serverId, Uint8List response) {
     final r = _call(_M.authLoginFinish,
+        [u32le(state), _s(password), _s(username), _s(serverId), response]);
+    return (finalization: r[0], sessionKey: r[1]);
+  }
+
+  /// Async worker-offloaded variant of [authLoginFinish]. Must pair with [authLoginStartAsync].
+  Future<({Uint8List finalization, Uint8List sessionKey})> authLoginFinishAsync(
+      int state, String password, String username, String serverId, Uint8List response) async {
+    final r = await _callAsync(_M.authLoginFinish,
         [u32le(state), _s(password), _s(username), _s(serverId), response]);
     return (finalization: r[0], sessionKey: r[1]);
   }
@@ -221,13 +251,25 @@ class YapCore {
   Uint8List vaultSeal(Uint8List key, String context, Uint8List data) =>
       _call(_M.vaultSeal, [key, _s(context), data]).first;
 
+  Future<Uint8List> vaultSealAsync(Uint8List key, String context, Uint8List data) async =>
+      (await _callAsync(_M.vaultSeal, [key, _s(context), data])).first;
+
   Uint8List vaultOpen(Uint8List key, String context, Uint8List sealed) =>
       _call(_M.vaultOpen, [key, _s(context), sealed]).first;
+
+  Future<Uint8List> vaultOpenAsync(Uint8List key, String context, Uint8List sealed) async =>
+      (await _callAsync(_M.vaultOpen, [key, _s(context), sealed])).first;
 
   /// Encrypt a file under a fresh random [key] (see `yap_core::blob`); the result is what gets
   /// uploaded. [blobOpen] reverses it and throws [CoreException] if the key is wrong or the data
   /// was changed.
   Uint8List blobSeal(Uint8List key, Uint8List file) => _call(_M.blobSeal, [key, file]).first;
 
+  Future<Uint8List> blobSealAsync(Uint8List key, Uint8List file) async =>
+      (await _callAsync(_M.blobSeal, [key, file])).first;
+
   Uint8List blobOpen(Uint8List key, Uint8List sealed) => _call(_M.blobOpen, [key, sealed]).first;
+
+  Future<Uint8List> blobOpenAsync(Uint8List key, Uint8List sealed) async =>
+      (await _callAsync(_M.blobOpen, [key, sealed])).first;
 }

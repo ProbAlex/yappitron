@@ -28,7 +28,8 @@ extension YapAppVoice on YapApp {
     notifyListeners();
     String? uploaded;
     try {
-      final id = await api.uploadBlob(c.id, core.blobSeal(key, bytes));
+      final sealed = await core.blobSealAsync(key, bytes);
+      final id = await api.uploadBlob(c.id, sealed);
       uploaded = id;
       final att = Attachment(
         id: id,
@@ -76,9 +77,10 @@ extension YapAppVoice on YapApp {
   Future<void> markPlayed(String conversationId, int seq) async {
     final c = conversation(conversationId);
     if (c == null || !c.playedVoice.add(seq)) return;
+    c.touch();
     // Without a signed-in session there is no key to seal the record with; the mark is kept in memory.
     if (_localKey != null) await _saveConvs();
-    notifyListeners();
+    _notifyStateChange(mlsChanged: false);
   }
 
   /// The first voice message after [afterSeq] that is not played yet, for "play the next one".

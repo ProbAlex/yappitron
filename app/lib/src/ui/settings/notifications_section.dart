@@ -5,28 +5,55 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../platform/native_media.dart';
 import '../../state/app_state.dart';
 import '../strings/notifications.dart';
-import '../theme/widgets.dart';
+import 'settings_group.dart';
 import 'settings_widgets.dart';
 
 class NotificationsSection extends StatefulWidget {
-  const NotificationsSection({super.key, required this.app});
+  const NotificationsSection({super.key, required this.app, this.largeTitle});
   final YapApp app;
+  final String? largeTitle;
 
   @override
   State<NotificationsSection> createState() => _NotificationsSectionState();
 }
 
-class _NotificationsSectionState extends State<NotificationsSection> {
+class _NotificationsSectionState extends State<NotificationsSection>
+    with WidgetsBindingObserver {
   bool _busy = false;
+  late Listenable _listenable = _merge(widget.app);
+
+  static Listenable _merge(YapApp app) =>
+      Listenable.merge([app.rootChanges, app.chatListChanges, app.device]);
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // The server config is loaded at sign-in; ask again only if that did not happen. The permission
-    // can change in the browser at any time, so it is read on every open.
+    // can change in the browser or OS at any time, so it is read on every open.
     unawaited(widget.app.push.configLoaded ? widget.app.pushRefreshPermission() : widget.app.pushRefresh());
+  }
+
+  @override
+  void didUpdateWidget(NotificationsSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app) _listenable = _merge(widget.app);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(widget.app.pushRefreshPermission());
+    }
   }
 
   /// Called straight from the switch: enablePush must start before any await here.
@@ -68,27 +95,42 @@ class _NotificationsSectionState extends State<NotificationsSection> {
   Widget build(BuildContext context) {
     final app = widget.app;
     return ListenableBuilder(
-      listenable: app,
+      listenable: _listenable,
       builder: (context, _) {
         final status = app.pushStatus;
-        if (status == PushStatus.hidden) return const SizedBox.shrink();
+        if (status == PushStatus.hidden) {
+          if (widget.largeTitle != null) {
+            return SettingsList(largeTitle: widget.largeTitle, children: const []);
+          }
+          return const SizedBox.shrink();
+        }
         return SettingsList(
+          largeTitle: widget.largeTitle,
           children: [
-            YapSwitchTile(
-              title: NotificationsStrings.onHereTitle,
-              subtitle: _statusText(status),
-              value: status == PushStatus.on,
-              onChanged: _busy || status == PushStatus.notSetUp ? null : _toggle,
-            ),
-            YapSwitchTile(
-              title: NotificationsStrings.showSenderTitle,
-              subtitle: NotificationsStrings.showSenderHelp,
-              value: app.settings.notifyShowSender,
-              onChanged: (v) => app.updateSettings((x) => x.notifyShowSender = v),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: Text(NotificationsStrings.privacyNote, style: Theme.of(context).textTheme.bodySmall),
+            SettingsGroup(
+              footer: NotificationsStrings.privacyNote,
+              children: [
+                SettingsSwitchRow(
+                  title: NotificationsStrings.onHereTitle,
+                  subtitle: _statusText(status),
+                  icon: Icons.notifications_outlined,
+                  value: status == PushStatus.on,
+                  onChanged: _busy || status == PushStatus.notSetUp ? null : _toggle,
+                ),
+                if (status == PushStatus.blocked && NativeMedia.isSupported)
+                  SettingsRow(
+                    title: NotificationsStrings.openSettings,
+                    icon: Icons.settings_outlined,
+                    onTap: () => unawaited(NativeMedia.openAppSettings()),
+                  ),
+                SettingsSwitchRow(
+                  title: NotificationsStrings.showSenderTitle,
+                  subtitle: NotificationsStrings.showSenderHelp,
+                  icon: Icons.person_outline,
+                  value: app.settings.notifyShowSender,
+                  onChanged: (v) => app.updateSettings((x) => x.notifyShowSender = v),
+                ),
+              ],
             ),
           ],
         );

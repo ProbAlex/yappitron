@@ -5,9 +5,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../strings/calls.dart';
-import '../theme/glass_bar.dart';
 import '../theme/haptics.dart';
 import '../theme/theme.dart';
+
+const String _speakerOnLabel = 'Turn on speaker';
+const String _speakerOffLabel = 'Switch to earpiece';
+const String _flipCameraLabel = 'Flip camera';
 
 class CallControls extends StatelessWidget {
   const CallControls({
@@ -20,6 +23,10 @@ class CallControls extends StatelessWidget {
     required this.onScreen,
     required this.onLeave,
     this.canShareScreen = true,
+    this.speakerOn = false,
+    this.onSpeaker,
+    this.canFlipCamera = false,
+    this.onFlipCamera,
   });
 
   final bool micOn;
@@ -30,50 +37,81 @@ class CallControls extends StatelessWidget {
   final VoidCallback onScreen;
   final VoidCallback onLeave;
   final bool canShareScreen;
+  final bool speakerOn;
+  final VoidCallback? onSpeaker;
+  final bool canFlipCamera;
+  final VoidCallback? onFlipCamera;
 
   @override
   Widget build(BuildContext context) {
+    final showSpeaker = onSpeaker != null;
+    final showFlip = canFlipCamera && onFlipCamera != null;
+    final buttons = <Widget>[
+      _CallButton(
+        icon: micOn ? Icons.mic : Icons.mic_off,
+        label: micOn ? CallText.mute : CallText.unmute,
+        onPressed: onMic,
+        active: micOn,
+      ),
+      _CallButton(
+        icon: cameraOn ? Icons.videocam : Icons.videocam_off,
+        label: cameraOn ? CallText.cameraOff : CallText.cameraOn,
+        onPressed: onCamera,
+        active: cameraOn,
+      ),
+      if (showFlip)
+        _CallButton(
+          icon: Icons.flip_camera_ios,
+          label: _flipCameraLabel,
+          onPressed: onFlipCamera!,
+          isToggle: false,
+        ),
+      if (showSpeaker)
+        _CallButton(
+          icon: speakerOn ? Icons.volume_up : Icons.phone_in_talk,
+          label: speakerOn ? _speakerOffLabel : _speakerOnLabel,
+          onPressed: onSpeaker!,
+          active: speakerOn,
+        ),
+      if (canShareScreen)
+        _CallButton(
+          icon: screenOn ? Icons.stop_screen_share : Icons.screen_share,
+          label: screenOn ? CallText.stopSharing : CallText.shareScreen,
+          onPressed: onScreen,
+          active: screenOn,
+        ),
+      _CallButton(
+        icon: Icons.call_end,
+        label: CallText.leave,
+        onPressed: onLeave,
+        danger: true,
+      ),
+    ];
+    final compact = buttons.length >= 5;
+    final gap = compact ? YapSpace.sm : YapSpace.md;
+    final hPad = compact ? YapSpace.sm + 4 : YapSpace.md;
+    final colors = context.yap;
     return ClipRRect(
       borderRadius: const BorderRadius.all(Radius.circular(YapRadius.pill)),
-      child: GlassBar(
-        bottomHairline: false,
-        padding: const EdgeInsets.symmetric(
-          horizontal: YapSpace.md,
-          vertical: YapSpace.sm,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _CallButton(
-              icon: micOn ? Icons.mic : Icons.mic_off,
-              label: micOn ? CallText.mute : CallText.unmute,
-              onPressed: onMic,
-              active: micOn,
+      child: DecoratedBox(
+        decoration: BoxDecoration(color: colors.surface.withValues(alpha: 0.76)),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: hPad,
+              vertical: YapSpace.sm,
             ),
-            const SizedBox(width: YapSpace.md),
-            _CallButton(
-              icon: cameraOn ? Icons.videocam : Icons.videocam_off,
-              label: cameraOn ? CallText.cameraOff : CallText.cameraOn,
-              onPressed: onCamera,
-              active: cameraOn,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < buttons.length; i++) ...[
+                  if (i > 0) SizedBox(width: gap),
+                  buttons[i],
+                ],
+              ],
             ),
-            if (canShareScreen) ...[
-              const SizedBox(width: YapSpace.md),
-              _CallButton(
-                icon: screenOn ? Icons.stop_screen_share : Icons.screen_share,
-                label: screenOn ? CallText.stopSharing : CallText.shareScreen,
-                onPressed: onScreen,
-                active: screenOn,
-              ),
-            ],
-            const SizedBox(width: YapSpace.md),
-            _CallButton(
-              icon: Icons.call_end,
-              label: CallText.leave,
-              onPressed: onLeave,
-              danger: true,
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -87,6 +125,7 @@ class _CallButton extends StatelessWidget {
     required this.onPressed,
     this.active = false,
     this.danger = false,
+    this.isToggle = true,
   });
 
   final IconData icon;
@@ -94,6 +133,7 @@ class _CallButton extends StatelessWidget {
   final VoidCallback onPressed;
   final bool active;
   final bool danger;
+  final bool isToggle;
 
   @override
   Widget build(BuildContext context) {
@@ -117,7 +157,7 @@ class _CallButton extends StatelessWidget {
     // One accessible name: the tooltip is for the mouse only (excluded from semantics).
     return Semantics(
       button: true,
-      toggled: danger ? null : active,
+      toggled: danger || !isToggle ? null : active,
       label: label,
       child: Tooltip(
         message: label,

@@ -1,31 +1,64 @@
-// About: the version, and what the server can and cannot see (see docs/THREAT_MODEL.md).
+// About: the version, legal & support links, and what the server can and cannot see
+// (see docs/THREAT_MODEL.md).
+
+import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../state/app_state.dart';
+import '../legal_links.dart';
 import '../strings/settings.dart';
 import '../theme/theme.dart';
 import 'diagnostics_screen.dart';
 import 'settings_group.dart';
 import 'settings_widgets.dart';
 
-/// Keep in step with `version:` in app/pubspec.yaml.
+/// Fallback when platform package metadata is unavailable (e.g. unit tests).
 const yappVersion = '1.0.0';
 
-class AboutSection extends StatelessWidget {
+class AboutSection extends StatefulWidget {
   const AboutSection({super.key, required this.app, this.largeTitle});
   final YapApp app;
   final String? largeTitle;
 
   @override
+  State<AboutSection> createState() => _AboutSectionState();
+}
+
+class _AboutSectionState extends State<AboutSection> {
+  String _version = yappVersion;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadVersion());
+  }
+
+  Future<void> _loadVersion() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      final version = info.version.trim();
+      final build = info.buildNumber.trim();
+      if (version.isEmpty || !mounted) return;
+      setState(() {
+        _version = build.isNotEmpty ? '$version ($build)' : version;
+      });
+    } catch (_) {
+      // MissingPluginException or unsupported host in tests: keep fallback yappVersion.
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return SettingsList(largeTitle: largeTitle, children: [
+    final serverUrl = widget.app.serverUrl;
+    return SettingsList(largeTitle: widget.largeTitle, children: [
       SettingsGroup(
         footer: SettingsStrings.aboutFooter,
         children: [
           SettingsRow(
             title: SettingsStrings.versionLabel,
-            subtitle: yappVersion,
+            subtitle: _version,
             icon: Icons.info_outline,
             tone: SettingsTone.muted,
           ),
@@ -35,6 +68,47 @@ class AboutSection extends StatelessWidget {
             icon: Icons.bug_report_outlined,
             tone: SettingsTone.muted,
             onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const DiagnosticsScreen())),
+          ),
+        ],
+      ),
+      SettingsGroup(
+        header: 'Legal & Support',
+        children: [
+          SettingsRow(
+            title: 'Privacy Policy',
+            icon: Icons.privacy_tip_outlined,
+            tone: SettingsTone.muted,
+            onTap: () => unawaited(openLegalPage(context, serverUrl, '/privacy')),
+          ),
+          SettingsRow(
+            title: 'Terms of Use',
+            icon: Icons.description_outlined,
+            tone: SettingsTone.muted,
+            onTap: () => unawaited(openLegalPage(context, serverUrl, '/terms')),
+          ),
+          SettingsRow(
+            title: 'Child Safety Standards',
+            icon: Icons.verified_user_outlined,
+            tone: SettingsTone.muted,
+            onTap: () => unawaited(openLegalPage(context, serverUrl, '/child-safety')),
+          ),
+          SettingsRow(
+            title: 'Support & Contact',
+            subtitle: yappSupportEmail,
+            icon: Icons.support_agent_outlined,
+            tone: SettingsTone.muted,
+            onTap: () => unawaited(openLegalPage(context, serverUrl, '/support')),
+          ),
+          SettingsRow(
+            title: 'Open Source Licenses',
+            icon: Icons.gavel_outlined,
+            tone: SettingsTone.muted,
+            onTap: () => showLicensePage(
+              context: context,
+              applicationName: 'Yappitron',
+              applicationVersion: _version,
+              applicationLegalese: 'Copyright (C) $yappDeveloperName — AGPL-3.0-or-later',
+            ),
           ),
         ],
       ),

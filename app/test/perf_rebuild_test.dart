@@ -250,22 +250,41 @@ void main() {
         tester,
         const LiveGlow(active: true, child: SizedBox(width: 40, height: 40)),
       );
+      final fadeFinder = find.descendant(
+        of: find.byType(LiveGlow),
+        matching: find.byType(FadeTransition),
+      );
+      expect(fadeFinder, findsOneWidget);
       final first = _glowShadow(tester);
-      final alphas = <double>{first.color.a};
+      final opacities = <double>{
+        tester.widget<FadeTransition>(fadeFinder).opacity.value,
+      };
       for (var i = 0; i < 4; i++) {
         await tester.pump(const Duration(milliseconds: 120));
         final next = _glowShadow(tester);
         expect(next.blurRadius, first.blurRadius);
         expect(next.spreadRadius, first.spreadRadius);
         expect(next.offset, first.offset);
-        alphas.add(next.color.a);
+        expect(
+          next.color,
+          first.color,
+          reason: 'static shadow color avoids per-frame blur re-rasterization',
+        );
+        opacities.add(tester.widget<FadeTransition>(fadeFinder).opacity.value);
       }
-      expect(alphas.length, greaterThan(1), reason: 'opacity still breathes');
+      expect(
+        opacities.length,
+        greaterThan(1),
+        reason: 'FadeTransition opacity still breathes',
+      );
 
       await _pumpWidget(
         tester,
         const LiveGlow(active: false, child: SizedBox(width: 40, height: 40)),
       );
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(fadeFinder, findsNothing);
+      expect(tester.binding.hasScheduledFrame, isFalse);
     });
   });
 

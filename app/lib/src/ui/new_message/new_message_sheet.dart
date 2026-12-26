@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../api/api_client.dart';
 import '../../state/models.dart';
+import '../home_screen.dart' show isTouchPlatform;
 import '../strings/new_message.dart';
 import '../theme/theme.dart';
 import '../theme/glow_send_button.dart';
@@ -122,7 +123,14 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
       model.removeLast();
       return true;
     }
-    if (!_bodyFocus.hasFocus || event.logicalKey != LogicalKeyboardKey.enter || HardwareKeyboard.instance.isShiftPressed) return false;
+    if (!_bodyFocus.hasFocus ||
+        event.logicalKey != LogicalKeyboardKey.enter ||
+        HardwareKeyboard.instance.isShiftPressed) {
+      return false;
+    }
+    final composing = _body.value.composing;
+    if (composing.isValid && !composing.isCollapsed) return false;
+    if (isTouchPlatform) return false;
     _send();
     return true;
   }

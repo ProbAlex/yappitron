@@ -1,6 +1,8 @@
 // Every user-visible string of the media widgets: photos, videos, files, links and previews.
 // Plain, short, warm. Keep it that way when editing.
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 abstract final class MediaStrings {
   // Photos
   static String photoLabel(String name) => 'Photo $name';
@@ -53,7 +55,9 @@ abstract final class MediaStrings {
   static const videoNetworkError = 'Could not download this video. Check your connection and try again.';
   static const videoCouldNotDecrypt = 'This video could not be decrypted. The file may be damaged.';
   static const videoGone = 'This video is no longer on the server.';
-  static const videoTooLarge = 'This video is too large to open in the browser. Save it to open it on your device.';
+  static const videoTooLarge = kIsWeb
+      ? 'This video is too large to open in the browser. Save it to open it on your device.'
+      : 'This video is too large to open here. Save it to open it on your device.';
   static const saveVideo = 'Save';
 
   // Text and markdown

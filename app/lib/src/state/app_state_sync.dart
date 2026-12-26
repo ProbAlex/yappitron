@@ -2,6 +2,36 @@
 
 part of 'app_state.dart';
 
+/// How many conversations are hydrated eagerly during `_loadLocal`; larger chat lists load the
+/// rest on demand (`ensureMessagesLoaded`) and via yielded background prefetch.
+const _eagerHydrateLimit = 8;
+
+/// How many entries `_fetchMissing` processes before yielding to the event loop so UI frames
+/// stay responsive during large catch-ups.
+const _batchYieldStride = 25;
+
+/// Tracks whether [pushOnSignedIn] has been triggered for the active session of each [YapApp].
+/// Kept outside [YapApp] so offline-booted sessions initialize push on their first reconnect.
+final _pushSessionInit = Expando<bool>('pushSessionInit');
+
+DateTime? _parseSafeTimestamp(Object? raw) {
+  if (raw is! int) return null;
+  if (raw < -8640000000000000 || raw > 8640000000000000) return null;
+  try {
+    return DateTime.fromMillisecondsSinceEpoch(raw);
+  } on ArgumentError {
+    return null;
+  }
+}
+
+class _EntryOutcome {
+  bool messagesChanged = false;
+  bool mlsChanged = false;
+  bool callChanged = false;
+  bool typingChanged = false;
+  bool advanced = false;
+}
+
 extension YapAppSync on YapApp {
   // --------------------------------------------------- local persistence
 
@@ -10,41 +40,116 @@ extension YapAppSync on YapApp {
   }
 
   Future<void> _saveConvs() async {
+    final name = username;
+    final key = _localKey;
+    if (name == null || key == null) return;
     final meta = jsonEncode([for (final c in _convs.values) c.metaJson()]);
-    await store.putBytes(
-        'convs.$username', core.vaultSeal(_localKey!, 'convs:$username', Uint8List.fromList(utf8.encode(meta))));
+    final sealed = await core.vaultSealAsync(key, 'convs:$name', Uint8List.fromList(utf8.encode(meta)));
+    await store.putBytes('convs.$name', sealed);
   }
 
   Future<void> _saveMessages(Conversation c) async {
+    final name = username;
+    final key = _localKey;
+    if (name == null || key == null) return;
+    if (!c.messagesLoaded) await ensureMessagesLoaded(c.id);
     final json = jsonEncode([for (final m in c.messages) m.toJson()]);
-    await store.putBytes('msgs.$username.${c.id}',
-        core.vaultSeal(_localKey!, 'msgs:$username:${c.id}', Uint8List.fromList(utf8.encode(json))));
+    final sealed = await core.vaultSealAsync(key, 'msgs:$name:${c.id}', Uint8List.fromList(utf8.encode(json)));
+    await store.putBytes('msgs.$name.${c.id}', sealed);
   }
 
-  Future<void> _loadLocal(String name) async {
-    _convs.clear();
-    final sealed = await store.getBytes('convs.$name');
-    if (sealed == null) return;
-    try {
-      final list = jsonDecode(utf8.decode(core.vaultOpen(_localKey!, 'convs:$name', sealed))) as List;
-      for (final j in list.cast<Map<String, dynamic>>()) {
-        final c = Conversation.fromMeta(j);
-        final raw = await store.getBytes('msgs.$name.${c.id}');
-        if (raw != null) {
-          final msgs = jsonDecode(utf8.decode(core.vaultOpen(_localKey!, 'msgs:$name:${c.id}', raw))) as List;
-          for (final m in msgs.cast<Map<String, dynamic>>()) {
-            final cm = ChatMessage.fromJson(m);
+  /// Ensures the local encrypted message list for [convId] has been loaded from the vault.
+  /// Safe and cheap to call repeatedly (deduplicated while in flight; no-op once loaded).
+  Future<void> ensureMessagesLoaded(String convId) {
+    final c = _convs[convId];
+    if (c == null || c.messagesLoaded) return Future.value();
+    final name = username;
+    final key = _localKey;
+    if (name == null || key == null) {
+      c.messagesLoaded = true;
+      return Future.value();
+    }
+    return _loadingMessages.putIfAbsent(convId, () async {
+      try {
+        await _loadMessagesFor(c, name, key);
+        if (!_disposed && identical(_convs[convId], c)) {
+          _notifyStateChange(mlsChanged: false);
+        }
+      } finally {
+        _loadingMessages.remove(convId);
+      }
+    });
+  }
+
+  Future<void> _loadMessagesFor(Conversation c, String name, Uint8List key) async {
+    if (c.messagesLoaded) return;
+    final raw = await store.getBytes('msgs.$name.${c.id}');
+    if (raw != null) {
+      try {
+        final opened = await core.vaultOpenAsync(key, 'msgs:$name:${c.id}', raw);
+        final msgs = jsonDecode(utf8.decode(opened)) as List;
+        for (final m in msgs) {
+          if (m is! Map) continue;
+          try {
+            final cm = ChatMessage.fromJson(Map<String, dynamic>.from(m));
             // Stored before messages carried their author: our own are ours.
             if (cm.sender.isEmpty && cm.mine) cm.sender = name;
             c.addMessage(cm);
+          } catch (_) {
+            // Skip any corrupted row without losing the rest of the chat.
           }
         }
+      } on CoreException {
+        // Unreadable messages blob: leave empty so server/archive can refill.
+      } on FormatException {
+        // Malformed JSON: leave empty.
+      }
+    }
+    c.messagesLoaded = true;
+  }
+
+  Future<void> _loadLocal(String name, {bool? lazy}) async {
+    _convs.clear();
+    _loadingMessages.clear();
+    final key = _localKey;
+    final sealed = await store.getBytes('convs.$name');
+    if (sealed == null || key == null) return;
+    try {
+      final opened = await core.vaultOpenAsync(key, 'convs:$name', sealed);
+      final list = jsonDecode(utf8.decode(opened)) as List;
+      final loaded = <Conversation>[];
+      for (final j in list.cast<Map<String, dynamic>>()) {
+        final c = Conversation.fromMeta(j)..messagesLoaded = false;
         _convs[c.id] = c;
+        loaded.add(c);
+      }
+      // Hydrate small accounts (and in-memory test stores) immediately; for large accounts, load
+      // the first few chats synchronously for instant first paint and prefetch the rest lazily.
+      final useLazy = lazy ?? (store is! MemoryStore && loaded.length > _eagerHydrateLimit);
+      final eagerCount = useLazy ? _eagerHydrateLimit : loaded.length;
+      for (var i = 0; i < eagerCount && i < loaded.length; i++) {
+        await _loadMessagesFor(loaded[i], name, key);
+      }
+      if (useLazy && loaded.length > eagerCount) {
+        final rest = [for (var i = eagerCount; i < loaded.length; i++) loaded[i].id];
+        unawaited(_prefetchMessages(rest, name));
       }
     } on CoreException {
       // Unreadable local history (for example the keystore was reset): start clean; the server
       // log and archive still hold the encrypted messages.
       _convs.clear();
+    }
+  }
+
+  Future<void> _prefetchMessages(List<String> convIds, String sessionUser) async {
+    for (final id in convIds) {
+      if (_disposed || username != sessionUser) return;
+      await Future<void>.delayed(Duration.zero);
+      if (_disposed || username != sessionUser) return;
+      final c = _convs[id];
+      if (c != null && !c.messagesLoaded) {
+        await ensureMessagesLoaded(id);
+      }
     }
   }
 
@@ -56,8 +161,16 @@ extension YapAppSync on YapApp {
     _subs
       ..add(rt.status.listen((s) {
         link = s;
-        notifyListeners();
-        if (s == RealtimeStatus.online && phase == Phase.signedIn) _enqueue(_refresh);
+        _notifyStateChange(mlsChanged: false);
+        if (s == RealtimeStatus.online && phase == Phase.signedIn) {
+          if (calls.enabled == null) unawaited(loadCallsConfig());
+          if (_pushSessionInit[this] != true) {
+            _pushSessionInit[this] = true;
+            unawaited(pushOnSignedIn());
+          }
+          unawaited(_ensureKeyPackages());
+          _enqueue(_refresh);
+        }
       }))
       ..add(rt.events.listen((e) => _enqueue(() => _onEvent(e))));
     rt.start();
@@ -65,19 +178,25 @@ extension YapAppSync on YapApp {
 
   /// Events are processed strictly one at a time, in arrival order.
   Future<void> _enqueue(Future<void> Function() job) {
-    _queue = _queue.then((_) => job()).catchError((Object e, StackTrace st) {
+    _queue = _queue
+        .then((_) => runZoned(job, zoneValues: {YapApp._queueZoneKey: this}))
+        .catchError((Object e, StackTrace st) {
       onBackgroundError?.call(e, st);
     });
     return _queue;
   }
 
   /// Like [_enqueue], but hands the result (or error) back to the caller. Used for work that
-  /// must not interleave with incoming events, such as approving a device.
+  /// must not interleave with incoming events, such as MLS encryption or approving a device.
+  /// Re-entrant when already running inside this app's event queue.
   Future<T> _exclusive<T>(Future<T> Function() job) {
+    if (Zone.current[YapApp._queueZoneKey] == this) {
+      return job();
+    }
     final done = Completer<T>();
     _queue = _queue.then((_) async {
       try {
-        done.complete(await job());
+        done.complete(await runZoned(job, zoneValues: {YapApp._queueZoneKey: this}));
       } catch (e, st) {
         done.completeError(e, st);
       }
@@ -101,10 +220,12 @@ extension YapAppSync on YapApp {
           await _onGroupMember(c, (e['u'] as String?) ?? '', e['s'] as String);
         } else if (c != null && e['s'] == 'declined') {
           c.state = ConversationState.declined;
+          c.touch();
           await _saveConvs();
-          notifyListeners();
+          _notifyStateChange(mlsChanged: false);
         } else if (c != null && e['s'] == 'joined' && c.state == ConversationState.declined) {
           c.state = ConversationState.joined;
+          c.touch();
         }
       case 'typing':
         _handleTyping(e['c'] as String, e['f'] as String);
@@ -134,6 +255,7 @@ extension YapAppSync on YapApp {
             // The server no longer lists a group this account was in: it removed this account.
             // The history stays readable; nothing new arrives.
             c.stale = true;
+            c.touch();
             continue;
           }
           if (c.state != ConversationState.declined) {
@@ -144,6 +266,7 @@ extension YapAppSync on YapApp {
           _applyDto(c, d);
           if (d.state == 'joined' && c.state == ConversationState.invited) {
             c.state = ConversationState.joined;
+            c.touch();
             scheduleReceipts(c);
           }
         }
@@ -173,7 +296,7 @@ extension YapAppSync on YapApp {
       }
       await _retryArchiveErasures();
       await _saveConvs();
-      notifyListeners();
+      _notifyStateChange(mlsChanged: false);
       unawaited(_flushArchive());
       unawaited(_sweepExpired());
     } on ApiException {
@@ -187,12 +310,22 @@ extension YapAppSync on YapApp {
       // Ask the server about the conversation first: joining spends a one-time key package, so
       // nothing that can fail on the network may come after it.
       final dto = (await api.conversations()).where((d) => d.id == convId).firstOrNull;
+      final Uint8List joinedGroupId;
       try {
-        core.convJoin(_device!, welcome);
+        joinedGroupId = core.convJoin(_device!, welcome);
       } on CoreException catch (e, st) {
         // Not for this device's keys; leave it for the server to age out. Reported so that a
         // genuine failure (as opposed to a stray welcome) is visible to diagnostics.
         onBackgroundError?.call(e, st);
+        return;
+      }
+      // Verify the MLS group id inside the Welcome matches the server's conversation id before
+      // persisting the device state or adding the conversation.
+      if (!listEquals(joinedGroupId, uuidBytes(convId))) {
+        onBackgroundError?.call(
+          StateError('Welcome group_id mismatch for conversation $convId'),
+          StackTrace.current,
+        );
         return;
       }
       await _saveDevice();
@@ -204,6 +337,7 @@ extension YapAppSync on YapApp {
           ..lastSeq = joinSeq
           ..archiveUntil = joinSeq;
         if (dto != null) _applyDto(existing, dto);
+        existing.touch();
       } else {
         final c = Conversation(id: convId, peer: 'unknown', state: state, lastSeq: joinSeq, archiveUntil: joinSeq);
         if (dto != null) _applyDto(c, dto);
@@ -215,34 +349,86 @@ extension YapAppSync on YapApp {
     // Messages from before this device joined cannot be decrypted; the archive has them.
     final c = _convs[convId];
     if (c != null && c.archiveSeq < c.archiveUntil) await _importArchive(c);
-    notifyListeners();
+    _notifyStateChange(mlsChanged: true);
   }
+
+  /// Tests only: invoke Welcome handling directly to verify group_id matching and error guards.
+  @visibleForTesting
+  Future<void> debugHandleWelcome(int welcomeId, String convId, Uint8List welcome, int joinSeq) =>
+      _handleWelcome(welcomeId, convId, welcome, joinSeq);
 
   Future<void> _handleLog(String convId, LogEntryDto entry) async {
     final c = _convs[convId];
     if (c == null || c.stale || entry.seq <= c.lastSeq) return;
     final gap = [for (var s = c.lastSeq + 1; s < entry.seq; s++) if (!c.sentSeqs.contains(s)) s];
     if (gap.isNotEmpty) {
-      await _fetchMissing(c);
+      await _fetchMissing(c, liveFromSeq: entry.seq, liveRecentCalls: true);
       return;
     }
     await _applyEntry(c, entry, live: true);
   }
 
-  /// Fetch and apply everything after what we have processed, in order.
-  Future<void> _fetchMissing(Conversation c) async {
+  /// Fetch and apply everything after what we have processed, in order, persisting once per batch.
+  /// When [liveFromSeq] is set (a gap triggered by a live event), entries at/after it — plus recent
+  /// call rings within [_ringMaxAge] when [liveRecentCalls] is true — are treated as live.
+  Future<void> _fetchMissing(Conversation c, {int? liveFromSeq, bool liveRecentCalls = false}) async {
+    if (!c.messagesLoaded) await ensureMessagesLoaded(c.id);
     while (true) {
+      if (_disposed || _device == null) return;
       final batch = await api.messages(c.id, c.lastSeq);
       if (batch.isEmpty) break;
+      final summary = _EntryOutcome();
+      var processed = 0;
       for (final e in batch) {
-        await _applyEntry(c, e);
+        if (_disposed || _device == null) return;
+        final isLive = liveFromSeq != null && e.seq >= liveFromSeq;
+        _applyEntryCore(c, e, summary, live: isLive, liveRecentCalls: liveRecentCalls);
+        processed++;
+        if (processed % _batchYieldStride == 0 && processed < batch.length) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        if (c.stale) break;
       }
-      if (c.stale) break;
-      if (batch.length < 200) break;
+      if (_disposed || _device == null) return;
+      if (summary.advanced) {
+        // Persist the advanced MLS state once per batch before telling the server we have it.
+        await _saveDevice();
+        if (summary.messagesChanged) await _saveMessages(c);
+        await _saveConvs();
+        _rt?.sendAck(c.id, c.lastSeq);
+        _armExpiry();
+        if (summary.typingChanged) _typingDirtyConvs.add(c.id);
+        _notifyStateChange(mlsChanged: summary.mlsChanged, forceCall: summary.callChanged);
+        unawaited(_flushArchive());
+      }
+      if (c.stale || batch.length < 200) break;
     }
   }
 
   Future<void> _applyEntry(Conversation c, LogEntryDto e, {bool live = false}) async {
+    if (!c.messagesLoaded) await ensureMessagesLoaded(c.id);
+    final outcome = _EntryOutcome();
+    _applyEntryCore(c, e, outcome, live: live, liveRecentCalls: false);
+    if (!outcome.advanced) return;
+    // Persist the advanced MLS state before telling the server we have it.
+    await _saveDevice();
+    if (outcome.messagesChanged) await _saveMessages(c);
+    await _saveConvs();
+    _rt?.sendAck(c.id, c.lastSeq);
+    _armExpiry();
+    if (outcome.typingChanged) _typingDirtyConvs.add(c.id);
+    _notifyStateChange(mlsChanged: outcome.mlsChanged, forceCall: outcome.callChanged);
+    unawaited(_flushArchive());
+  }
+
+  /// Pure in-memory application of one log entry (no storage writes or notifications).
+  void _applyEntryCore(
+    Conversation c,
+    LogEntryDto e,
+    _EntryOutcome out, {
+    required bool live,
+    required bool liveRecentCalls,
+  }) {
     if (e.seq <= c.lastSeq || c.sentSeqs.contains(e.seq)) {
       _advanceOwn(c);
       return;
@@ -250,6 +436,7 @@ extension YapAppSync on YapApp {
     if (c.stale) {
       // This device left the encryption group (removed): later entries cannot be read here.
       c.lastSeq = e.seq;
+      out.advanced = true;
       return;
     }
     final gid = uuidBytes(c.id);
@@ -257,18 +444,23 @@ extension YapAppSync on YapApp {
     final hidden = e.kind == 1 && (e.seq <= settings.prefOf(c.id).deletedUpTo || c.isHiddenSeq(e.seq));
     if (e.kind == 1) {
       try {
-        final out = core.convDecrypt(_device!, gid, e.data);
-        final j = jsonDecode(utf8.decode(out.plaintext)) as Map<String, dynamic>;
+        final outDec = core.convDecrypt(_device!, gid, e.data);
+        final decoded = jsonDecode(utf8.decode(outDec.plaintext));
+        if (decoded is! Map) throw const FormatException('payload is not a JSON object');
+        final j = Map<String, dynamic>.from(decoded);
+        final ts = _parseSafeTimestamp(j['ts']);
+        final body = j['body'];
+        if (ts == null || body is! String) throw const FormatException('missing or invalid ts/body');
         // MLS authenticates who sent this. A message from another device of this account is
         // ours, even though this device did not write it.
-        final who = out.sender.split('/').first;
+        final who = outDec.sender.split('/').first;
         final mine = who == username;
         final ctl = j['ctl'] is String ? j['ctl'] as String : null;
         final m = ChatMessage(
           seq: e.seq,
           mine: mine,
-          time: DateTime.fromMillisecondsSinceEpoch(j['ts'] as int),
-          text: j['body'] as String,
+          time: ts,
+          text: body,
           attachments: Attachment.listFromJson(j['att']).take(maxAttachmentsPerMessage).toList(),
           previews: LinkPreview.listFromJson(j['pv']).take(3).toList(),
           sender: who,
@@ -280,53 +472,90 @@ extension YapAppSync on YapApp {
         // A deleted chat: everything up to its marker is dropped here (not added, counted, archived
         // or notified). Only state messages still apply, so a replayed group name or timer is kept.
         if (hidden) {
-          if (ctl != null && ctl != 'call') _applyControl(c, m);
+          if (ctl != null && ctl != 'call') {
+            _applyControl(c, m);
+            if (_controlMutatesMessages(ctl)) out.messagesChanged = true;
+          }
         } else {
           // Control messages (receipts, group name, timers) change state; only `sys` lines are shown.
           // A timed message already past its time is never shown (see app_state_expiry.dart).
           final expired = _alreadyExpired(m);
           if ((ctl == null || m.isSystem) && !c.hasSeq(e.seq) && !expired) {
             c.addMessage(m);
-            if (live && !mine && ctl == null && settings.sounds && foreground && calls.session == null && !isMuted(c.id) && !isHiddenFromBlocked(m)) {
+            out.messagesChanged = true;
+            if (live &&
+                !mine &&
+                ctl == null &&
+                settings.sounds &&
+                foreground &&
+                calls.session == null &&
+                !isMuted(c.id) &&
+                !isHiddenFromBlocked(m)) {
               unawaited(_messageSounds.play(incoming: true));
             }
             if (!mine && ctl == null && openConversationId != c.id && !isMuted(c.id) && !isHiddenFromBlocked(m)) {
               c.unread++;
             }
           }
-          if (ctl != null) _applyControl(c, m, live: live);
+          if (ctl != null) {
+            final controlLive = live || (ctl == 'call' && liveRecentCalls && _isFreshRing(m.time));
+            _applyControl(c, m, live: controlLive);
+            if (_controlMutatesMessages(ctl)) out.messagesChanged = true;
+            if (ctl == 'call') out.callChanged = true;
+          }
           if (!mine && ctl == null) _noteIncoming(c, e.seq);
           // Receipts and call signals are never archived: they only matter while the people involved are around.
           if (ctl != 'rcpt' && ctl != 'call' && !expired) _archiveQueue.add((conv: c.id, message: m));
         }
-        if (!mine && ctl == null) c.typers.remove(who);
+        if (!mine && ctl == null && c.typers.remove(who) != null) {
+          out.typingChanged = true;
+        }
       } on CoreException catch (ex) {
         if (!ex.isOwnMessage && !hidden) {
           c.addMessage(ChatMessage(
               seq: e.seq, mine: false, time: DateTime.now(), text: 'This message could not be decrypted.'));
+          out.messagesChanged = true;
         }
       } on FormatException {
-        if (!hidden) c.addMessage(ChatMessage(seq: e.seq, mine: false, time: DateTime.now(), text: '(unsupported message)'));
+        if (!hidden) {
+          c.addMessage(ChatMessage(seq: e.seq, mine: false, time: DateTime.now(), text: '(unsupported message)'));
+          out.messagesChanged = true;
+        }
+      } on TypeError {
+        if (!hidden) {
+          c.addMessage(ChatMessage(seq: e.seq, mine: false, time: DateTime.now(), text: '(unsupported message)'));
+          out.messagesChanged = true;
+        }
+      } on ArgumentError {
+        if (!hidden) {
+          c.addMessage(ChatMessage(seq: e.seq, mine: false, time: DateTime.now(), text: '(unsupported message)'));
+          out.messagesChanged = true;
+        }
       }
     } else {
+      out.mlsChanged = true;
       try {
         core.convApplyCommit(_device!, gid, e.data);
       } on CoreException {
         // Already reflected, or not for us.
       }
       // A Remove commit naming this device: the group is read-only from here on.
-      if (c.isGroup && !_stillInGroup(c)) c.stale = true;
+      if (c.isGroup && !_stillInGroup(c)) {
+        c.stale = true;
+        c.touch();
+      }
     }
     c.lastSeq = e.seq;
     _advanceOwn(c);
-    // Persist the advanced MLS state before telling the server we have it.
-    await _saveDevice();
-    await _saveMessages(c);
-    await _saveConvs();
-    _rt?.sendAck(c.id, c.lastSeq);
-    notifyListeners();
-    _armExpiry();
-    unawaited(_flushArchive());
+    out.advanced = true;
+  }
+
+  bool _controlMutatesMessages(String ctl) =>
+      ctl == 'retract' || ctl == 'edit' || ctl == 'react' || ctl == 'pin';
+
+  bool _isFreshRing(DateTime at) {
+    final age = _now().difference(at);
+    return age < _ringMaxAge && age >= const Duration(seconds: -10);
   }
 
   /// Skip over sequence numbers this device sent itself.

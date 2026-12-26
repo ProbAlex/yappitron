@@ -55,8 +55,9 @@ class WebVoicePlayer implements VoicePlayer {
       _set(PlayerState.unsupported);
       return;
     }
+    final data = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
     final blob = web.Blob(
-      [Uint8List.fromList(bytes).toJS].toJS,
+      [data.toJS].toJS,
       web.BlobPropertyBag(type: mime),
     );
     final url = web.URL.createObjectURL(blob);
@@ -65,17 +66,34 @@ class WebVoicePlayer implements VoicePlayer {
     el.setAttribute('playsinline', '');
     el.preload = 'auto';
     el.src = url;
-    el.addEventListener('loadedmetadata', ((web.Event _) => _syncDuration()).toJS);
-    el.addEventListener('durationchange', ((web.Event _) => _syncDuration()).toJS);
+    el.addEventListener('loadedmetadata', ((web.Event _) {
+      if (_el != el) return;
+      _syncDuration();
+    }).toJS);
+    el.addEventListener('durationchange', ((web.Event _) {
+      if (_el != el) return;
+      _syncDuration();
+    }).toJS);
     el.addEventListener('timeupdate', ((web.Event _) {
+      if (_el != el) return;
       if (!_position.isClosed) _position.add(_seconds(el.currentTime));
     }).toJS);
-    el.addEventListener('playing', ((web.Event _) => _set(PlayerState.playing)).toJS);
+    el.addEventListener('playing', ((web.Event _) {
+      if (_el != el) return;
+      _set(PlayerState.playing);
+    }).toJS);
     el.addEventListener('pause', ((web.Event _) {
+      if (_el != el) return;
       if (_state == PlayerState.playing) _set(PlayerState.paused);
     }).toJS);
-    el.addEventListener('ended', ((web.Event _) => _set(PlayerState.ended)).toJS);
-    el.addEventListener('error', ((web.Event _) => _set(PlayerState.error)).toJS);
+    el.addEventListener('ended', ((web.Event _) {
+      if (_el != el) return;
+      _set(PlayerState.ended);
+    }).toJS);
+    el.addEventListener('error', ((web.Event _) {
+      if (_el != el) return;
+      _set(PlayerState.error);
+    }).toJS);
     _set(PlayerState.ready);
   }
 
@@ -129,7 +147,6 @@ class WebVoicePlayer implements VoicePlayer {
     if (el != null) {
       el.pause();
       el.removeAttribute('src');
-      el.load();
     }
     final url = _url;
     _url = null;

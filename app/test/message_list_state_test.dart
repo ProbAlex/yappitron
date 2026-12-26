@@ -184,4 +184,80 @@ void main() {
       expect(padding.bottom, YapSpace.md + 56);
     },
   );
+
+  testWidgets(
+    'row keeps child state when enter animation ends and highlight toggles',
+    (tester) async {
+      final first = _message(1, 'hello video');
+      final conversation = Conversation(
+        id: 'c1',
+        peer: 'bob',
+        state: ConversationState.joined,
+        kind: 'dm',
+        messages: [first],
+      );
+      final app = _appWith(conversation);
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      var enterSeqs = <int>{1};
+      int? highlightSeq;
+      late StateSetter update;
+      await pumpAt(
+        tester,
+        phone,
+        Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) {
+              update = setState;
+              return ChatMessageList(
+                app: app,
+                conversation: conversation,
+                controller: controller,
+                entries: [_entry(first)],
+                topPadding: 0,
+                highlightSeq: highlightSeq,
+                enterSeqs: enterSeqs,
+                crossfadeSeqs: const {},
+                replyTarget: (seq) => conversation.messageAt(seq),
+                onRetry: (_) {},
+              );
+            },
+          ),
+        ),
+      );
+
+      Finder target() => find.ancestor(
+        of: find.text('hello video'),
+        matching: find.byType(YapMenuTarget),
+      );
+      final initialState = tester.state<State<YapMenuTarget>>(target());
+
+      // Enter animation finishes and enterSeqs clears (spring -> none).
+      await tester.pumpAndSettle();
+      update(() => enterSeqs = const {});
+      await tester.pump();
+      expect(
+        identical(tester.state<State<YapMenuTarget>>(target()), initialState),
+        isTrue,
+        reason: 'clearing enterSeqs must not unmount row descendants',
+      );
+
+      // Highlight toggles on and then off.
+      update(() => highlightSeq = 1);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        identical(tester.state<State<YapMenuTarget>>(target()), initialState),
+        isTrue,
+        reason: 'turning highlight on must not unmount row descendants',
+      );
+      update(() => highlightSeq = null);
+      await tester.pumpAndSettle();
+      expect(
+        identical(tester.state<State<YapMenuTarget>>(target()), initialState),
+        isTrue,
+        reason: 'turning highlight off must not unmount row descendants',
+      );
+    },
+  );
 }

@@ -23,6 +23,11 @@ pub struct CallsConfig {
     pub internal: url::Url,
 }
 
+/// Canonical Apple/Android bundle and package identifier.
+pub const DEFAULT_BUNDLE_ID: &str = "tech.leafyserver.yappitron";
+/// Default operator address for support, abuse and moderation alerts.
+pub const DEFAULT_MODERATION_EMAIL: &str = "alex.dial@outlook.com";
+
 #[derive(Clone)]
 pub struct Config {
     pub bind: SocketAddr,
@@ -59,9 +64,19 @@ pub struct Config {
     /// Native push through Firebase (`YAP_FCM_PROJECT_ID` and `YAP_FCM_SERVICE_ACCOUNT_FILE`,
     /// both or neither). `None` (the default) turns it off.
     pub fcm: Option<FcmConfig>,
+    /// Direct APNs HTTP/2 VoIP push for iOS CallKit (`YAP_APNS_KEY_FILE`, `YAP_APNS_KEY_ID`,
+    /// `YAP_APNS_TEAM_ID`, all three or none). `None` turns it off.
+    pub apns: Option<ApnsConfig>,
     /// DEVELOPMENT ONLY (`YAP_DEV_PUSH_ALLOW_HTTP=1`): push endpoints may be plain http and private
     /// addresses, so tests can run a fake push service. Never set it in production.
     pub dev_push_allow_http: bool,
+    /// Operator email notified on new moderation reports (`YAP_MODERATION_EMAIL`).
+    pub moderation_email: String,
+    /// Apple Developer Team ID (`YAP_APPLE_TEAM_ID`) for `/.well-known/apple-app-site-association`.
+    pub apple_team_id: Option<String>,
+    /// Android signing certificate SHA-256 fingerprints (`YAP_ANDROID_SHA256`, comma-separated)
+    /// for `/.well-known/assetlinks.json`.
+    pub android_sha256: Vec<String>,
 }
 
 /// Firebase Cloud Messaging (HTTP v1) for the native apps. See docs/PUSH.md.
@@ -72,8 +87,30 @@ pub struct FcmConfig {
     pub service_account_file: std::path::PathBuf,
 }
 
+/// Direct APNs HTTP/2 VoIP push configuration for iOS CallKit.
+#[derive(Clone)]
+pub struct ApnsConfig {
+    /// Path to the PKCS#8 ES256 `.p8` key file (read-only mount in the container).
+    pub key_file: std::path::PathBuf,
+    /// Apple 10-character APNs key identifier (`YAP_APNS_KEY_ID`).
+    pub key_id: String,
+    /// Apple 10-character Developer Team ID (`YAP_APNS_TEAM_ID`).
+    pub team_id: String,
+    /// App bundle ID (`YAP_APNS_BUNDLE_ID`, default `tech.leafyserver.yappitron`).
+    pub bundle_id: String,
+    /// DEVELOPMENT ONLY (`YAP_DEV_APNS_URL`, requires `YAP_DEV_PUSH_ALLOW_HTTP=1`): mock APNs base URL.
+    pub dev_url: Option<String>,
+}
+
 fn var(name: &str) -> Result<String, String> {
     std::env::var(name).map_err(|_| format!("missing environment variable {name}"))
+}
+
+fn opt_var(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
 }
 
 /// A whole number of megabytes from the environment, as bytes.
@@ -145,17 +182,16 @@ impl Config {
             Ok("on") => Some(calls_from_env()?),
             Ok(_) => return Err("YAP_CALLS must be on or off".into()),
         };
+        let dev_push_allow_http = std::env::var("YAP_DEV_PUSH_ALLOW_HTTP").is_ok_and(|v| v == "1");
         let fcm = match (
-            std::env::var("YAP_FCM_PROJECT_ID"),
-            std::env::var("YAP_FCM_SERVICE_ACCOUNT_FILE"),
+            opt_var("YAP_FCM_PROJECT_ID"),
+            opt_var("YAP_FCM_SERVICE_ACCOUNT_FILE"),
         ) {
-            (Err(_), Err(_)) => None,
-            (Ok(project_id), Ok(file)) if !project_id.is_empty() && !file.is_empty() => {
-                Some(FcmConfig {
-                    project_id,
-                    service_account_file: file.into(),
-                })
-            }
+            (None, None) => None,
+            (Some(project_id), Some(file)) => Some(FcmConfig {
+                project_id,
+                service_account_file: file.into(),
+            }),
             _ => {
                 return Err(
                     "set both YAP_FCM_PROJECT_ID and YAP_FCM_SERVICE_ACCOUNT_FILE, or neither"
@@ -163,10 +199,75 @@ impl Config {
                 );
             }
         };
+        let dev_apns_url = opt_var("YAP_DEV_APNS_URL");
+        if let Some(ref raw) = dev_apns_url {
+            if !dev_push_allow_http {
+                return Err(
+                    "YAP_DEV_APNS_URL requires YAP_DEV_PUSH_ALLOW_HTTP=1 (development only)".into(),
+                );
+            }
+            let parsed = url::Url::parse(raw)
+                .map_err(|_| "YAP_DEV_APNS_URL must be a valid http or https URL".to_string())?;
+            if !matches!(parsed.scheme(), "http" | "https") || parsed.host().is_none() {
+                return Err("YAP_DEV_APNS_URL must be a valid http or https URL".into());
+            }
+        }
+        let apns = match (
+            opt_var("YAP_APNS_KEY_FILE"),
+            opt_var("YAP_APNS_KEY_ID"),
+            opt_var("YAP_APNS_TEAM_ID"),
+        ) {
+            (None, None, None) => None,
+            (Some(key_file), Some(key_id), Some(team_id)) => {
+                if key_id.len() > 32 || !key_id.chars().all(|c| c.is_ascii_alphanumeric()) {
+                    return Err("YAP_APNS_KEY_ID must be 1-32 ASCII letters or digits".into());
+                }
+                if team_id.len() > 32 || !team_id.chars().all(|c| c.is_ascii_alphanumeric()) {
+                    return Err("YAP_APNS_TEAM_ID must be 1-32 ASCII letters or digits".into());
+                }
+                let bundle_id =
+                    opt_var("YAP_APNS_BUNDLE_ID").unwrap_or_else(|| DEFAULT_BUNDLE_ID.into());
+                if bundle_id.len() > 255
+                    || bundle_id
+                        .chars()
+                        .any(|c| c.is_whitespace() || c.is_control())
+                {
+                    return Err("YAP_APNS_BUNDLE_ID is invalid".into());
+                }
+                Some(ApnsConfig {
+                    key_file: key_file.into(),
+                    key_id,
+                    team_id,
+                    bundle_id,
+                    dev_url: dev_apns_url,
+                })
+            }
+            _ => {
+                return Err(
+                    "set YAP_APNS_KEY_FILE, YAP_APNS_KEY_ID and YAP_APNS_TEAM_ID, or none of them"
+                        .into(),
+                );
+            }
+        };
+        let moderation_email =
+            opt_var("YAP_MODERATION_EMAIL").unwrap_or_else(|| DEFAULT_MODERATION_EMAIL.into());
+        let apple_team_id = opt_var("YAP_APPLE_TEAM_ID");
+        let android_sha256: Vec<String> = opt_var("YAP_ANDROID_SHA256")
+            .map(|raw| {
+                raw.split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
         Ok(Self {
             calls,
             fcm,
-            dev_push_allow_http: std::env::var("YAP_DEV_PUSH_ALLOW_HTTP").is_ok_and(|v| v == "1"),
+            apns,
+            dev_push_allow_http,
+            moderation_email,
+            apple_team_id,
+            android_sha256,
             bind: var("YAP_BIND")?
                 .parse()
                 .map_err(|_| "YAP_BIND must look like 0.0.0.0:8080".to_string())?,
