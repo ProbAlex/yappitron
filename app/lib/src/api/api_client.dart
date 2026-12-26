@@ -125,19 +125,24 @@ class ApiClient {
   /// [retryOnConnectionError]: repeat once if the connection dies before any reply. Only for
   /// requests that are harmless to repeat. HTTP keep-alive can hand us a socket the server has
   /// just closed (a "Broken pipe"), and a retry opens a fresh one.
-  Future<Map<String, dynamic>> _send(String method, String path,
-      [Object? body, bool? retryOnConnectionError]) async {
+  Future<Map<String, dynamic>> _send(
+    String method,
+    String path, [
+    Object? body,
+    bool? retryOnConnectionError,
+    Duration? timeout,
+  ]) async {
     final retry = retryOnConnectionError ?? (method == 'GET' || method == 'PUT' || method == 'DELETE');
     try {
-      return await _sendOnce(method, path, body);
+      return await _sendOnce(method, path, body, timeout: timeout);
     } on ApiException catch (e) {
-      if (retry && e.status == 0 && e.cause != null) return _sendOnce(method, path, body);
+      if (retry && e.status == 0 && e.cause != null) return _sendOnce(method, path, body, timeout: timeout);
       rethrow;
     }
   }
 
-  Future<Map<String, dynamic>> _sendOnce(String method, String path, Object? body) async {
-    final r = await _sendRaw(method, path, body);
+  Future<Map<String, dynamic>> _sendOnce(String method, String path, Object? body, {Duration? timeout}) async {
+    final r = await _sendRaw(method, path, body, timeout: timeout);
     if (r.status >= 400) {
       throw ApiException(r.status, (r.json['error'] as String?) ?? 'Request failed (${r.status})');
     }
@@ -149,7 +154,13 @@ class ApiClient {
 
   /// One request. Does not throw for HTTP error statuses (the caller reads the body); only a
   /// connection failure throws.
-  Future<({int status, Map<String, dynamic> json})> _sendRaw(String method, String path, Object? body) async {
+  Future<({int status, Map<String, dynamic> json})> _sendRaw(
+    String method,
+    String path,
+    Object? body, {
+    Duration? timeout,
+  }) async {
+    final limit = timeout ?? _defaultTimeout;
     final request = http.Request(method, base.replace(path: path.split('?').first, query: path.contains('?') ? path.split('?').last : null));
     request.headers['content-type'] = 'application/json';
     if (token != null) request.headers['authorization'] = 'Bearer $token';
@@ -157,9 +168,9 @@ class ApiClient {
     final int status;
     final String text;
     try {
-      final streamed = await _http.send(request).timeout(_defaultTimeout);
+      final streamed = await _http.send(request).timeout(limit);
       status = streamed.statusCode;
-      text = await streamed.stream.bytesToString().timeout(_defaultTimeout);
+      text = await streamed.stream.bytesToString().timeout(limit);
     } catch (e) {
       throw ApiException(0, 'Cannot reach the server', cause: e);
     }
@@ -283,7 +294,8 @@ class ApiClient {
     return r['session_token'] as String;
   }
 
-  Future<String> me() async => (await _send('GET', '/api/v1/me'))['username'] as String;
+  Future<String> me({Duration? timeout, bool? retry}) async =>
+      (await _send('GET', '/api/v1/me', null, retry, timeout))['username'] as String;
 
   /// Revoke the current session on the server and close this device's WebSocket.
   Future<void> logout() => _send('POST', '/api/v1/logout', null, false);

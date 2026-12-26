@@ -3,11 +3,48 @@
 // - `yapCall(bytes) -> bytes` on the main thread (fast MLS ops & device state)
 // - `yapCallAsync(bytes) -> Promise<bytes>` in a lazily started module Web Worker (heavy OPAQUE,
 //   Argon2id, blob & vault crypto), with transparent fallback to the main thread if Workers fail.
+//
+// The WASM binary is fetched and compiled ONCE on the main thread; the resulting compiled
+// WebAssembly.Module is passed to the crypto Worker so mobile browsers never download or compile
+// the 3.4 MB binary a second time.
 import init, { call } from './yap_wasm/yap_wasm.js';
 
-globalThis.yapReady = init().then(() => {
+const wasmUrl = new URL('./yap_wasm/yap_wasm_bg.wasm', import.meta.url);
+
+async function compileWasmModule() {
+  const response = await fetch(wasmUrl);
+  if (!response.ok) {
+    throw new Error(`Failed to load crypto core (${response.status})`);
+  }
+  const contentType = response.headers.get('Content-Type') || '';
+  if (typeof WebAssembly.compileStreaming === 'function' && contentType.includes('application/wasm')) {
+    try {
+      return await WebAssembly.compileStreaming(response);
+    } catch (_) {
+      const retry = await fetch(wasmUrl);
+      if (!retry.ok) {
+        throw new Error(`Failed to load crypto core (${retry.status})`);
+      }
+      return WebAssembly.compile(await retry.arrayBuffer());
+    }
+  }
+  return WebAssembly.compile(await response.arrayBuffer());
+}
+
+let compiledWasmModule = null;
+
+function notifyBootError(err) {
+  if (typeof window === 'undefined' || typeof CustomEvent !== 'function') return;
+  const detail = String(err && err.message ? err.message : err);
+  window.dispatchEvent(new CustomEvent('yap-boot-error', { detail }));
+}
+
+globalThis.yapReady = compileWasmModule().then(async (mod) => {
+  compiledWasmModule = mod;
+  await init({ module_or_path: mod });
   globalThis.yapCall = (request) => call(request);
 });
+globalThis.yapReady.catch(notifyBootError);
 
 const WORKER_INIT_TIMEOUT_MS = 10000;
 const METHOD_AUTH_REGISTER_START = 20;
@@ -44,6 +81,16 @@ function responseFirstU32Item(res) {
   return view.getUint32(9, true);
 }
 
+async function runOnMain(request, isOpaqueStart) {
+  await globalThis.yapReady;
+  const res = globalThis.yapCall(request);
+  if (isOpaqueStart) {
+    const handle = responseFirstU32Item(res);
+    if (handle !== null) opaqueHost.set(handle, 'main');
+  }
+  return res;
+}
+
 function failWorker(reason) {
   workerDead = true;
   if (worker) {
@@ -55,7 +102,11 @@ function failWorker(reason) {
   const entries = Array.from(pending.values());
   pending.clear();
   for (const entry of entries) {
-    entry.reject(reason);
+    if (entry.allowMainFallback) {
+      runOnMain(entry.request, entry.isOpaqueStart).then(entry.resolve, entry.reject);
+    } else {
+      entry.reject(reason);
+    }
   }
 }
 
@@ -66,71 +117,78 @@ function ensureWorker() {
     workerDead = true;
     return Promise.resolve(false);
   }
-  workerReadyPromise = new Promise((resolve) => {
-    let settled = false;
-    let initTimer = null;
-    const finish = (ok) => {
-      if (settled) return;
-      settled = true;
-      if (initTimer !== null) {
-        clearTimeout(initTimer);
-        initTimer = null;
-      }
-      resolve(ok);
-    };
-    initTimer = setTimeout(() => {
-      failWorker(new Error('Crypto worker timed out during initialization'));
-      finish(false);
-    }, WORKER_INIT_TIMEOUT_MS);
+  workerReadyPromise = (async () => {
     try {
-      const w = new Worker(new URL('./yap_crypto_worker.js', import.meta.url), { type: 'module' });
-      worker = w;
-      w.addEventListener('message', (event) => {
-        const data = event.data;
-        if (!data || typeof data !== 'object') return;
-        if (data.type === 'ready') {
-          finish(true);
-          return;
-        }
-        if (data.type === 'init-error') {
-          failWorker(new Error(data.error || 'Crypto worker failed to initialize'));
-          finish(false);
-          return;
-        }
-        const entry = pending.get(data.id);
-        if (!entry) return;
-        pending.delete(data.id);
-        if (data.error) {
-          entry.reject(new Error(data.error));
-        } else {
-          entry.resolve(data.res);
-        }
-      });
-      w.addEventListener('error', (event) => {
-        const err = new Error((event && event.message) || 'Crypto worker error');
-        failWorker(err);
-        finish(false);
-      });
-      w.addEventListener('messageerror', () => {
-        failWorker(new Error('Crypto worker message error'));
-        finish(false);
-      });
+      await globalThis.yapReady;
     } catch (_) {
       workerDead = true;
-      finish(false);
+      return false;
     }
-  });
+    if (workerDead) return false;
+    return new Promise((resolve) => {
+      let settled = false;
+      let initTimer = null;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        if (initTimer !== null) {
+          clearTimeout(initTimer);
+          initTimer = null;
+        }
+        resolve(ok);
+      };
+      initTimer = setTimeout(() => {
+        failWorker(new Error('Crypto worker timed out during initialization'));
+        finish(false);
+      }, WORKER_INIT_TIMEOUT_MS);
+      try {
+        const w = new Worker(new URL('./yap_crypto_worker.js', import.meta.url), { type: 'module' });
+        worker = w;
+        w.addEventListener('message', (event) => {
+          const data = event.data;
+          if (!data || typeof data !== 'object') return;
+          if (data.type === 'ready') {
+            finish(true);
+            return;
+          }
+          if (data.type === 'init-error') {
+            failWorker(new Error(data.error || 'Crypto worker failed to initialize'));
+            finish(false);
+            return;
+          }
+          const entry = pending.get(data.id);
+          if (!entry) return;
+          pending.delete(data.id);
+          if (data.error) {
+            entry.reject(new Error(data.error));
+          } else {
+            entry.resolve(data.res);
+          }
+        });
+        w.addEventListener('error', (event) => {
+          const err = new Error((event && event.message) || 'Crypto worker error');
+          failWorker(err);
+          finish(false);
+        });
+        w.addEventListener('messageerror', () => {
+          failWorker(new Error('Crypto worker message error'));
+          finish(false);
+        });
+        // Share the already-compiled WebAssembly.Module so the worker instantiates in ~1ms
+        // without re-fetching or recompiling yap_wasm_bg.wasm.
+        try {
+          w.postMessage({ type: 'init', module: compiledWasmModule });
+        } catch (_) {
+          // If an engine refuses structured-cloning WebAssembly.Module, let the worker fetch it.
+          w.postMessage({ type: 'init', module: null });
+        }
+      } catch (_) {
+        workerDead = true;
+        finish(false);
+      }
+    });
+  })();
   return workerReadyPromise;
-}
-
-async function runOnMain(request, isOpaqueStart) {
-  await globalThis.yapReady;
-  const res = globalThis.yapCall(request);
-  if (isOpaqueStart) {
-    const handle = responseFirstU32Item(res);
-    if (handle !== null) opaqueHost.set(handle, 'main');
-  }
-  return res;
 }
 
 function sendToWorker(request, { allowMainFallback, isOpaqueStart }) {
@@ -139,6 +197,9 @@ function sendToWorker(request, { allowMainFallback, isOpaqueStart }) {
   const copy = new Uint8Array(request);
   return new Promise((resolve, reject) => {
     pending.set(id, {
+      request,
+      allowMainFallback,
+      isOpaqueStart,
       resolve: (res) => {
         if (isOpaqueStart) {
           workerServedOpaque = true;
@@ -158,16 +219,7 @@ function sendToWorker(request, { allowMainFallback, isOpaqueStart }) {
         reject(new Error('Crypto worker failed during authentication; please try again.'));
         return;
       }
-      globalThis.yapReady
-        .then(() => {
-          const res = globalThis.yapCall(request);
-          if (isOpaqueStart) {
-            const handle = responseFirstU32Item(res);
-            if (handle !== null) opaqueHost.set(handle, 'main');
-          }
-          return res;
-        })
-        .then(resolve, reject);
+      runOnMain(request, isOpaqueStart).then(resolve, reject);
     }
   });
 }
@@ -209,6 +261,9 @@ function loadFlutterBootstrap() {
   if (document.querySelector('script[src="flutter_bootstrap.js"]')) return;
   const script = document.createElement('script');
   script.src = 'flutter_bootstrap.js';
+  script.addEventListener('error', () => {
+    notifyBootError(new Error('Could not load the app script. Check your connection and reload.'));
+  });
   (document.body || document.head || document.documentElement).appendChild(script);
 }
 loadFlutterBootstrap();
