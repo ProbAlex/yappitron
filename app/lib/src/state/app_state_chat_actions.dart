@@ -224,20 +224,21 @@ extension YapAppChatActions on YapApp {
       _deleteTimer?.cancel();
       _deleteTimer = null;
       pendingDelete = null;
-      notifyListeners();
+      _notifyStateChange(mlsChanged: false);
     }
     await _clearIntent(id);
     final c = _convs[id];
-    if (c != null &&
+    final leavingGroup = c != null &&
         c.isGroup &&
         c.state == ConversationState.joined &&
-        !c.stale) {
+        !c.stale;
+    if (leavingGroup) {
       try {
-        await _leaveNow(c);
+        await _send(c, ctl: 'sys', body: GroupStrings.sysLeft(name), data: {'e': 'left', 'u': name});
       } on ApiException catch (e, st) {
-        // Could not leave: the group stays, and so does its history.
+        // Could not send the leave notice: the group stays, and so does its history.
         onBackgroundError?.call(e, st);
-        notifyListeners();
+        _notifyStateChange(mlsChanged: false);
         return;
       }
     }
@@ -246,6 +247,18 @@ extension YapAppChatActions on YapApp {
     final local = c?.lastSeq ?? 0;
     final remote = await _serverLastSeq(id);
     final upTo = local > remote ? local : remote;
+    // Erase archive BEFORE calling api.leave, eliminating 403 loops after group departure.
+    await _eraseArchiveFor(id, upTo, deleteAll: leavingGroup);
+    if (leavingGroup) {
+      try {
+        await api.leave(c.id);
+        _forgetConversation(c.id);
+      } on ApiException catch (e, st) {
+        onBackgroundError?.call(e, st);
+        _notifyStateChange(mlsChanged: false);
+        return;
+      }
+    }
     await updateSettings((s) {
       final p = s.prefOf(id);
       s.chatPrefs[id] = ChatPref(
@@ -255,9 +268,8 @@ extension YapAppChatActions on YapApp {
     });
     await _enforceDeleted();
     await store.delete('msgs.$name.$id');
-    await _eraseArchiveFor(id, upTo);
     await _saveConvs();
-    notifyListeners();
+    _notifyStateChange(mlsChanged: false);
   }
 
   Future<int> _serverLastSeq(String id) async {
@@ -314,12 +326,23 @@ extension YapAppChatActions on YapApp {
     }
   }
 
-  /// Delete this account's archived copies of a chat up to [upTo]. Failures are kept and retried
-  /// on the next refresh (see [_retryArchiveErasures]).
-  Future<void> _eraseArchiveFor(String id, int upTo) async {
+  /// Delete this account's archived copies of a chat up to [upTo] (or all rows when [deleteAll]).
+  /// Transient failures are kept and retried on the next refresh (see [_retryArchiveErasures]);
+  /// permanent 403/404 responses stop retrying so a departed chat never loops forever.
+  Future<void> _eraseArchiveFor(String id, int upTo, {bool deleteAll = false}) async {
     try {
-      await _deleteArchiveUpTo(id, upTo);
+      if (deleteAll) {
+        await api.deleteArchiveAll(id);
+      } else {
+        await _deleteArchiveUpTo(id, upTo);
+      }
       await _forgetPendingArchiveErase(id);
+    } on ApiException catch (e) {
+      if (e.status == 403 || e.status == 404) {
+        await _forgetPendingArchiveErase(id);
+        return;
+      }
+      await _rememberPendingArchiveErase(id, upTo);
     } on Object {
       await _rememberPendingArchiveErase(id, upTo);
     }

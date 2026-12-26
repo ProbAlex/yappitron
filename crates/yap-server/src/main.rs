@@ -5,7 +5,7 @@ use tracing_subscriber::EnvFilter;
 use yap_server::blobs::{BlobStore, clean_tmp};
 use yap_server::config::Config;
 use yap_server::mail::{FileMailer, Mailer, SmtpMailer};
-use yap_server::{AppState, migrate, router, serve_web, sweep_forever};
+use yap_server::{AppState, migrate, router, serve_web_for_domain, sweep_forever};
 
 #[tokio::main]
 async fn main() {
@@ -43,7 +43,10 @@ async fn run() -> Result<(), String> {
     };
     let mut state = AppState::new(db.clone(), &cfg.secret, &cfg.domain, mailer)
         .await?
-        .with_code_limit_per_ip(cfg.code_limit_per_ip);
+        .with_code_limit_per_ip(cfg.code_limit_per_ip)
+        .with_moderation_email(&cfg.moderation_email)
+        .with_apple_team_id(cfg.apple_team_id.as_deref())
+        .with_android_sha256(cfg.android_sha256.clone());
     if cfg.link_previews {
         let fetcher = if cfg.dev_link_private {
             eprintln!(
@@ -68,7 +71,7 @@ async fn run() -> Result<(), String> {
             "WARNING: YAP_DEV_PUSH_ALLOW_HTTP is set; push may reach private addresses over http (development only)"
         );
     }
-    if cfg.fcm.is_some() || cfg.dev_push_allow_http {
+    if cfg.fcm.is_some() || cfg.apns.is_some() || cfg.dev_push_allow_http {
         let fcm = match &cfg.fcm {
             Some(fcm) => Some(
                 yap_server::push::fcm::Fcm::load(
@@ -82,9 +85,30 @@ async fn run() -> Result<(), String> {
             ),
             None => None,
         };
+        let apns = match &cfg.apns {
+            Some(apns) => {
+                if apns.dev_url.is_some() {
+                    eprintln!(
+                        "WARNING: YAP_DEV_APNS_URL is set; APNs VoIP pushes go to a custom override URL (development only)"
+                    );
+                }
+                Some(
+                    yap_server::push::apns::Apns::load(
+                        &apns.key_file,
+                        &apns.key_id,
+                        &apns.team_id,
+                        &apns.bundle_id,
+                        apns.dev_url.clone(),
+                    )
+                    .map_err(|_| "cannot load YAP_APNS_KEY_FILE (file or .p8 key)".to_string())?,
+                )
+            }
+            None => None,
+        };
         state = state.with_push(yap_server::push::PushOptions {
             allow_http: cfg.dev_push_allow_http,
             fcm,
+            apns,
         });
     }
     tokio::spawn(sweep_forever(db));
@@ -94,12 +118,15 @@ async fn run() -> Result<(), String> {
         .map_err(|e| format!("bind {}: {e}", cfg.bind))?;
     let mut app = router(state);
     if let Some(dir) = &cfg.web_dir {
-        app = serve_web(app, dir);
+        app = serve_web_for_domain(app, dir, &cfg.domain);
     }
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await
-        .map_err(|e| format!("server: {e}"))
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await
+    .map_err(|e| format!("server: {e}"))
 }

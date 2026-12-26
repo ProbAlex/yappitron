@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Preserve notification and launcher drawables referenced dynamically or from FCM metadata. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_stat_yappitron,@mipmap/ic_launcher*" />

@@ -2,7 +2,7 @@
 // other work); the two must stay in step if the sign-up flow changes.
 import { expect, Browser, BrowserContext, Page } from '@playwright/test';
 import { readFileSync, existsSync } from 'node:fs';
-import { openNewChat, addPerson, enterCode } from './helpers';
+import { openNewChat, addPerson, enterCode, acceptTerms } from './helpers';
 
 const MAIL_FILE = process.env.E2E_MAIL_FILE;
 const RESEND_KEY = process.env.E2E_RESEND_KEY;
@@ -89,11 +89,13 @@ async function signup(page: Page, username: string) {
   await page.goto('/');
   await button(page, 'Create an account').click();
   await fill(page, 'Email address', email);
+  await acceptTerms(page);
   await button(page, 'Send me a code').click();
   await enterCode(page, email, async () => {});
   await fill(page, 'Username', username);
   await fill(page, 'Password', PASSWORD);
   await fill(page, 'Repeat password', PASSWORD);
+  await acceptTerms(page);
   await button(page, 'Create account').click();
   await expect(page.getByText('Save your recovery key').first()).toBeVisible();
   await page.getByRole('checkbox', { name: 'I have saved my recovery key' }).click();

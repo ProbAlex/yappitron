@@ -60,6 +60,9 @@ class _ImageTileState extends State<ImageTile> {
   /// Changing it restarts the decoding of the photo (see [_PhotoView]).
   int _generation = 0;
 
+  /// Guards against stale error logging after the tile switches to another attachment.
+  int _loadGen = 0;
+
   Attachment get a => widget.attachment;
 
   /// Photos load by themselves when the device rule says so, and when they are not too large.
@@ -71,11 +74,25 @@ class _ImageTileState extends State<ImageTile> {
     if (widget.autoLoad && _autoLoads) _load();
   }
 
+  @override
+  void didUpdateWidget(ImageTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.attachment.id != widget.attachment.id) {
+      _loadGen++;
+      _generation++;
+      _bytes = null;
+      if (widget.autoLoad && _autoLoads) _load();
+    }
+  }
+
   void _load() {
+    final gen = ++_loadGen;
     final f = widget.host.load(a);
     _bytes = f;
     // Only records the failure; the frame shows it.
-    f.then((_) {}, onError: (Object e) => _logLoadFailure(e));
+    f.then((_) {}, onError: (Object e) {
+      if (mounted && gen == _loadGen) _logLoadFailure(e);
+    });
   }
 
   void _retry() => setState(_load);
@@ -296,6 +313,7 @@ class ImageGroup extends StatelessWidget {
       final a = images.first;
       final box = singleImageBox(maxWidth: maxWidth, width: a.width, height: a.height);
       return ImageTile(
+        key: ValueKey(a.id),
         host: host,
         attachment: a,
         size: box,
@@ -317,6 +335,7 @@ class ImageGroup extends StatelessWidget {
               Positioned.fromRect(
                 rect: t.rect,
                 child: ImageTile(
+                  key: ValueKey(images[t.index].id),
                   host: host,
                   attachment: images[t.index],
                   size: t.rect.size,

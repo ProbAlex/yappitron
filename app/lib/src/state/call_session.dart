@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import '../calls/call_media.dart';
+import '../platform/native_call_bridge.dart';
 
 /// Where a call stands, as the UI shows it.
 enum CallState { connecting, connected, ended, failed }
@@ -20,6 +21,8 @@ class CallSession {
     required this.groupId,
     required this.startedByMe,
     required this.media,
+    this.speakerphone = false,
+    this.nativeUuid,
   });
 
   final String conversationId;
@@ -32,6 +35,9 @@ class CallSession {
   final Uint8List groupId;
   final bool startedByMe;
   final CallMedia media;
+
+  /// Native CallKit / Android CallService UUID tracking this call, if reported to the OS.
+  String? nativeUuid;
 
   /// Whether the call screen is shown (false: minimised to a small bar).
   bool screenOpen = true;
@@ -49,6 +55,15 @@ class CallSession {
   bool camera = false;
   bool screen = false;
 
+  /// Whether audio is currently routed to the loudspeaker (mobile).
+  bool speakerphone;
+
+  /// True while the camera is active on a device with front/back cameras.
+  bool get canFlipCamera => camera && media.canSwitchCamera;
+
+  /// True once at least one remote peer has been observed in the room.
+  bool everHadRemotePeer = false;
+
   /// The MLS epoch whose key is installed for receiving (newest), and the one this device sends with.
   int? installedEpoch;
   int? sendEpoch;
@@ -63,6 +78,8 @@ class CallSession {
   Future<void> micQueue = Future.value();
   Future<void> cameraQueue = Future.value();
   Future<void> screenQueue = Future.value();
+  Future<void> speakerQueue = Future.value();
+  Future<void> cameraFlipQueue = Future.value();
 
   /// The last media snapshot the UI was told about, and whether a rebuild is queued.
   String? mediaSignature;
@@ -73,7 +90,7 @@ class CallSession {
 
 /// A ring for a call that started in a chat (a control message), shown until dismissed or stale.
 class IncomingCall {
-  IncomingCall({required this.callId, required this.from, required this.at});
+  IncomingCall({required this.callId, required this.from, required this.at, this.video = false, this.nativeUuid});
   final String callId;
 
   /// Username of the person who started the call.
@@ -81,6 +98,12 @@ class IncomingCall {
 
   /// When the start message was written (its timestamp, not the arrival time).
   final DateTime at;
+
+  /// Whether the incoming call was announced as a video call.
+  final bool video;
+
+  /// Native CallKit / Android incoming-call UUID if triggered by OS push.
+  final String? nativeUuid;
 }
 
 /// A call known to be going on in a chat, from a control message or an active-call lookup.
@@ -113,6 +136,11 @@ class CallsState {
   /// conversation id -> the call known to be going on in it.
   final Map<String, OngoingCall> ongoingByChat = {};
 
+  /// Short grace window after leaving a call where remote peers were still connected, so a
+  /// transient empty `ListRooms` answer (while the SFU flushes room stats) does not wipe
+  /// [ongoingByChat] immediately.
+  final Map<String, DateTime> ongoingGraceUntil = {};
+
   /// Chats whose last active-call lookup failed (502 or network): a known ongoing call is kept,
   /// and a start without one is refused instead of creating a second room.
   final Set<String> activeCallLookupFailed = {};
@@ -125,6 +153,14 @@ class CallsState {
 
   /// Builds the media layer. Tests replace it with a fake.
   CallMedia Function()? mediaFactory;
+
+  /// Native iOS CallKit/PushKit + Android CallStyle/FGS bridge. Tests can inject a mock.
+  NativeCallBridge nativeBridge = NativeCallBridge.instance;
+  bool nativeListening = false;
+  bool nativeAudioActivated = false;
+  bool callKitModeActive = false;
+  NativeLaunchCall? pendingNativeCall;
+  final List<StreamSubscription<dynamic>> nativeSubs = [];
 
   /// Whether `/calls/config` is being fetched, and the retry backoff state.
   bool loadingCallsConfig = false;

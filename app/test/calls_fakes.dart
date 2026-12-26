@@ -56,6 +56,23 @@ class FakeCallMedia implements CallMedia {
   @override
   Future<void> setCamera(bool on) async => log.add('camera:$on');
 
+  bool canSwitchCameraValue = false;
+  bool speakerphoneOn = false;
+
+  @override
+  bool get canSwitchCamera => canSwitchCameraValue;
+
+  @override
+  Future<void> setSpeakerphoneOn(bool on) async {
+    speakerphoneOn = on;
+    log.add('speaker:$on');
+  }
+
+  @override
+  Future<void> switchCamera() async {
+    log.add('switchCamera');
+  }
+
   @override
   Future<bool> setScreenShare(bool on, {Future<String?> Function(List<({String id, String name})> sources)? pickScreen}) async {
     log.add('screen:$on');

@@ -45,7 +45,7 @@ pub const MAX_PARTICIPANTS: u32 = 10;
 /// Access tokens one account may request per hour.
 const TOKENS_PER_HOUR: u32 = 60;
 /// Active-call lookups one account may make per hour.
-const ACTIVE_PER_HOUR: u32 = 120;
+const ACTIVE_PER_HOUR: u32 = 600;
 const TOKEN_TTL_SECS: u64 = 600;
 /// Short-lived token granting only room listing for the single `ListRooms` call.
 const LIST_ROOMS_TOKEN_TTL_SECS: u64 = 60;
@@ -204,6 +204,13 @@ pub async fn config(
 #[derive(Deserialize)]
 struct StartCall {
     call_id: String,
+    #[serde(default)]
+    video: bool,
+}
+
+#[derive(Deserialize)]
+struct CancelCall {
+    call_id: String,
 }
 
 /// Decode a base64url call id of 16 to 32 bytes.
@@ -268,7 +275,13 @@ pub async fn start_call(
 
     // Joining a call that is already ringing does not ring the others again.
     if st.push.first_ring(conversation, &call_id) {
-        crate::push::spawn_call(&st, conversation, me.account);
+        crate::push::spawn_call(
+            &st,
+            conversation,
+            me.account,
+            call_id_text.clone(),
+            req.video,
+        );
     }
 
     let room = st.secrets.call_room(conversation.as_bytes(), &call_id);
@@ -282,6 +295,37 @@ pub async fn start_call(
         // base. `/rtc` here would make it request `/rtc/rtc/v1`.
         "url": "/",
     })))
+}
+
+/// `POST /api/v1/conversations/{id}/call/cancel`: dismiss a ringing call on offline devices.
+pub async fn cancel_call(
+    State(st): State<AppState>,
+    Path(conversation): Path<Uuid>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<StatusCode> {
+    let _calls = st.calls.clone().ok_or_else(disabled)?;
+    let me = caller(&st, &headers).await?;
+    if !st.limiter.allow(
+        &format!("call_cancel:{}", me.account),
+        TOKENS_PER_HOUR,
+        Duration::from_secs(3600),
+    ) {
+        return Err(ApiError::TooManyRequests);
+    }
+    let req: CancelCall =
+        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("expected {call_id}"))?;
+    let call_id = decode_call_id(&req.call_id).ok_or(ApiError::BadRequest(
+        "call_id must be 16 to 32 bytes, base64url",
+    ))?;
+    let call_id_text = B64.encode(&call_id);
+
+    if !joined_member(&st, conversation, me.account, me.device).await? {
+        return Err(ApiError::Forbidden("only joined members can cancel a call"));
+    }
+
+    crate::push::spawn_call_cancel(&st, conversation, me.account, call_id_text);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
@@ -516,14 +560,19 @@ async fn relay_ws(
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_RELAY_BYTES))
         .max_frame_size(Some(MAX_RELAY_BYTES));
-    let (upstream, response) = match connect_async_with_config(request, Some(config), false).await {
-        Ok(pair) => pair,
-        Err(tokio_tungstenite::tungstenite::Error::Http(rejected)) => {
+    let (upstream, response) = match tokio::time::timeout(
+        Duration::from_secs(10),
+        connect_async_with_config(request, Some(config), false),
+    )
+    .await
+    {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(tokio_tungstenite::tungstenite::Error::Http(rejected))) => {
             let status =
                 StatusCode::from_u16(rejected.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
             return status.into_response();
         }
-        Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
+        Ok(Err(_)) | Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
     };
     let mut ws = ws
         .max_message_size(MAX_RELAY_BYTES)

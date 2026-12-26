@@ -33,6 +33,7 @@
 	}
 
 	handle /api/* {
+		header ?Cache-Control "no-store"
 		reverse_proxy gateway:8080
 	}
 
@@ -46,9 +47,25 @@
 		reverse_proxy gateway:8080
 	}
 
+	# Legal, support, compliance, and Universal/App Links endpoints served by the gateway.
+	@legal path /privacy /terms /support /delete-account /child-safety /.well-known/apple-app-site-association /.well-known/assetlinks.json
+	handle @legal {
+		encode zstd gzip
+		reverse_proxy gateway:8080
+	}
+
 	handle {
 		root * /srv/web
+		encode zstd gzip
+		@immutable {
+			path /fonts/* /canvaskit/* /assets/fonts/*
+			file
+		}
+		header @immutable Cache-Control "public, max-age=31536000, immutable"
+		header ?Cache-Control "no-cache"
 		try_files {path} /index.html
-		file_server
+		file_server {
+			precompressed br gzip
+		}
 	}
 }

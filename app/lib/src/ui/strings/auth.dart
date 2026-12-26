@@ -65,6 +65,18 @@ abstract final class AuthStrings {
   static const passwordChanged =
       'Password changed. Log in with your new password.';
 
+  // Terms / EULA gate (Guideline 1.2)
+  static const agreeTermsPrefix = 'I agree to the ';
+  static const termsOfUse = 'Terms of Use';
+  static const agreeTermsMiddle =
+      ' (zero tolerance for objectionable content or abusive users; reports acted on within 24 hours) and ';
+  static const privacyPolicy = 'Privacy Policy';
+  static const agreeTermsSuffix = '.';
+  static const agreeTermsFull =
+      'I agree to the Terms of Use (zero tolerance for objectionable content or abusive users; reports acted on within 24 hours) and Privacy Policy.';
+  static const acceptTermsRequired =
+      'Please agree to the Terms of Use and Privacy Policy to continue.';
+
   // Server address
   static const server = 'Server';
   static const serverAddress = 'Server address';
@@ -73,6 +85,6 @@ abstract final class AuthStrings {
   static const useThisServer = 'Use this server';
   static const changeServer = 'Change server';
 
-  static String somethingWentWrong(Object error) =>
-      'Something went wrong: $error';
+  static const somethingWentWrong =
+      'Something went wrong. Check your connection and try again.';
 }

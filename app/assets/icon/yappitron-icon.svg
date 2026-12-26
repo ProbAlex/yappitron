@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B6B68"/>
+      <stop offset="50%" stop-color="#0B5F66"/>
+      <stop offset="100%" stop-color="#1E4D7E"/>
+    </linearGradient>
+    <radialGradient id="ambient" cx="28%" cy="22%" r="72%">
+      <stop offset="0%" stop-color="#5EE6D6" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#5EE6D6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bubble" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="55%" stop-color="#F6FDFC"/>
+      <stop offset="100%" stop-color="#E2F5F4"/>
+    </linearGradient>
+    <filter id="drop" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#061A24" flood-opacity="0.34"/>
+    </filter>
+    <filter id="caretGlow" x="-80%" y="-40%" width="260%" height="180%">
+      <feGaussianBlur stdDeviation="16" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect width="1024" height="1024" fill="url(#ambient)"/>
+  <g filter="url(#drop)">
+    <path fill="url(#bubble)" d="M358 228 H666 C760 228 835 303 835 397 V571 C835 665 760 740 666 740 H384 L232 814 C210 824 189 808 189 784 V397 C189 303 264 228 358 228 Z"/>
+  </g>
+  <rect x="307" y="358" width="410" height="66" rx="33" fill="#0B6666"/>
+  <rect x="307" y="520" width="220" height="66" rx="33" fill="#18567E"/>
+  <rect x="579" y="467" width="46" height="172" rx="23" fill="#0EA398" filter="url(#caretGlow)"/>
+</svg>

@@ -2,6 +2,7 @@
 // to, reactions, the time and receipt at the bottom right, and the lines for deleted and unsent
 // messages. Photos, files and link cards come from ui/media and attachments.dart.
 
+import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -65,7 +66,7 @@ class MessageRow extends StatelessWidget {
     final group = conversation.isGroup;
     final gap = BubbleCluster.gapBefore(entry.position);
     final body = YapMenuTarget(
-      entries: messageMenu(context, app, conversation, m),
+      entriesBuilder: () => messageMenu(context, app, conversation, m),
       showMoreButton: ScreenClass.of(context) == ScreenClass.expanded,
       child: _body(context),
     );
@@ -113,18 +114,12 @@ class MessageRow extends StatelessWidget {
 
     return Padding(
       padding: EdgeInsets.only(top: gap),
+      // Keep tree structure constant across `animate` (spring -> none) and
+      // `highlighted` (true <-> false) transitions so stateful media children
+      // (VideoCard, ImageTile, VoiceNote) never unmount and lose state.
       child: _Enter(
         motion: animate,
-        child: AnimatedContainer(
-          duration: YapMotion.duration(context, YapMotion.medium),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(YapRadius.bubble),
-            color: highlighted
-                ? c.accent.withValues(alpha: 0.14)
-                : const Color(0x00000000),
-          ),
-          child: row,
-        ),
+        child: _HighlightSurface(highlighted: highlighted, child: row),
       ),
     );
   }
@@ -169,6 +164,22 @@ class MessageRow extends StatelessWidget {
           : CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (!hasText && m.rp != null)
+          Align(
+            alignment: align,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxBubble),
+              child: _Quote(
+                original: replyTo,
+                mine: mine,
+                onBubble: false,
+                onTap: replyTo == null
+                    ? null
+                    : () => ChatActionsScope.maybeOf(context)
+                        ?.scrollToSeq(replyTo!.seq),
+              ),
+            ),
+          ),
         for (final voice in m.attachments.where((a) => a.isVoice))
           Align(alignment: align, child: VoiceNote(
             key: ValueKey(voice.id), app: app, conversationId: conversation.id, message: m, attachment: voice, width: media,
@@ -181,7 +192,7 @@ class MessageRow extends StatelessWidget {
               child: AttachmentGroup(
                 host: host,
                 attachments: m.attachments.where((a) => !a.isVoice).toList(),
-                gallery: chatGallery(app, conversation),
+                gallery: _LazyGallery(app, conversation),
                 width: media,
                 mine: mine,
               ),
@@ -209,6 +220,7 @@ class MessageRow extends StatelessWidget {
                         _Quote(
                           original: replyTo,
                           mine: mine,
+                          onBubble: true,
                           onTap: replyTo == null
                               ? null
                               : () =>
@@ -233,7 +245,7 @@ class MessageRow extends StatelessWidget {
               ),
             ),
           ),
-        if (!hasText && meta && (mine || m.edited || m.pinned))
+        if (!hasText && meta)
           Align(
             alignment: align,
             child: _Meta(
@@ -351,43 +363,47 @@ class _Enter extends StatefulWidget {
 
 /// Plays once, when the row is first built. Rebuilding the row does not play it again.
 class _EnterState extends State<_Enter> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: YapMotion.letter,
-  );
+  AnimationController? _c;
   bool _started = false;
+  bool _wrapOpacity = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
-    final spring = widget.motion == EnterMotion.spring;
+    _wrapOpacity = widget.motion != EnterMotion.none;
     final reduced = YapMotion.reduced(context);
-    _c.duration = spring ? YapMotion.letter : const Duration(milliseconds: 140);
-    if (widget.motion == EnterMotion.none || reduced) {
-      _c.value = 1;
-    } else {
-      _c.forward(from: 0);
-    }
+    if (!_wrapOpacity || reduced) return;
+    final spring = widget.motion == EnterMotion.spring;
+    _c = AnimationController(
+      vsync: this,
+      duration: spring ? YapMotion.letter : const Duration(milliseconds: 140),
+    )..forward(from: 0);
   }
 
   @override
   void dispose() {
-    _c.dispose();
+    _c?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final c = _c;
+    if (c == null) {
+      return _wrapOpacity
+          ? Opacity(opacity: 1, child: widget.child)
+          : widget.child;
+    }
     final spring = widget.motion == EnterMotion.spring;
     return AnimatedBuilder(
-      animation: _c,
+      animation: c,
       child: widget.child,
       builder: (context, child) {
         final t = spring
-            ? Curves.easeOutBack.transform(_c.value)
-            : Curves.easeOut.transform(_c.value);
+            ? Curves.easeOutBack.transform(c.value)
+            : Curves.easeOut.transform(c.value);
         return Opacity(
           opacity: t.clamp(0.0, 1.0),
           child: Transform.translate(
@@ -398,6 +414,107 @@ class _EnterState extends State<_Enter> with SingleTickerProviderStateMixin {
       },
     );
   }
+}
+
+/// Highlights a scrolled-to message without swapping widget tree depth (which would unmount
+/// stateful children like [VideoCard] or [VoiceNote]) and without allocating an
+/// [AnimationController] for rows that are never highlighted.
+class _HighlightSurface extends StatefulWidget {
+  const _HighlightSurface({required this.highlighted, required this.child});
+  final bool highlighted;
+  final Widget child;
+
+  @override
+  State<_HighlightSurface> createState() => _HighlightSurfaceState();
+}
+
+class _HighlightSurfaceState extends State<_HighlightSurface>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _c;
+
+  void _onTick() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didUpdateWidget(_HighlightSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.highlighted == widget.highlighted) return;
+    final duration = YapMotion.duration(context, YapMotion.medium);
+    if (duration == Duration.zero) {
+      _c?.value = widget.highlighted ? 1 : 0;
+      return;
+    }
+    var c = _c;
+    if (c == null) {
+      c = AnimationController(
+        vsync: this,
+        duration: duration,
+        value: oldWidget.highlighted ? 1 : 0,
+      )..addListener(_onTick);
+      _c = c;
+    }
+    c.duration = duration;
+    if (widget.highlighted) {
+      c.forward();
+    } else {
+      c.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c?.removeListener(_onTick);
+    _c?.dispose();
+    super.dispose();
+  }
+
+  BoxDecoration _decoration(BuildContext context, double t) => t <= 0
+      ? const BoxDecoration()
+      : BoxDecoration(
+          borderRadius: BorderRadius.circular(YapRadius.bubble),
+          color: context.yap.accent.withValues(alpha: 0.14 * t),
+        );
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _c;
+    final t = c == null
+        ? (widget.highlighted ? 1.0 : 0.0)
+        : Curves.easeOut.transform(c.value);
+    return DecoratedBox(
+      decoration: _decoration(context, t),
+      child: widget.child,
+    );
+  }
+}
+
+/// Defers the O(N) [chatGallery] scan until a media tile is actually tapped and the viewer
+/// iterates the gallery, keeping [MessageRow.build] O(1).
+class _LazyGallery extends ListBase<Attachment> {
+  _LazyGallery(this._app, this._conversation);
+
+  final YapApp _app;
+  final Conversation _conversation;
+  List<Attachment>? _cached;
+
+  List<Attachment> get _items => _cached ??= chatGallery(_app, _conversation);
+
+  @override
+  Iterator<Attachment> get iterator => _items.iterator;
+
+  @override
+  int get length => _items.length;
+
+  @override
+  set length(int value) => throw UnsupportedError('Read-only gallery');
+
+  @override
+  Attachment operator [](int index) => _items[index];
+
+  @override
+  void operator []=(int index, Attachment value) =>
+      throw UnsupportedError('Read-only gallery');
 }
 
 /// The bubble itself: the gradient for my messages, the quiet surface for theirs, corners from the
@@ -429,23 +546,26 @@ class _Bubble extends StatelessWidget {
   }
 }
 
-/// The message this one replies to, shown inside the bubble: sender, one line, an accent bar. Tap
-/// jumps to the original.
+/// The message this one replies to, shown inside the bubble (or above media-only replies):
+/// sender, one line, an accent bar. Tap jumps to the original.
 class _Quote extends StatelessWidget {
   const _Quote({
     required this.original,
     required this.mine,
     required this.onTap,
+    this.onBubble = true,
   });
   final ChatMessage? original;
   final bool mine;
   final VoidCallback? onTap;
+  final bool onBubble;
 
   @override
   Widget build(BuildContext context) {
     final c = context.yap;
     final theme = Theme.of(context);
-    final ink = mine ? c.onBubbleMine : c.text;
+    final onAccent = onBubble && mine;
+    final ink = onAccent ? c.onBubbleMine : c.text;
     final o = original;
     if (o == null) {
       return Container(
@@ -459,60 +579,67 @@ class _Quote extends StatelessWidget {
         child: Text(
           ChatStrings.originalGone,
           style: theme.textTheme.bodySmall?.copyWith(
-            color: mine ? c.onBubbleMine.withValues(alpha: 0.8) : c.textMuted,
+            color: onAccent ? c.onBubbleMine.withValues(alpha: 0.8) : c.textMuted,
             fontStyle: FontStyle.italic,
           ),
         ),
       );
     }
     final who = o.mine ? GroupStrings.you : o.sender;
-    final bar = mine ? c.onBubbleMine : c.accent;
+    final bar = onAccent ? c.onBubbleMine : c.accent;
     return Semantics(
       button: onTap != null,
       label: '${ChatStrings.replyingTo(who)}: ${quoteLine(o)}',
       child: ExcludeSemantics(
-        child: InkWell(
-          borderRadius: BorderRadius.circular(YapRadius.xs),
-          onTap: onTap,
-          child: Container(
-            margin: const EdgeInsets.only(bottom: YapSpace.xs),
-            padding: const EdgeInsets.fromLTRB(
-              YapSpace.sm,
-              YapSpace.xxs,
-              YapSpace.xs,
-              YapSpace.xxs,
-            ),
-            decoration: BoxDecoration(
-              color: mine
-                  ? c.onBubbleMine.withValues(alpha: 0.14)
-                  : c.surface.withValues(alpha: 0.6),
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: YapSpace.xs),
+          child: Material(
+            color: onAccent
+                ? c.onBubbleMine.withValues(alpha: 0.14)
+                : (onBubble
+                      ? c.surface.withValues(alpha: 0.6)
+                      : c.surfaceRaised),
+            borderRadius: BorderRadius.circular(YapRadius.xs),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
               borderRadius: BorderRadius.circular(YapRadius.xs),
-              border: Border(left: BorderSide(color: bar, width: 3)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  who,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: mine
-                        ? c.onBubbleMine
-                        : (o.mine ? c.accent : memberColorFor(c, who)),
-                    fontWeight: FontWeight.w600,
-                  ),
+              onTap: onTap,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(
+                  YapSpace.sm,
+                  YapSpace.xxs,
+                  YapSpace.xs,
+                  YapSpace.xxs,
                 ),
-                Text(
-                  quoteLine(o),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: ink.withValues(alpha: 0.85),
-                  ),
+                decoration: BoxDecoration(
+                  border: Border(left: BorderSide(color: bar, width: 3)),
                 ),
-              ],
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      who,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: onAccent
+                            ? c.onBubbleMine
+                            : (o.mine ? c.accent : memberColorFor(c, who)),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(
+                      quoteLine(o),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: ink.withValues(alpha: 0.85),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
@@ -590,20 +717,39 @@ class _ReactionChip extends StatelessWidget {
       label: '$emoji, $count${mine ? ', yours' : ''}',
       onTap: () => ChatActionsScope.maybeOf(context)?.react(message, emoji),
       child: ExcludeSemantics(
-        child: InkWell(
-          customBorder: const StadiumBorder(),
-          onTap: () {
-            final actions = ChatActionsScope.maybeOf(context);
-            actions?.react(message, emoji);
-          },
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: mine ? c.accentSoft : c.surfaceRaised,
-              borderRadius: BorderRadius.circular(YapRadius.pill),
-              border: Border.all(color: mine ? c.accent : c.divider),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            onTap: () {
+              final actions = ChatActionsScope.maybeOf(context);
+              actions?.react(message, emoji);
+            },
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minWidth: YapSpace.tapTarget,
+                minHeight: YapSpace.tapTarget,
+              ),
+              child: Center(
+                widthFactor: 1,
+                heightFactor: 1,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: mine ? c.accentSoft : c.surfaceRaised,
+                    borderRadius: BorderRadius.circular(YapRadius.pill),
+                    border: Border.all(color: mine ? c.accent : c.divider),
+                  ),
+                  child: Text(
+                    label,
+                    style: Theme.of(context).textTheme.labelMedium,
+                  ),
+                ),
+              ),
             ),
-            child: Text(label, style: Theme.of(context).textTheme.labelMedium),
           ),
         ),
       ),

@@ -1,5 +1,5 @@
-// Sending read and delivered receipts: part of [YapApp] (see app_state.dart). The decisions are in
-// receipt_policy.dart; this file only decides when to ask.
+// Sending read and delivered receipts + foreground/background lifecycle: part of [YapApp]
+// (see app_state.dart). The decisions are in receipt_policy.dart; this file decides when to ask.
 
 part of 'app_state.dart';
 
@@ -39,20 +39,47 @@ extension YapAppReceipts on YapApp {
           foreground && openConversationId == c.id && settings.readFor(c.chat),
     );
     if (plan == null) return;
-    await _send(c, ctl: 'rcpt', data: plan.data);
-    // Only after the post succeeded: a failed send is retried by the next trigger.
-    if (plan.delivered > c.sentDelivered) c.sentDelivered = plan.delivered;
-    if ((plan.read ?? 0) > c.sentRead) c.sentRead = plan.read!;
-    await _saveConvs();
+    // Update the watermarks right after the server accepts the post and before `_send`'s single
+    // `_saveConvs()` write, eliminating a duplicate full vault save.
+    await _send(
+      c,
+      ctl: 'rcpt',
+      data: plan.data,
+      onPosted: () {
+        if (plan.delivered > c.sentDelivered) c.sentDelivered = plan.delivered;
+        if ((plan.read ?? 0) > c.sentRead) c.sentRead = plan.read!;
+      },
+    );
   }
 
-  /// The app moved to or from the foreground. Coming back to an open chat reads it.
+  bool get _isMobilePlatform =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
+  /// The app moved to or from the foreground.
+  /// - Coming back to an open chat sends read receipts and refreshes push permission.
+  /// - On mobile, backgrounding with no active call suspends the WebSocket cleanly so the server
+  ///   immediately delivers push notifications; returning to foreground reconnects immediately.
   void setForeground(bool on) {
     if (foreground == on) return;
     foreground = on;
-    final id = openConversationId;
-    final c = id == null ? null : _convs[id];
-    if (on && c != null) scheduleReceipts(c);
+    if (_isMobilePlatform) {
+      if (!on && calls.session == null) {
+        _rt?.suspend();
+      } else if (on) {
+        _rt?.resume();
+      }
+    }
+    if (on) {
+      final id = openConversationId;
+      final c = id == null ? null : _convs[id];
+      if (c != null) scheduleReceipts(c);
+      if (phase == Phase.signedIn && pushSupportedHere) {
+        unawaited(pushRefreshPermission());
+      }
+    }
+    _syncRingtoneState();
   }
 
   /// This chat's receipt toggles (null follows the global setting). Only changes what this
@@ -64,8 +91,9 @@ extension YapAppReceipts on YapApp {
   }) async {
     c.chat.sendDelivered = delivered;
     c.chat.sendRead = read;
+    c.touch();
     await _saveConvs();
-    notifyListeners();
+    _notifyStateChange(mlsChanged: false);
     scheduleReceipts(c);
   }
 }

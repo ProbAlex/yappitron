@@ -3,6 +3,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../api/api_client.dart';
 import '../../state/app_state.dart';
 import '../../state/models.dart';
 import '../../state/settings.dart';
@@ -21,10 +22,34 @@ Future<void> showChatSettingsSheet(BuildContext context, YapApp app, Conversatio
   );
 }
 
-class ChatSettingsSheet extends StatelessWidget {
+class ChatSettingsSheet extends StatefulWidget {
   const ChatSettingsSheet({super.key, required this.app, required this.conversation});
   final YapApp app;
   final Conversation conversation;
+
+  @override
+  State<ChatSettingsSheet> createState() => _ChatSettingsSheetState();
+}
+
+class _ChatSettingsSheetState extends State<ChatSettingsSheet> {
+  late Listenable _listenable = _merge(widget.app, widget.conversation.id);
+
+  static Listenable _merge(YapApp app, String convId) => Listenable.merge([
+    app.messagesChanges(convId),
+    app.chatListChanges,
+    app.rootChanges,
+  ]);
+
+  YapApp get app => widget.app;
+  Conversation get conversation => widget.conversation;
+
+  @override
+  void didUpdateWidget(ChatSettingsSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app || oldWidget.conversation.id != widget.conversation.id) {
+      _listenable = _merge(widget.app, widget.conversation.id);
+    }
+  }
 
   Future<void> _clear(BuildContext context) async {
     final ok = await confirmDialog(
@@ -39,12 +64,30 @@ class ChatSettingsSheet extends StatelessWidget {
     if (context.mounted) settingsSnack(context, SettingsStrings.chatCleared);
   }
 
+  Future<void> _setTimer(BuildContext context, Conversation c, int seconds) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      await app.setChatTimer(c, seconds);
+    } on ApiException catch (e) {
+      final target = context.mounted ? (ScaffoldMessenger.maybeOf(context) ?? messenger) : messenger;
+      if (target != null && target.mounted) {
+        final msg = e.message.trim().isEmpty ? SettingsStrings.saveFailed : e.message;
+        target.showSnackBar(SnackBar(content: Text(msg)));
+      }
+    } catch (_) {
+      final target = context.mounted ? (ScaffoldMessenger.maybeOf(context) ?? messenger) : messenger;
+      if (target != null && target.mounted) {
+        target.showSnackBar(const SnackBar(content: Text(SettingsStrings.saveFailed)));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final bottom = MediaQuery.viewInsetsOf(context).bottom + MediaQuery.paddingOf(context).bottom;
     return ListenableBuilder(
-      listenable: app,
+      listenable: _listenable,
       builder: (context, _) {
         final c = app.conversation(conversation.id) ?? conversation;
         final chat = c.chat;
@@ -76,7 +119,7 @@ class ChatSettingsSheet extends StatelessWidget {
                       const ChoiceOption(TypingMode.indicator, SettingsStrings.typingIndicator, SettingsStrings.typingIndicatorHelp),
                       const ChoiceOption(TypingMode.off, SettingsStrings.typingOff, SettingsStrings.typingOffHelp),
                     ],
-                    onChanged: (v) => app.updateChatSettings(c, (x) => x.typingMode = v),
+                    onChanged: (v) => app.setTypingMode(c, v),
                   ),
                   ChoiceTile<bool?>(
                     title: SettingsStrings.chatDeliveredTitle,
@@ -87,7 +130,7 @@ class ChatSettingsSheet extends StatelessWidget {
                       const ChoiceOption(true, SettingsStrings.on),
                       const ChoiceOption(false, SettingsStrings.off),
                     ],
-                    onChanged: (v) => app.updateChatSettings(c, (x) => x.sendDelivered = v),
+                    onChanged: (v) => app.setChatReceipts(c, delivered: v, read: chat.sendRead),
                   ),
                   ChoiceTile<bool?>(
                     title: SettingsStrings.chatReadTitle,
@@ -98,14 +141,14 @@ class ChatSettingsSheet extends StatelessWidget {
                       const ChoiceOption(true, SettingsStrings.on),
                       const ChoiceOption(false, SettingsStrings.off),
                     ],
-                    onChanged: (v) => app.updateChatSettings(c, (x) => x.sendRead = v),
+                    onChanged: (v) => app.setChatReceipts(c, delivered: chat.sendDelivered, read: v),
                   ),
                   ChoiceTile<int>(
                     title: SettingsStrings.chatTimerTitle,
                     subtitle: SettingsStrings.chatTimerHelp,
                     value: app.timerSecondsFor(c),
                     options: timerChoices,
-                    onChanged: (v) => app.setChatTimer(c, v),
+                    onChanged: (v) => _setTimer(context, c, v),
                   ),
                   YapSwitchTile(
                     title: SettingsStrings.chatMuteTitle,

@@ -2,8 +2,9 @@
 // person asks, and nothing plays with sound by itself. A video that cannot be downloaded, opened or
 // played says why and offers Save; Try again is offered where another attempt can help.
 
-import 'dart:typed_data';
+import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
@@ -42,6 +43,11 @@ class _VideoCardState extends State<VideoCard> {
   StagedVideo? _video;
   bool _disposed = false;
   bool _downloading = false;
+  int _loadGen = 0;
+  bool _lastInitialized = false;
+  double _lastAspectRatio = 0;
+  bool _fullScreenOpen = false;
+  VoidCallback? _closeFullScreen;
 
   /// Set after the last attempt to play (false: the last attempt was a download).
   bool _playAttempted = false;
@@ -66,6 +72,10 @@ class _VideoCardState extends State<VideoCard> {
   @override
   void initState() {
     super.initState();
+    _initForAttachment();
+  }
+
+  void _initForAttachment() {
     final ruledOut = _preflight;
     if (ruledOut != null) {
       _problem = ruledOut;
@@ -75,11 +85,43 @@ class _VideoCardState extends State<VideoCard> {
     }
   }
 
+  void _detachVideo() {
+    final old = _video;
+    _video = null;
+    _lastInitialized = false;
+    _lastAspectRatio = 0;
+    if (old == null) return;
+    old.controller.removeListener(_onTick);
+    if (_fullScreenOpen) {
+      // Fullscreen dialog still uses the controller; ask it to close and let its teardown release
+      // the controller once its child listeners have unmounted.
+      _closeFullScreen?.call();
+    } else {
+      unawaited(old.release());
+    }
+  }
+
+  @override
+  void didUpdateWidget(VideoCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.attachment.id != widget.attachment.id) {
+      _loadGen++;
+      _detachVideo();
+      _bytes = null;
+      _downloading = false;
+      _playAttempted = false;
+      _stage = _Stage.poster;
+      _problem = null;
+      _initForAttachment();
+    }
+  }
+
   @override
   void dispose() {
     _disposed = true;
+    _loadGen++;
     _bytes = null;
-    _video?.release();
+    _detachVideo();
     super.dispose();
   }
 
@@ -118,18 +160,22 @@ class _VideoCardState extends State<VideoCard> {
   /// Downloads the video (shows progress), keeping the bytes for Play.
   Future<void> _download() async {
     if (_downloading || _bytes != null) return;
+    final gen = _loadGen;
+    final attachment = a;
     _set(() {
       _downloading = true;
       _playAttempted = false;
       _problem = null;
     });
     try {
-      final bytes = await widget.host.loadOnce(a);
+      final bytes = await widget.host.loadOnce(attachment);
+      if (_disposed || gen != _loadGen) return;
       _set(() {
         _bytes = bytes;
         _downloading = false;
       });
     } catch (e) {
+      if (_disposed || gen != _loadGen) return;
       _failed(_problemOf(e, _Problem.network));
     }
   }
@@ -140,35 +186,53 @@ class _VideoCardState extends State<VideoCard> {
       await _openOutside();
       return;
     }
+    final gen = _loadGen;
+    final attachment = a;
     _set(() {
       _stage = _Stage.loading;
       _playAttempted = true;
       _problem = null;
     });
     StagedVideo? staged;
+    var attached = false;
     try {
-      final Uint8List bytes = _bytes ?? await widget.host.loadOnce(a);
+      final Uint8List bytes = _bytes ?? await widget.host.loadOnce(attachment);
+      if (_disposed || gen != _loadGen) return;
       _bytes = null; // from here the player's own copy is used
-      staged = await stageVideo(bytes, a.name, a.mime);
+      staged = await stageVideo(bytes, attachment.name, attachment.mime);
       await staged.controller.initialize();
       staged.prepareElement();
-      if (_disposed) {
+      if (_disposed || gen != _loadGen) {
         await staged.release();
         return;
       }
+      _lastInitialized = staged.controller.value.isInitialized;
+      _lastAspectRatio = staged.controller.value.aspectRatio;
       staged.controller.addListener(_onTick);
       _video = staged;
+      attached = true;
       await staged.controller.play();
+      if (_disposed || gen != _loadGen) return;
       _set(() => _stage = _Stage.ready);
     } catch (e) {
-      await staged?.release();
-      _video = null;
+      if (attached) {
+        if (identical(_video, staged)) {
+          staged!.controller.removeListener(_onTick);
+          _video = null;
+          await staged.release();
+        }
+      } else {
+        await staged?.release();
+      }
+      if (_disposed || gen != _loadGen) return;
       // Errors from the player (unsupported codec, damaged file) are "unsupported" here.
       _failed(_problemOf(e, _Problem.unsupported));
     }
   }
 
   Future<void> _openOutside() async {
+    final gen = _loadGen;
+    final attachment = a;
     _set(() {
       _stage = _Stage.loading;
       _playAttempted = true;
@@ -176,12 +240,15 @@ class _VideoCardState extends State<VideoCard> {
     });
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
-      final bytes = _bytes ?? await widget.host.loadOnce(a);
+      final bytes = _bytes ?? await widget.host.loadOnce(attachment);
+      if (_disposed || gen != _loadGen) return;
       _bytes = null;
-      await openVideoExternally(bytes, a.name, a.mime);
+      await openVideoExternally(bytes, attachment.name, attachment.mime);
+      if (_disposed || gen != _loadGen) return;
       messenger?.showSnackBar(const SnackBar(content: Text(MediaStrings.videoOpened)));
       _set(() => _stage = _Stage.poster);
     } catch (e) {
+      if (_disposed || gen != _loadGen) return;
       _failed(_problemOf(e, _Problem.unsupported));
     }
   }
@@ -197,7 +264,18 @@ class _VideoCardState extends State<VideoCard> {
   }
 
   void _onTick() {
-    if (!_disposed) setState(() {});
+    if (_disposed) return;
+    final c = _video?.controller;
+    if (c == null) return;
+    // _VideoControls already listens via ValueListenableBuilder; only rebuild VideoCard when
+    // readiness or aspect ratio changes, not on every playback frame.
+    final initialized = c.value.isInitialized;
+    final ratio = c.value.aspectRatio;
+    if (initialized != _lastInitialized || ratio != _lastAspectRatio) {
+      _lastInitialized = initialized;
+      _lastAspectRatio = ratio;
+      setState(() {});
+    }
   }
 
   void _togglePlay() {
@@ -207,31 +285,31 @@ class _VideoCardState extends State<VideoCard> {
   }
 
   void _fullScreen() {
-    final c = _video?.controller;
-    if (c == null) return;
-    showDialog<void>(
-      context: context,
-      builder: (context) => Dialog.fullscreen(
-        backgroundColor: inkColor,
-        child: Stack(
-          children: [
-            Center(
-              child: AspectRatio(aspectRatio: _ratioOf(c), child: VideoPlayer(c)),
-            ),
-            Positioned(
-              top: 8,
-              right: 8,
-              child: IconButton(
-                tooltip: MediaStrings.exitFullScreen,
-                color: YapColors.dark.text,
-                icon: const Icon(Icons.fullscreen_exit),
-                onPressed: () => Navigator.pop(context),
-              ),
-            ),
-            Positioned(left: 0, right: 0, bottom: 0, child: _VideoControls(controller: c, onFullScreen: null)),
-          ],
+    final staged = _video;
+    if (staged == null || _fullScreenOpen) return;
+    _fullScreenOpen = true;
+    var closed = false;
+    void handleClosed() {
+      if (closed) return;
+      closed = true;
+      _fullScreenOpen = false;
+      _closeFullScreen = null;
+      if (_disposed || _video != staged) {
+        // Defer past the synchronous unmount pass so child VideoPlayer / ValueListenableBuilder
+        // widgets remove their listeners before the controller is disposed.
+        scheduleMicrotask(() => unawaited(staged.release()));
+      }
+    }
+
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (context) => _FullScreenVideoDialog(
+          controller: staged.controller,
+          onRegisterClose: (close) => _closeFullScreen = close,
+          onClosed: handleClosed,
         ),
-      ),
+      ).whenComplete(handleClosed),
     );
   }
 
@@ -474,6 +552,101 @@ double _ratioOf(VideoPlayerController c) {
   return r > 0 ? r : kVideoRatio;
 }
 
+class _FullScreenVideoDialog extends StatefulWidget {
+  const _FullScreenVideoDialog({
+    required this.controller,
+    required this.onRegisterClose,
+    required this.onClosed,
+  });
+
+  final VideoPlayerController controller;
+  final ValueChanged<VoidCallback> onRegisterClose;
+  final VoidCallback onClosed;
+
+  @override
+  State<_FullScreenVideoDialog> createState() => _FullScreenVideoDialogState();
+}
+
+class _FullScreenVideoDialogState extends State<_FullScreenVideoDialog> {
+  bool _popping = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.onRegisterClose(_requestClose);
+  }
+
+  void _requestClose() {
+    if (_popping) return;
+    _popping = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.of(context).maybePop();
+    });
+  }
+
+  @override
+  void dispose() {
+    widget.onClosed();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    return Dialog.fullscreen(
+      backgroundColor: inkColor,
+      child: Stack(
+        children: [
+          Center(
+            child: ValueListenableBuilder<VideoPlayerValue>(
+              valueListenable: c,
+              child: VideoPlayer(c),
+              builder: (context, v, child) {
+                final ratio = v.aspectRatio > 0 ? v.aspectRatio : kVideoRatio;
+                return AspectRatio(aspectRatio: ratio, child: child);
+              },
+            ),
+          ),
+          Positioned(
+            top: 0,
+            right: 0,
+            child: SafeArea(
+              bottom: false,
+              left: false,
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: IconButton(
+                  tooltip: MediaStrings.exitFullScreen,
+                  color: YapColors.dark.text,
+                  icon: const Icon(Icons.fullscreen_exit),
+                  onPressed: () {
+                    if (!_popping) {
+                      _popping = true;
+                      Navigator.pop(context);
+                    }
+                  },
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: ColoredBox(
+              color: context.yap.surface,
+              child: SafeArea(
+                top: false,
+                child: _VideoControls(controller: c, onFullScreen: null),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Play or pause, a seek bar with the time, mute, and full screen when offered.
 class _VideoControls extends StatelessWidget {
   const _VideoControls({required this.controller, required this.onFullScreen});
@@ -493,6 +666,7 @@ class _VideoControls extends StatelessWidget {
     final c = context.yap;
     final total = v.duration.inMilliseconds;
     final pos = v.position.inMilliseconds.clamp(0, total > 0 ? total : 0);
+    final progress = total > 0 ? pos / total : 0.0;
     return ColoredBox(
       color: c.surface,
       child: Padding(
@@ -508,19 +682,15 @@ class _VideoControls extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 3,
-                      activeTrackColor: c.accent,
-                      inactiveTrackColor: c.surfaceRaised,
-                      thumbColor: c.accent,
-                      overlayColor: c.accent.withValues(alpha: 0.12),
-                    ),
-                    child: Slider(
-                      label: MediaStrings.seekVideo,
-                      value: total > 0 ? pos / total : 0,
-                      onChanged: total > 0 ? (f) => controller.seekTo(Duration(milliseconds: (f * total).round())) : null,
-                    ),
+                  _VideoScrubber(
+                    progress: progress,
+                    position: v.position,
+                    duration: v.duration,
+                    activeColor: c.accent,
+                    inactiveColor: c.surfaceRaised,
+                    onChanged: total > 0
+                        ? (f) => controller.seekTo(Duration(milliseconds: (f * total).round()))
+                        : null,
                   ),
                   Padding(
                     padding: const EdgeInsets.only(bottom: YapSpace.xs),
@@ -555,6 +725,188 @@ class _VideoControls extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Custom horizontal scrubber for video playback without a Material [Slider].
+///
+/// Material's Slider attaches a viewport-sized semantics [OverlayPortal] for its value indicator on
+/// Flutter web, which intercepts pointer events over neighbouring buttons. This scrubber preserves
+/// the slider role, formatted position value, screen-reader increment/decrement actions, and mouse,
+/// touch and keyboard scrubbing without an overlay.
+class _VideoScrubber extends StatefulWidget {
+  const _VideoScrubber({
+    required this.progress,
+    required this.position,
+    required this.duration,
+    required this.activeColor,
+    required this.inactiveColor,
+    required this.onChanged,
+  });
+
+  final double progress;
+  final Duration position;
+  final Duration duration;
+  final Color activeColor;
+  final Color inactiveColor;
+  final ValueChanged<double>? onChanged;
+
+  @override
+  State<_VideoScrubber> createState() => _VideoScrubberState();
+}
+
+class _VideoScrubberState extends State<_VideoScrubber> {
+  static const double _step = 0.05;
+  static const double _thumbRadius = 6;
+
+  bool _focused = false;
+
+  Duration _at(double fraction) => Duration(
+    milliseconds: (widget.duration.inMilliseconds * fraction.clamp(0.0, 1.0)).round(),
+  );
+
+  void _seekBy(double delta) => widget.onChanged?.call((widget.progress + delta).clamp(0.0, 1.0));
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onChanged != null;
+    final progress = widget.progress;
+    return FocusableActionDetector(
+      enabled: enabled,
+      mouseCursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onShowFocusHighlight: (v) => setState(() => _focused = v),
+      shortcuts: const <ShortcutActivator, Intent>{
+        SingleActivator(LogicalKeyboardKey.arrowRight): _VideoSeekForwardIntent(),
+        SingleActivator(LogicalKeyboardKey.arrowUp): _VideoSeekForwardIntent(),
+        SingleActivator(LogicalKeyboardKey.arrowLeft): _VideoSeekBackIntent(),
+        SingleActivator(LogicalKeyboardKey.arrowDown): _VideoSeekBackIntent(),
+      },
+      actions: <Type, Action<Intent>>{
+        _VideoSeekForwardIntent: CallbackAction<_VideoSeekForwardIntent>(
+          onInvoke: (_) {
+            _seekBy(_step);
+            return null;
+          },
+        ),
+        _VideoSeekBackIntent: CallbackAction<_VideoSeekBackIntent>(
+          onInvoke: (_) {
+            _seekBy(-_step);
+            return null;
+          },
+        ),
+      },
+      child: Semantics(
+        container: true,
+        slider: true,
+        enabled: enabled,
+        label: MediaStrings.seekVideo,
+        value: _clock(widget.position),
+        increasedValue: _clock(_at(progress + _step)),
+        decreasedValue: _clock(_at(progress - _step)),
+        onIncrease: enabled ? () => _seekBy(_step) : null,
+        onDecrease: enabled ? () => _seekBy(-_step) : null,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            void seek(Offset local) {
+              final cb = widget.onChanged;
+              final usable = constraints.maxWidth - 2 * _thumbRadius;
+              if (cb == null || usable <= 0) return;
+              cb(((local.dx - _thumbRadius) / usable).clamp(0.0, 1.0));
+            }
+
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: enabled ? (d) => seek(d.localPosition) : null,
+              onHorizontalDragStart: enabled ? (d) => seek(d.localPosition) : null,
+              onHorizontalDragUpdate: enabled ? (d) => seek(d.localPosition) : null,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(YapRadius.sm),
+                  border: Border.all(
+                    color: _focused ? widget.activeColor : Colors.transparent,
+                    width: 2,
+                  ),
+                ),
+                child: SizedBox(
+                  height: YapSpace.tapTarget,
+                  width: double.infinity,
+                  child: CustomPaint(
+                    painter: _ScrubberPainter(
+                      progress: progress.clamp(0.0, 1.0),
+                      activeColor: widget.activeColor,
+                      inactiveColor: widget.inactiveColor,
+                      thumbRadius: _thumbRadius,
+                      focused: _focused,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _ScrubberPainter extends CustomPainter {
+  _ScrubberPainter({
+    required this.progress,
+    required this.activeColor,
+    required this.inactiveColor,
+    required this.thumbRadius,
+    required this.focused,
+  });
+
+  final double progress;
+  final Color activeColor;
+  final Color inactiveColor;
+  final double thumbRadius;
+  final bool focused;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cy = size.height / 2;
+    final left = thumbRadius;
+    final right = (size.width - thumbRadius).clamp(left, size.width);
+    final trackW = right - left;
+    final thumbX = left + trackW * progress;
+    final trackPaint = Paint()
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.round;
+
+    trackPaint.color = inactiveColor;
+    canvas.drawLine(Offset(left, cy), Offset(right, cy), trackPaint);
+
+    if (thumbX > left) {
+      trackPaint.color = activeColor;
+      canvas.drawLine(Offset(left, cy), Offset(thumbX, cy), trackPaint);
+    }
+
+    if (focused) {
+      canvas.drawCircle(
+        Offset(thumbX, cy),
+        thumbRadius + 6,
+        Paint()..color = activeColor.withValues(alpha: 0.24),
+      );
+    }
+    canvas.drawCircle(Offset(thumbX, cy), thumbRadius, Paint()..color = activeColor);
+  }
+
+  @override
+  bool shouldRepaint(_ScrubberPainter old) =>
+      old.progress != progress ||
+      old.activeColor != activeColor ||
+      old.inactiveColor != inactiveColor ||
+      old.thumbRadius != thumbRadius ||
+      old.focused != focused;
+}
+
+class _VideoSeekForwardIntent extends Intent {
+  const _VideoSeekForwardIntent();
+}
+
+class _VideoSeekBackIntent extends Intent {
+  const _VideoSeekBackIntent();
 }
 
 String _clock(Duration d) {

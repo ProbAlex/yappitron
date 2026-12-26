@@ -27,13 +27,20 @@ use crate::hub::MemberState;
 use crate::state::AppState;
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
+/// Clients ping every 25 s; drop silent zombie connections after 75 s so push notifications
+/// deliver cleanly to backgrounded phones.
+pub const WS_IDLE_TIMEOUT: Duration = Duration::from_secs(75);
+/// Periodically re-check that the session is still active, the device is not revoked, and the
+/// account has not been suspended (covers out-of-band DB suspension/expiry).
+pub const WS_REVALIDATE_INTERVAL: Duration = Duration::from_secs(30);
 /// Typing frames are at most ~2.1 KB; leave room for base64.
 const MAX_TYPING_B64: usize = 4096;
 const MAX_TYPING_PER_SECOND: u32 = 20;
 
 pub async fn ws_handler(State(st): State<AppState>, ws: WebSocketUpgrade) -> Response {
-    ws.max_message_size(16 * 1024)
-        .on_upgrade(move |socket| serve(st, socket))
+    ws.max_message_size(16 * 1024).on_upgrade(move |socket| {
+        serve_with_timeouts(st, socket, WS_IDLE_TIMEOUT, WS_REVALIDATE_INTERVAL)
+    })
 }
 
 async fn send(socket: &mut WebSocket, v: Value) -> Result<(), ()> {
@@ -43,37 +50,117 @@ async fn send(socket: &mut WebSocket, v: Value) -> Result<(), ()> {
         .map_err(|_| ())
 }
 
-async fn serve(st: AppState, mut socket: WebSocket) {
-    let Some((account, device)) = authenticate(&st, &mut socket).await else {
+/// Returns `Some(is_approved)` while the session is valid, the account is not suspended, and the
+/// bound device is not revoked; returns `None` otherwise.
+async fn session_device_approved(st: &AppState, token_hash: &[u8], device: Uuid) -> Option<bool> {
+    let status: Option<String> = sqlx::query_scalar(
+        "SELECT d.status
+         FROM sessions s
+         JOIN accounts a ON a.id = s.account_id
+         JOIN devices d ON d.id = s.device_id
+         WHERE s.token_hash = $1
+           AND s.device_id = $2
+           AND s.expires_at > now()
+           AND a.suspended_at IS NULL
+           AND d.status <> 'revoked'",
+    )
+    .bind(token_hash)
+    .bind(device)
+    .fetch_optional(&st.db)
+    .await
+    .ok()
+    .flatten();
+    status.map(|s| s == "approved")
+}
+
+/// Exposed for tests that exercise the idle liveness timeout with a short duration.
+pub async fn serve_with_idle_timeout(st: AppState, socket: WebSocket, idle_timeout: Duration) {
+    serve_with_timeouts(st, socket, idle_timeout, WS_REVALIDATE_INTERVAL).await;
+}
+
+/// Exposed for tests that exercise both the idle timeout and periodic session revalidation.
+pub async fn serve_with_timeouts(
+    st: AppState,
+    mut socket: WebSocket,
+    idle_timeout: Duration,
+    revalidate_interval: Duration,
+) {
+    let Some((account, device, token_hash)) = authenticate(&st, &mut socket).await else {
         let _ = socket.send(Message::Close(None)).await;
         return;
     };
     let (conn_id, mut rx) = st.hub.connect(device);
-    // Subscribe first, then replay, so nothing slips between the two (duplicates are fine).
+    // Re-verify against the database AFTER registering in the hub so a logout, password reset,
+    // device revocation, or suspension that committed between `authenticate` and `hub.connect`
+    // (after `close_devices` already ran) cannot leave a zombie socket connected.
+    let Some(mut approved) = session_device_approved(&st, &token_hash, device).await else {
+        let _ = socket.send(Message::Close(None)).await;
+        st.hub.disconnect(device, conn_id);
+        return;
+    };
+
     // Subscribe first, then replay, so nothing slips between the two (duplicates are fine).
     // `synced` marks the end of the replay: everything after it is live.
-    let ok = send(&mut socket, json!({ "t": "ready" })).await.is_ok()
-        && backlog(&st, device, &mut socket).await.is_ok()
-        && send(&mut socket, json!({ "t": "synced" })).await.is_ok();
+    // Pending devices never receive conversation backlog (welcomes or messages).
+    let mut ok = send(&mut socket, json!({ "t": "ready" })).await.is_ok();
+    if ok && approved {
+        ok = backlog(&st, device, &mut socket).await.is_ok();
+    }
+    if ok {
+        ok = send(&mut socket, json!({ "t": "synced" })).await.is_ok();
+    }
     if ok {
         let mut typing = (Instant::now(), 0u32);
+        let idle = tokio::time::sleep(idle_timeout);
+        tokio::pin!(idle);
+        let mut revalidate = tokio::time::interval(revalidate_interval);
+        revalidate.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        revalidate.tick().await;
         loop {
             tokio::select! {
                 incoming = socket.recv() => match incoming {
                     Some(Ok(Message::Text(text))) => {
-                        if let Some(reply) = client_frame(&st, account, device, &text, &mut typing).await
+                        idle.as_mut().reset(tokio::time::Instant::now() + idle_timeout);
+                        if let Some(reply) = client_frame(&st, account, device, approved, &text, &mut typing).await
                             && send(&mut socket, reply).await.is_err()
                         {
                             break;
                         }
                     }
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
-                    Some(Ok(_)) => {}
+                    Some(Ok(_)) => {
+                        idle.as_mut().reset(tokio::time::Instant::now() + idle_timeout);
+                    }
                 },
                 outgoing = rx.recv() => match outgoing {
-                    Some(m) => if socket.send(Message::Text(m.as_ref().into())).await.is_err() { break; },
-                    None => break,
+                    Some(m) => {
+                        if !approved && m.contains(r#""t":"approved""#) {
+                            approved = true;
+                        }
+                        if socket.send(Message::Text(m.as_ref().into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    None => {
+                        let _ = socket.send(Message::Close(None)).await;
+                        break;
+                    }
                 },
+                _ = revalidate.tick() => {
+                    match session_device_approved(&st, &token_hash, device).await {
+                        Some(is_approved) => {
+                            approved = is_approved;
+                        }
+                        None => {
+                            let _ = socket.send(Message::Close(None)).await;
+                            break;
+                        }
+                    }
+                },
+                () = &mut idle => {
+                    let _ = socket.send(Message::Close(None)).await;
+                    break;
+                }
             }
         }
     }
@@ -81,7 +168,7 @@ async fn serve(st: AppState, mut socket: WebSocket) {
 }
 
 /// First frame must be `{"t":"auth","token":...}` within a few seconds.
-async fn authenticate(st: &AppState, socket: &mut WebSocket) -> Option<(Uuid, Uuid)> {
+async fn authenticate(st: &AppState, socket: &mut WebSocket) -> Option<(Uuid, Uuid, Vec<u8>)> {
     let first = tokio::time::timeout(AUTH_TIMEOUT, socket.recv())
         .await
         .ok()??
@@ -96,7 +183,7 @@ async fn authenticate(st: &AppState, socket: &mut WebSocket) -> Option<(Uuid, Uu
     let session = auth::session_for_token(st, v["token"].as_str()?)
         .await
         .ok()?;
-    Some((session.account, session.device?))
+    Some((session.account, session.device?, session.token_hash))
 }
 
 /// Handle one client frame; `Some(reply)` is sent straight back.
@@ -104,6 +191,7 @@ async fn client_frame(
     st: &AppState,
     account: Uuid,
     device: Uuid,
+    approved: bool,
     text: &str,
     typing_window: &mut (Instant, u32),
 ) -> Option<Value> {
@@ -111,6 +199,9 @@ async fn client_frame(
     match v["t"].as_str()? {
         "ping" => Some(json!({ "t": "pong" })),
         "ack" => {
+            if !approved {
+                return None;
+            }
             let conv: Uuid = v["c"].as_str()?.parse().ok()?;
             ack_cursor(st, device, conv, v["seq"].as_i64()?)
                 .await
@@ -118,6 +209,9 @@ async fn client_frame(
             None
         }
         "typing" => {
+            if !approved {
+                return None;
+            }
             let conv: Uuid = v["c"].as_str()?.parse().ok()?;
             let frame = v["f"].as_str()?;
             if frame.len() > MAX_TYPING_B64 || B64.decode(frame).is_err() {
@@ -154,11 +248,16 @@ async fn client_frame(
     }
 }
 
-/// Replay pending welcomes and every log entry after the device's cursor.
+/// Replay pending welcomes and every log entry after the device's cursor (approved devices only).
 async fn backlog(st: &AppState, device: Uuid, socket: &mut WebSocket) -> Result<(), ()> {
     let db = &st.db;
     let welcomes: Vec<(i64, Uuid, i64, Vec<u8>)> = sqlx::query_as(
-        "SELECT id, conversation_id, join_seq, data FROM welcomes WHERE device_id = $1 ORDER BY id",
+        "SELECT w.id, w.conversation_id, w.join_seq, w.data
+         FROM welcomes w
+         JOIN devices d ON d.id = w.device_id AND d.status = 'approved'
+         JOIN accounts a ON a.id = d.account_id AND a.suspended_at IS NULL
+         WHERE w.device_id = $1
+         ORDER BY w.id",
     )
     .bind(device)
     .fetch_all(db)
@@ -171,7 +270,8 @@ async fn backlog(st: &AppState, device: Uuid, socket: &mut WebSocket) -> Result<
     let cursors: Vec<(Uuid, i64)> = sqlx::query_as(
         "SELECT dc.conversation_id, dc.last_seq
          FROM device_cursors dc
-         JOIN devices d ON d.id = dc.device_id
+         JOIN devices d ON d.id = dc.device_id AND d.status = 'approved'
+         JOIN accounts a ON a.id = d.account_id AND a.suspended_at IS NULL
          JOIN conversation_members m ON m.conversation_id = dc.conversation_id AND m.account_id = d.account_id
          WHERE dc.device_id = $1 AND m.state IN ('joined', 'invited')",
     )

@@ -64,6 +64,11 @@ class ChatMessageListState extends State<ChatMessageList> {
   /// Built row contexts by row key, so reveal/scrollToSeq can bring a row into view without a
   /// GlobalKey (and its global registry) for every item.
   final Map<String, BuildContext> _rowContexts = {};
+  List<TimelineEntry>? _lastEntries;
+  int _lastEntriesLength = -1;
+  String? _lastFirstKey;
+  String? _lastLastKey;
+  Map<String, int> _indexByKey = const {};
 
   static String keyOf(TimelineEntry e) => switch (e) {
     MessageEntry(:final message) => 'm${message.seq}',
@@ -115,9 +120,22 @@ class ChatMessageListState extends State<ChatMessageList> {
     final entries = widget.entries;
     // Keys map to their index in the reversed list, so inserting a message keeps existing rows
     // (and their state) instead of rebuilding every visible row.
-    final indexByKey = <String, int>{
-      for (var i = 0; i < entries.length; i++) keyOf(entries[i]): entries.length - 1 - i,
-    };
+    final firstKey = entries.isEmpty ? null : keyOf(entries.first);
+    final lastKey = entries.isEmpty ? null : keyOf(entries.last);
+    if (!identical(entries, _lastEntries) ||
+        entries.length != _lastEntriesLength ||
+        firstKey != _lastFirstKey ||
+        lastKey != _lastLastKey) {
+      _lastEntries = entries;
+      _lastEntriesLength = entries.length;
+      _lastFirstKey = firstKey;
+      _lastLastKey = lastKey;
+      _indexByKey = <String, int>{
+        for (var i = 0; i < entries.length; i++)
+          keyOf(entries[i]): entries.length - 1 - i,
+      };
+    }
+    final indexByKey = _indexByKey;
     return LayoutBuilder(
       builder: (context, constraints) => ListView.builder(
         controller: widget.controller,

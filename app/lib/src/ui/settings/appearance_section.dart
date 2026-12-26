@@ -12,18 +12,35 @@ import 'accent_picker.dart';
 import 'settings_group.dart';
 import 'settings_widgets.dart';
 
-class AppearanceSection extends StatelessWidget {
+class AppearanceSection extends StatefulWidget {
   const AppearanceSection({super.key, required this.app, this.largeTitle});
   final YapApp app;
   final String? largeTitle;
 
   @override
+  State<AppearanceSection> createState() => _AppearanceSectionState();
+}
+
+class _AppearanceSectionState extends State<AppearanceSection> {
+  late Listenable _listenable = _merge(widget.app);
+
+  static Listenable _merge(YapApp app) =>
+      Listenable.merge([app.rootChanges, app.chatListChanges]);
+
+  @override
+  void didUpdateWidget(AppearanceSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app) _listenable = _merge(widget.app);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final app = widget.app;
     return ListenableBuilder(
-      listenable: app,
+      listenable: _listenable,
       builder: (context, _) {
         final s = app.settings;
-        return SettingsList(largeTitle: largeTitle, children: [
+        return SettingsList(largeTitle: widget.largeTitle, children: [
           SettingsGroup(
             header: SettingsStrings.accentTitle,
             footer: SettingsStrings.accentHelp,
@@ -165,18 +182,35 @@ class _TextSizeRowState extends State<_TextSizeRow> {
   }
 }
 
-class CallsSection extends StatelessWidget {
+class CallsSection extends StatefulWidget {
   const CallsSection({super.key, required this.app, this.largeTitle});
   final YapApp app;
   final String? largeTitle;
 
   @override
+  State<CallsSection> createState() => _CallsSectionState();
+}
+
+class _CallsSectionState extends State<CallsSection> {
+  late Listenable _listenable = _merge(widget.app);
+
+  static Listenable _merge(YapApp app) =>
+      Listenable.merge([app.rootChanges, app.chatListChanges]);
+
+  @override
+  void didUpdateWidget(CallsSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app) _listenable = _merge(widget.app);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final app = widget.app;
     return ListenableBuilder(
-      listenable: app,
+      listenable: _listenable,
       builder: (context, _) {
         final s = app.settings;
-        return SettingsList(largeTitle: largeTitle, children: [
+        return SettingsList(largeTitle: widget.largeTitle, children: [
           SettingsGroup(
             footer: SettingsStrings.callsHelp,
             children: [

@@ -96,6 +96,12 @@ pub async fn create_device(
     }
     let id = Uuid::new_v4();
     let mut tx = st.db.begin().await?;
+    // Serialise device creation for this account so two concurrent logins on a fresh account
+    // cannot both observe zero approved devices and both self-approve.
+    sqlx::query("SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE")
+        .bind(s.account)
+        .execute(&mut *tx)
+        .await?;
     // The first device of an account is trusted by definition (the person just proved they own
     // the account). Every later one must be approved by a device that is already trusted.
     let approved_devices: i64 = sqlx::query_scalar(
@@ -175,22 +181,44 @@ pub async fn put_key_packages(
 ) -> ApiResult<StatusCode> {
     // A pending device uploads its key packages too: the approving device needs them to add it.
     let (me, _) = caller_any(&st, &headers).await?;
+    if !st.limiter.allow(
+        &format!("kp-put:{}", me.device),
+        60,
+        Duration::from_secs(3600),
+    ) {
+        return Err(ApiError::TooManyRequests);
+    }
     if b.key_packages.is_empty() || b.key_packages.len() > MAX_UPLOAD_KEY_PACKAGES {
         return Err(ApiError::BadRequest("upload 1-100 key packages at a time"));
     }
-    let have: i64 = sqlx::query_scalar("SELECT count(*) FROM key_packages WHERE device_id = $1")
-        .bind(me.device)
-        .fetch_one(&st.db)
-        .await?;
-    if have + b.key_packages.len() as i64 > MAX_KEY_PACKAGES_PER_DEVICE {
-        return Err(ApiError::Conflict("too many key packages stored"));
-    }
-    let mut tx = st.db.begin().await?;
+    let mut decoded = Vec::with_capacity(b.key_packages.len());
     for kp in &b.key_packages {
         let data = b64d(kp)?;
         if data.is_empty() || data.len() > MAX_KEY_PACKAGE_BYTES {
             return Err(ApiError::BadRequest("invalid key package size"));
         }
+        decoded.push(data);
+    }
+    let mut tx = st.db.begin().await?;
+    // Serialise key-package uploads for this device so concurrent requests cannot race past
+    // MAX_KEY_PACKAGES_PER_DEVICE or insert after revocation.
+    let exists: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM devices WHERE id = $1 AND status <> 'revoked' FOR UPDATE",
+    )
+    .bind(me.device)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if exists.is_none() {
+        return Err(ApiError::Unauthorized);
+    }
+    let have: i64 = sqlx::query_scalar("SELECT count(*) FROM key_packages WHERE device_id = $1")
+        .bind(me.device)
+        .fetch_one(&mut *tx)
+        .await?;
+    if have + decoded.len() as i64 > MAX_KEY_PACKAGES_PER_DEVICE {
+        return Err(ApiError::Conflict("too many key packages stored"));
+    }
+    for data in decoded {
         sqlx::query("INSERT INTO key_packages (device_id, data) VALUES ($1, $2)")
             .bind(me.device)
             .bind(data)
@@ -421,18 +449,23 @@ pub async fn create_conversation(
         return Err(ApiError::Forbidden(CANT_ADD));
     }
 
-    // Every recipient must be an approved device of the caller (not this one) or of one of the
-    // people being added. Each of them needs at least one device, or nobody gets the Welcome.
-    let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
-        "SELECT id, account_id FROM devices WHERE id = ANY($1) AND status = 'approved'",
-    )
-    .bind(&b.recipients)
-    .fetch_all(&st.db)
-    .await?;
     let mut unique = b.recipients.clone();
     unique.sort();
     unique.dedup();
-    if rows.len() != unique.len() || unique.len() != b.recipients.len() {
+    if unique.len() != b.recipients.len() {
+        return Err(ApiError::BadRequest("unknown or repeated recipient device"));
+    }
+
+    let mut tx = st.db.begin().await?;
+    // Verify recipient devices are still approved inside the transaction (FOR SHARE) so a
+    // concurrent device revocation cannot slip past the check.
+    let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT id, account_id FROM devices WHERE id = ANY($1) AND status = 'approved' FOR SHARE",
+    )
+    .bind(&unique)
+    .fetch_all(&mut *tx)
+    .await?;
+    if rows.len() != unique.len() {
         return Err(ApiError::BadRequest("unknown or repeated recipient device"));
     }
     if rows
@@ -449,7 +482,6 @@ pub async fn create_conversation(
         ));
     }
 
-    let mut tx = st.db.begin().await?;
     let created =
         sqlx::query("INSERT INTO conversations (id, kind, creator_id) VALUES ($1, $2, $3)")
             .bind(b.id)
@@ -527,6 +559,7 @@ pub async fn create_conversation(
             }),
         );
     }
+    crate::push::spawn_invite(&st, b.id, me.account, others);
     Ok(StatusCode::CREATED)
 }
 
@@ -617,7 +650,8 @@ async fn set_member_state(
         .await?;
     tx.commit().await?;
 
-    // Tell the other side's devices.
+    // Invalidate first so we read the post-commit membership, then tell the other side's devices.
+    st.hub.invalidate(conversation);
     let members = load_members(st, conversation).await?;
     let others: Vec<Uuid> = members
         .iter()
@@ -627,7 +661,6 @@ async fn set_member_state(
     let msg: Arc<str> = json!({ "t": "member", "c": conversation, "u": name, "s": to })
         .to_string()
         .into();
-    st.hub.invalidate(conversation);
     st.hub.send_to(&others, &msg);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -697,18 +730,6 @@ pub async fn add_member(
         .fetch_optional(&st.db)
         .await?
         .ok_or(ApiError::NotFound("no such user"))?;
-    let approved: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM devices WHERE id = ANY($1) AND account_id = $2 AND status = 'approved'",
-    )
-    .bind(&recipients)
-    .bind(target)
-    .fetch_one(&st.db)
-    .await?;
-    if approved as usize != recipients.len() {
-        return Err(ApiError::BadRequest(
-            "recipients must be approved devices of the new member",
-        ));
-    }
 
     // Read before the change, to know who must hear about the commit.
     let members = load_members(&st, conv).await?;
@@ -719,14 +740,28 @@ pub async fn add_member(
         .collect();
 
     let mut tx = st.db.begin().await?;
-    // Serialize with other writers; the new sequence number is the commit's.
-    let seq: i64 = sqlx::query_scalar(
-        "UPDATE conversations SET last_seq = last_seq + 1 WHERE id = $1 AND kind = 'group' RETURNING last_seq",
+    // Serialize with other writers on this group.
+    let exists: Option<i64> = sqlx::query_scalar(
+        "SELECT last_seq FROM conversations WHERE id = $1 AND kind = 'group' FOR UPDATE",
     )
     .bind(conv)
     .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(ApiError::NotFound("no such group"))?;
+    .await?;
+    if exists.is_none() {
+        return Err(ApiError::NotFound("no such group"));
+    }
+    let approved_ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM devices WHERE id = ANY($1) AND account_id = $2 AND status = 'approved' FOR SHARE",
+    )
+    .bind(&recipients)
+    .bind(target)
+    .fetch_all(&mut *tx)
+    .await?;
+    if approved_ids.len() != recipients.len() {
+        return Err(ApiError::BadRequest(
+            "recipients must be approved devices of the new member",
+        ));
+    }
     let mine = account_state(&mut tx, conv, me.account).await?;
     if mine.as_deref() != Some("joined") {
         return Err(ApiError::Forbidden("not a member of this conversation"));
@@ -762,6 +797,12 @@ pub async fn add_member(
         return Err(ApiError::Forbidden(CANT_ADD));
     }
 
+    let seq: i64 = sqlx::query_scalar(
+        "UPDATE conversations SET last_seq = last_seq + 1 WHERE id = $1 RETURNING last_seq",
+    )
+    .bind(conv)
+    .fetch_one(&mut *tx)
+    .await?;
     sqlx::query("INSERT INTO messages (conversation_id, seq, kind, data) VALUES ($1, $2, 0, $3)")
         .bind(conv)
         .bind(seq)
@@ -826,6 +867,7 @@ pub async fn add_member(
         &existing,
         json!({ "t": "member", "c": conv, "u": name, "s": "invited" }),
     );
+    crate::push::spawn_invite(&st, conv, me.account, vec![target]);
     Ok(Json(json!({ "seq": seq })))
 }
 
@@ -900,7 +942,7 @@ pub async fn remove_member(
         return Err(ApiError::Conflict("conversation changed; sync and retry"));
     }
     let target_devices: Vec<Uuid> =
-        sqlx::query_scalar("SELECT id FROM devices WHERE account_id = $1")
+        sqlx::query_scalar("SELECT id FROM devices WHERE account_id = $1 AND status = 'approved'")
             .bind(target)
             .fetch_all(&mut *tx)
             .await?;
@@ -1077,15 +1119,18 @@ pub async fn decline(
 }
 
 /// Devices that are MLS members of a conversation, with their account's state, for accounts
-/// still part of it. Cached briefly because the typing relay asks for it several times a second.
+/// still part of it and not suspended. Cached briefly because the typing relay asks for it several
+/// times a second.
 pub async fn load_members(st: &AppState, conversation: Uuid) -> ApiResult<Arc<Vec<Member>>> {
-    if let Some(cached) = st.hub.cached_members(conversation) {
-        return Ok(cached);
-    }
+    let cache_gen = match st.hub.cached_members(conversation) {
+        Ok(cached) => return Ok(cached),
+        Err(cache_gen) => cache_gen,
+    };
     let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
         "SELECT dc.device_id, d.account_id, m.state
          FROM device_cursors dc
-         JOIN devices d ON d.id = dc.device_id
+         JOIN devices d ON d.id = dc.device_id AND d.status = 'approved'
+         JOIN accounts a ON a.id = d.account_id AND a.suspended_at IS NULL
          JOIN conversation_members m ON m.conversation_id = dc.conversation_id AND m.account_id = d.account_id
          WHERE dc.conversation_id = $1 AND m.state IN ('joined', 'invited')",
     )
@@ -1104,7 +1149,7 @@ pub async fn load_members(st: &AppState, conversation: Uuid) -> ApiResult<Arc<Ve
             },
         })
         .collect();
-    Ok(st.hub.cache_members(conversation, members))
+    Ok(st.hub.cache_members(conversation, cache_gen, members))
 }
 
 // ---------- messages ----------
@@ -1141,21 +1186,35 @@ pub async fn post_message(
         return Err(ApiError::TooManyRequests);
     }
 
-    let members = load_members(&st, id).await?;
-    let mine = members.iter().find(|m| m.device == me.device);
-    if !matches!(mine, Some(m) if m.state == MemberState::Joined) {
+    let mut tx = st.db.begin().await?;
+    // Taking the row lock here serializes writers, so sequence numbers are gapless and ordered.
+    let exists: Option<i64> =
+        sqlx::query_scalar("SELECT last_seq FROM conversations WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if exists.is_none() {
         return Err(ApiError::Forbidden("not a member of this conversation"));
     }
 
-    let mut tx = st.db.begin().await?;
-    // Taking the row lock here serializes writers, so sequence numbers are gapless and ordered.
-    let seq: i64 = sqlx::query_scalar(
-        "UPDATE conversations SET last_seq = last_seq + 1 WHERE id = $1 RETURNING last_seq",
+    // Re-verify caller's joined state, MLS device cursor, and approved device status inside the
+    // transaction so a 30 s member cache entry can never allow a TOCTOU write after leave/removal.
+    let caller_ok: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1
+             FROM conversation_members m
+             JOIN device_cursors dc ON dc.conversation_id = m.conversation_id AND dc.device_id = $3
+             JOIN devices d ON d.id = dc.device_id AND d.status = 'approved'
+             WHERE m.conversation_id = $1 AND m.account_id = $2 AND m.state = 'joined')",
     )
     .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(ApiError::NotFound("no such conversation"))?;
+    .bind(me.account)
+    .bind(me.device)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !caller_ok {
+        return Err(ApiError::Forbidden("not a member of this conversation"));
+    }
 
     let others: Vec<(String,)> = sqlx::query_as(
         "SELECT state FROM conversation_members WHERE conversation_id = $1 AND account_id <> $2",
@@ -1174,21 +1233,28 @@ pub async fn post_message(
             },
         ));
     }
-    // Until someone has joined, the sender may only send a few messages.
+    // Until someone has joined, the sender may only send a few messages (all kinds: commits
+    // and application messages alike cannot bypass the pre-accept cap).
     let someone_joined = others.iter().any(|(s,)| s == "joined");
-    if b.kind == 1 && !someone_joined && others.iter().any(|(s,)| s == "invited") {
-        let sent: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM messages WHERE conversation_id = $1 AND kind = 1",
-        )
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
+    if !someone_joined && others.iter().any(|(s,)| s == "invited") {
+        let sent: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM messages WHERE conversation_id = $1")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
         if sent >= MAX_MESSAGES_BEFORE_ACCEPT {
             return Err(ApiError::Forbidden(
                 "waiting for the other person to accept",
             ));
         }
     }
+
+    let seq: i64 = sqlx::query_scalar(
+        "UPDATE conversations SET last_seq = last_seq + 1 WHERE id = $1 RETURNING last_seq",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
 
     sqlx::query("INSERT INTO messages (conversation_id, seq, kind, data) VALUES ($1, $2, $3, $4)")
         .bind(id)
@@ -1202,6 +1268,7 @@ pub async fn post_message(
     // numbers included), and replayed own messages are recognised and skipped.
     tx.commit().await?;
 
+    let members = load_members(&st, id).await?;
     let msg: Arc<str> =
         json!({ "t": "msg", "c": id, "seq": seq, "k": b.kind, "d": B64.encode(&data) })
             .to_string()
@@ -1232,8 +1299,25 @@ pub async fn get_messages(
     Query(q): Query<MessagesQuery>,
 ) -> ApiResult<Json<Value>> {
     let me = caller(&st, &headers).await?;
-    let members = load_members(&st, id).await?;
-    if !members.iter().any(|m| m.device == me.device) {
+    let allowed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1
+             FROM device_cursors dc
+             JOIN devices d ON d.id = dc.device_id AND d.status = 'approved'
+             JOIN accounts a ON a.id = d.account_id AND a.suspended_at IS NULL
+             JOIN conversation_members m
+               ON m.conversation_id = dc.conversation_id AND m.account_id = d.account_id
+             WHERE dc.conversation_id = $1
+               AND dc.device_id = $2
+               AND d.account_id = $3
+               AND m.state IN ('joined', 'invited'))",
+    )
+    .bind(id)
+    .bind(me.device)
+    .bind(me.account)
+    .fetch_one(&st.db)
+    .await?;
+    if !allowed {
         return Err(ApiError::Forbidden("not a member of this conversation"));
     }
     let rows: Vec<(i64, i16, Vec<u8>)> = sqlx::query_as(
@@ -1276,6 +1360,7 @@ pub async fn ack_cursor(
     sqlx::query(
         "UPDATE device_cursors SET last_seq = GREATEST(last_seq, $3)
          WHERE device_id = $1 AND conversation_id = $2
+           AND EXISTS (SELECT 1 FROM devices WHERE id = $1 AND status = 'approved')
            AND $3 <= (SELECT last_seq FROM conversations WHERE id = $2)",
     )
     .bind(device)

@@ -9,21 +9,24 @@ pub mod config;
 pub mod devices;
 pub mod error;
 pub mod hub;
+pub mod legal;
 pub mod limiter;
 pub mod mail;
+pub mod moderation;
 pub mod previews;
 pub mod push;
 pub mod secrets;
 pub mod state;
 pub mod ws;
 
+use std::path::Path;
 use std::time::Duration;
 
-use std::path::Path;
-
 use axum::Router;
-use axum::extract::DefaultBodyLimit;
-use axum::http::{HeaderName, HeaderValue};
+use axum::extract::{DefaultBodyLimit, Request};
+use axum::http::{HeaderName, HeaderValue, header};
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use axum::routing::{get, post};
 
 pub use state::AppState;
@@ -33,8 +36,26 @@ pub async fn migrate(db: &sqlx::PgPool) -> Result<(), sqlx::migrate::MigrateErro
 }
 
 pub fn router(state: AppState) -> Router {
+    use tower_http::compression::CompressionLayer;
+
+    let legal_routes = Router::new()
+        .route("/privacy", get(legal::privacy))
+        .route("/terms", get(legal::terms))
+        .route("/support", get(legal::support))
+        .route("/delete-account", get(legal::delete_account))
+        .route("/child-safety", get(legal::child_safety))
+        .route(
+            "/.well-known/apple-app-site-association",
+            get(legal::apple_app_site_association),
+        )
+        .route("/.well-known/assetlinks.json", get(legal::assetlinks))
+        .layer(CompressionLayer::new());
+
+    let csp = web_csp_for_domain(&state.domain);
+
     // NOTE: no request-logging layer. Nothing about requests is logged.
-    Router::new()
+    let app = Router::new()
+        .merge(legal_routes)
         .route("/healthz", get(|| async { "ok" }))
         .route(
             "/api/v1/signup/request-code",
@@ -45,11 +66,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/signup/finish", post(auth::signup_finish))
         .route("/api/v1/login/start", post(auth::login_start))
         .route("/api/v1/login/finish", post(auth::login_finish))
+        .route("/api/v1/logout", post(auth::logout))
         .route("/api/v1/reset/request-code", post(auth::reset_request_code))
         .route("/api/v1/reset/verify-code", post(auth::reset_verify_code))
         .route("/api/v1/reset/start", post(auth::reset_start))
         .route("/api/v1/reset/finish", post(auth::reset_finish))
         .route("/api/v1/me", get(auth::me))
+        .route("/api/v1/reports", post(moderation::create_report))
         .route("/api/v1/devices", post(chat::create_device))
         .route("/api/v1/devices/attach", post(chat::attach_device))
         .route("/api/v1/devices", get(devices::list_devices))
@@ -156,9 +179,17 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/push/subscription",
             axum::routing::put(push::put_subscription).delete(push::delete_subscription),
         )
+        .route(
+            "/api/v1/push/voip",
+            axum::routing::put(push::put_voip).delete(push::delete_voip),
+        )
         .route("/api/v1/push/muted", axum::routing::put(push::put_muted))
         .route("/api/v1/calls/config", get(calls::config))
         .route("/api/v1/conversations/{id}/call", post(calls::start_call))
+        .route(
+            "/api/v1/conversations/{id}/call/cancel",
+            post(calls::cancel_call),
+        )
         .route(
             "/api/v1/conversations/{id}/call/active",
             get(calls::active_call),
@@ -170,7 +201,44 @@ pub fn router(state: AppState) -> Router {
         .route("/rtc/v1/validate", get(calls::rtc_v1_validate))
         .route("/ws", get(ws::ws_handler))
         .layer(DefaultBodyLimit::max(256 * 1024))
-        .with_state(state)
+        .layer(middleware::from_fn(api_no_store))
+        .with_state(state);
+    apply_security_headers(app, csp)
+}
+
+/// Set `Cache-Control: no-store` on `/api/*` responses unless the handler set an explicit header
+/// (for example `blobs::download` sets `private, no-store`).
+async fn api_no_store(req: Request, next: Next) -> Response {
+    let is_api = req.uri().path().starts_with("/api/");
+    let mut resp = next.run(req).await;
+    if is_api && !resp.headers().contains_key(header::CACHE_CONTROL) {
+        resp.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    resp
+}
+
+fn apply_security_headers(router: Router, csp: HeaderValue) -> Router {
+    use tower_http::set_header::SetResponseHeaderLayer;
+
+    let header = |name: &'static str, value: &'static str| {
+        SetResponseHeaderLayer::if_not_present(
+            HeaderName::from_static(name),
+            HeaderValue::from_static(value),
+        )
+    };
+    router
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::CONTENT_SECURITY_POLICY,
+            csp,
+        ))
+        .layer(header("x-content-type-options", "nosniff"))
+        .layer(header("referrer-policy", "no-referrer"))
+        .layer(header("x-frame-options", "DENY"))
+        .layer(header(
+            "permissions-policy",
+            "camera=(self), microphone=(self), display-capture=(self), geolocation=()",
+        ))
 }
 
 /// Periodically delete expired short-lived rows.
@@ -188,41 +256,101 @@ pub async fn sweep_forever(db: sqlx::PgPool) {
 }
 
 /// Content-Security-Policy for the web app. Everything is self-hosted (CanvasKit, fonts and the
-/// WASM core are bundled), so no third-party origin is ever contacted. Keep in sync with
-/// `deploy/home/caddy/Caddyfile`.
+/// WASM core are bundled), so no third-party origin is ever contacted. Includes `wss:` so Safari /
+/// WebKit accepts WebSocket upgrades when `serve_web` is used without an explicit domain. Keep in
+/// sync with `deploy/home/caddy/Caddyfile`.
 pub const WEB_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
-    style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; \
-    worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+    style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; \
+    connect-src 'self' wss:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; \
+    form-action 'self'";
 
-/// Serve the built web app (with security headers) for any path the API does not handle.
-pub fn serve_web(router: Router, dir: &Path) -> Router {
-    use tower_http::services::{ServeDir, ServeFile};
-    use tower_http::set_header::SetResponseHeaderLayer;
-
-    // The app files carry a modified date but no version in their names, so without a cache header
-    // a browser guesses how long it may reuse them (about a tenth of the file's age) and can keep
-    // showing an old build for days after an update. `no-cache` makes it ask on every load; the
-    // answer is a cheap 304 when nothing changed. Only the app files get this: the API sets its own.
-    let files = Router::new()
-        .fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))))
-        .layer(SetResponseHeaderLayer::if_not_present(
-            HeaderName::from_static("cache-control"),
-            HeaderValue::from_static("no-cache"),
-        ));
-    let header = |name: &'static str, value: &'static str| {
-        SetResponseHeaderLayer::if_not_present(
-            HeaderName::from_static(name),
-            HeaderValue::from_static(value),
-        )
+/// Build a domain-scoped Content-Security-Policy pinning WebSocket connections to `wss://{domain}`
+/// (plus loopback `ws://{domain}:*` / `wss://{domain}:*` in local development) so Safari/WebKit
+/// accepts WebSocket upgrades to `/ws` and `/rtc` without loosening `connect-src`.
+pub fn web_csp_for_domain(domain: &str) -> HeaderValue {
+    let clean = domain.trim();
+    let valid = !clean.is_empty()
+        && !clean
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, ';' | '\'' | '"' | '\\' | ','));
+    let connect_src = if !valid {
+        "connect-src 'self' wss:".to_string()
+    } else if clean == "localhost" || clean == "127.0.0.1" {
+        format!("connect-src 'self' wss://{clean}:* ws://{clean}:*")
+    } else {
+        format!("connect-src 'self' wss://{clean}")
     };
-    router
-        .fallback_service(files)
-        .layer(header("content-security-policy", WEB_CSP))
-        .layer(header("x-content-type-options", "nosniff"))
-        .layer(header("referrer-policy", "no-referrer"))
-        .layer(header("x-frame-options", "DENY"))
-        .layer(header(
-            "permissions-policy",
-            "camera=(self), microphone=(self), display-capture=(self), geolocation=()",
-        ))
+    let csp = format!(
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
+         style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; \
+         {connect_src}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; \
+         form-action 'self'"
+    );
+    HeaderValue::from_str(&csp).unwrap_or_else(|_| HeaderValue::from_static(WEB_CSP))
+}
+
+/// Smart `Cache-Control` for static web app files:
+/// - App entrypoints (`index.html`, `main.dart.js`, `flutter_bootstrap.js`, `yap_boot.js`,
+///   `yap_splash.js`, `sw.js`, `version.json`, `manifest.json`, `/yap_wasm/*`,
+///   `/e2ee.worker.dart.js`, SPA fallback routes) stay `no-cache` so updates land immediately.
+/// - Bundled fonts and CanvasKit assets (`/fonts/*`, `/canvaskit/*`, `/assets/fonts/*`) get
+///   `public, max-age=31536000, immutable` (unless a missing path fell back to `index.html`).
+async fn web_cache_control(req: Request, next: Next) -> Response {
+    let path = req.uri().path().to_owned();
+    let mut resp = next.run(req).await;
+    if !resp.headers().contains_key(header::CACHE_CONTROL) {
+        let is_html = resp
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.contains("text/html"));
+        let immutable = !is_html
+            && (path.starts_with("/fonts/")
+                || path.starts_with("/canvaskit/")
+                || path.starts_with("/assets/fonts/"));
+        let value = if immutable {
+            HeaderValue::from_static("public, max-age=31536000, immutable")
+        } else {
+            HeaderValue::from_static("no-cache")
+        };
+        resp.headers_mut().insert(header::CACHE_CONTROL, value);
+    }
+    resp
+}
+
+fn serve_web_with_csp(router: Router, dir: &Path, csp: HeaderValue) -> Router {
+    use tower_http::compression::CompressionLayer;
+    use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
+    use tower_http::services::{ServeDir, ServeFile};
+
+    let serve_files = ServeDir::new(dir)
+        .precompressed_br()
+        .precompressed_gzip()
+        .fallback(
+            ServeFile::new(dir.join("index.html"))
+                .precompressed_br()
+                .precompressed_gzip(),
+        );
+    let compress = CompressionLayer::new().compress_when(
+        DefaultPredicate::new().and(NotForContentType::new("application/octet-stream")),
+    );
+    // Apply compression ONLY to static web assets (never to authenticated `/api/*` responses,
+    // preventing BREACH compression side-channels on API JSON).
+    let files = Router::new()
+        .fallback_service(serve_files)
+        .layer(middleware::from_fn(web_cache_control))
+        .layer(compress);
+    apply_security_headers(router.fallback_service(files), csp)
+}
+
+/// Serve the built web app (with compression, smart caching, and security headers) for any path
+/// the API and legal routes do not handle.
+pub fn serve_web(router: Router, dir: &Path) -> Router {
+    serve_web_with_csp(router, dir, HeaderValue::from_static(WEB_CSP))
+}
+
+/// Like `serve_web`, pinning `connect-src` in the Content-Security-Policy to `wss://{domain}`
+/// (plus loopback `ws:` in local development).
+pub fn serve_web_for_domain(router: Router, dir: &Path, domain: &str) -> Router {
+    serve_web_with_csp(router, dir, web_csp_for_domain(domain))
 }

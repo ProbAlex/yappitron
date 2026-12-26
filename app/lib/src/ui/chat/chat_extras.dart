@@ -52,23 +52,28 @@ class _SearchSheetState extends State<_SearchSheet> {
         Padding(padding: const EdgeInsets.symmetric(horizontal: YapSpace.lg, vertical: YapSpace.sm), child: TextField(
           autofocus: true,
           decoration: const InputDecoration(labelText: ChatStrings.searchInChat, prefixIcon: Icon(Icons.search)),
-          onChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
+          onChanged: (value) => setState(() => _query = value.trim()),
         )),
-        Expanded(child: ListenableBuilder(listenable: widget.app, builder: (context, _) {
-          final results = _query.isEmpty ? <ChatMessage>[] : _availableMessages(widget.app, widget.conversation).reversed.where((m) =>
-            m.text.toLowerCase().contains(_query) || m.sender.toLowerCase().contains(_query) || m.attachments.any((a) => a.name.toLowerCase().contains(_query))).toList();
+        Expanded(child: ListenableBuilder(listenable: widget.app.messagesChanges(widget.conversation.id), builder: (context, _) {
+          final pattern = _query.isEmpty ? null : RegExp(RegExp.escape(_query), caseSensitive: false);
+          final lowerQuery = _query.toLowerCase();
+          bool matches(String s) => pattern!.hasMatch(s) || s.toLowerCase().contains(lowerQuery);
+          final results = pattern == null
+              ? <ChatMessage>[]
+              : _availableMessages(widget.app, widget.conversation).reversed.where((m) =>
+                  matches(m.text) || matches(m.sender) || m.attachments.any((a) => matches(a.name))).toList();
           if (results.isEmpty) return YapEmptyState(icon: Icons.search, title: _query.isEmpty ? ChatStrings.searchPrompt : ChatStrings.searchEmpty, message: ChatStrings.searchLocal);
           return ListView.builder(itemCount: results.length, itemBuilder: (context, index) {
             final message = results[index];
             final text = message.text.isEmpty ? message.attachments.map((a) => a.name).join(', ') : message.text;
-            final start = text.toLowerCase().indexOf(_query);
+            final match = pattern?.firstMatch(text);
             return ListTile(
               leading: YapAvatar(name: message.sender, size: YapAvatar.small),
               title: Text.rich(TextSpan(children: [
-                if (start < 0) TextSpan(text: text) else ...[
-                  TextSpan(text: text.substring(0, start)),
-                  TextSpan(text: text.substring(start, start + _query.length), style: TextStyle(color: context.yap.onAccentSoft, backgroundColor: context.yap.accentSoft, fontWeight: FontWeight.w600)),
-                  TextSpan(text: text.substring(start + _query.length)),
+                if (match == null) TextSpan(text: text) else ...[
+                  TextSpan(text: text.substring(0, match.start)),
+                  TextSpan(text: text.substring(match.start, match.end), style: TextStyle(color: context.yap.onAccentSoft, backgroundColor: context.yap.accentSoft, fontWeight: FontWeight.w600)),
+                  TextSpan(text: text.substring(match.end)),
                 ],
               ]), maxLines: 3, overflow: TextOverflow.ellipsis),
               subtitle: Text('${message.sender} · ${shortTime(message.time)}', style: theme.textTheme.labelSmall),
@@ -130,7 +135,7 @@ class _GallerySheetState extends State<_GallerySheet> {
           for (final filter in _GalleryFilter.values)
             ChoiceChip(label: Text(_label(filter)), selected: _filter == filter, onSelected: (_) => setState(() => _filter = filter)),
         ])),
-        Expanded(child: ListenableBuilder(listenable: app, builder: (context, _) {
+        Expanded(child: ListenableBuilder(listenable: app.messagesChanges(conversation.id), builder: (context, _) {
           final items = [for (final m in _availableMessages(app, conversation).reversed) for (final a in m.attachments) if (_filter == _GalleryFilter.all || _kind(a) == _filter) (message: m, attachment: a)];
           if (items.isEmpty) return const YapEmptyState(icon: Icons.photo_library_outlined, title: ChatStrings.sharedMediaEmpty, message: ChatStrings.sharedMediaHelp);
           return GridView.builder(
@@ -150,8 +155,24 @@ class _GallerySheetState extends State<_GallerySheet> {
                   saveAttachment(context, app, a);
                 }
               }
-              if (kind == _GalleryFilter.photos) return LayoutBuilder(builder: (context, size) => ImageTile(host: host, attachment: a, size: Size(size.maxWidth, size.maxHeight), fit: BoxFit.cover, onTap: open));
-              return Material(color: context.yap.surfaceRaised, borderRadius: BorderRadius.circular(YapRadius.md), child: InkWell(
+              if (kind == _GalleryFilter.photos) {
+                return LayoutBuilder(
+                  key: ValueKey(a.id),
+                  builder: (context, size) => ImageTile(
+                    key: ValueKey(a.id),
+                    host: host,
+                    attachment: a,
+                    size: Size(size.maxWidth, size.maxHeight),
+                    fit: BoxFit.cover,
+                    onTap: open,
+                  ),
+                );
+              }
+              return Material(
+                key: ValueKey(a.id),
+                color: context.yap.surfaceRaised,
+                borderRadius: BorderRadius.circular(YapRadius.md),
+                child: InkWell(
                 borderRadius: BorderRadius.circular(YapRadius.md),
                 onTap: open,
                 child: Padding(padding: const EdgeInsets.all(YapSpace.sm), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [

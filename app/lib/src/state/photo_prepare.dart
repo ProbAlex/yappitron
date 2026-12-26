@@ -50,9 +50,11 @@ Future<OutgoingFile> preparePhoto(
           encoderMissing: false,
         );
       }
+      final outMime = out.mime ?? (plan.png ? 'image/png' : 'image/jpeg');
+      final outPng = outMime == 'image/png';
       return OutgoingFile(
-        name: convertedName(f.name, png: plan.png),
-        mime: plan.png ? 'image/png' : 'image/jpeg',
+        name: convertedName(f.name, png: outPng),
+        mime: outMime,
         bytes: out.bytes,
         width: out.width,
         height: out.height,

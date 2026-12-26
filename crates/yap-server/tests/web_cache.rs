@@ -77,3 +77,79 @@ async fn other_routes_keep_their_own_cache_headers() {
     assert!(res.headers().contains_key(header::CONTENT_SECURITY_POLICY));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[tokio::test]
+async fn immutable_assets_and_compression_work_without_breaking_entrypoints() {
+    use http_body_util::BodyExt;
+
+    let dir = app_dir();
+    std::fs::create_dir_all(dir.join("fonts")).unwrap();
+    std::fs::create_dir_all(dir.join("canvaskit")).unwrap();
+    std::fs::create_dir_all(dir.join("assets/fonts")).unwrap();
+    std::fs::create_dir_all(dir.join("yap_wasm")).unwrap();
+
+    let big_js = "console.log('yappitron');\n".repeat(40);
+    std::fs::write(dir.join("main.dart.js"), &big_js).unwrap();
+    std::fs::write(dir.join("sw.js"), "// service worker\n".repeat(20)).unwrap();
+    std::fs::write(dir.join("e2ee.worker.dart.js"), "// worker\n".repeat(20)).unwrap();
+    std::fs::write(dir.join("yap_wasm/yap_wasm.wasm"), vec![0u8; 512]).unwrap();
+    std::fs::write(dir.join("fonts/Figtree.woff2"), vec![1u8; 256]).unwrap();
+    std::fs::write(dir.join("canvaskit/canvaskit.js"), &big_js).unwrap();
+    std::fs::write(dir.join("assets/fonts/Icons.otf"), vec![2u8; 256]).unwrap();
+
+    let app = serve_web(Router::new(), &dir);
+
+    for path in [
+        "/fonts/Figtree.woff2",
+        "/canvaskit/canvaskit.js",
+        "/assets/fonts/Icons.otf",
+    ] {
+        let res = get(&app, path, None).await;
+        assert_eq!(res.status(), StatusCode::OK, "{path}");
+        assert_eq!(
+            res.headers()[header::CACHE_CONTROL],
+            "public, max-age=31536000, immutable",
+            "{path}"
+        );
+    }
+
+    // Entrypoints and missing paths under /fonts/ (falling back to index.html) stay no-cache.
+    for path in [
+        "/main.dart.js",
+        "/sw.js",
+        "/e2ee.worker.dart.js",
+        "/yap_wasm/yap_wasm.wasm",
+        "/fonts/missing.woff2",
+    ] {
+        let res = get(&app, path, None).await;
+        assert_eq!(res.status(), StatusCode::OK, "{path}");
+        assert_eq!(res.headers()[header::CACHE_CONTROL], "no-cache", "{path}");
+    }
+
+    // On-the-fly compression works for gzip, br, and zstd without precompressed siblings.
+    for encoding in ["gzip", "br", "zstd"] {
+        let res = get(
+            &app,
+            "/main.dart.js",
+            Some(("accept-encoding", encoding.into())),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK, "{encoding}");
+        assert_eq!(
+            res.headers()
+                .get(header::CONTENT_ENCODING)
+                .and_then(|v| v.to_str().ok()),
+            Some(encoding),
+            "expected {encoding} content-encoding"
+        );
+        let compressed = res.into_body().collect().await.unwrap().to_bytes();
+        assert!(
+            compressed.len() < big_js.len(),
+            "{encoding} compressed size {} should be smaller than {}",
+            compressed.len(),
+            big_js.len()
+        );
+    }
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

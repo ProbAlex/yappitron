@@ -226,8 +226,11 @@ abstract interface class PhotoEncoder {
 }
 
 class EncodedPhoto {
-  const EncodedPhoto({required this.bytes, required this.width, required this.height});
+  const EncodedPhoto({required this.bytes, required this.width, required this.height, this.mime});
   final Uint8List bytes;
   final int width;
   final int height;
+
+  /// Actual output MIME type when decided by the encoder (e.g. native alpha detection).
+  final String? mime;
 }

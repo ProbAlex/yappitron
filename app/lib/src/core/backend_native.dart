@@ -38,6 +38,9 @@ class NativeBackend implements CoreBackend {
       malloc.free(outLen);
     }
   }
+
+  @override
+  Future<Uint8List> callAsync(Uint8List request) async => call(request);
 }
 
 DynamicLibrary _openLibrary() {

@@ -23,12 +23,7 @@ class YapNewMessageActions implements NewMessageActions {
       app.lookupUser(name, forGroup: forGroup);
 
   @override
-  String? existingDirectId(String peer) {
-    for (final c in app.chatList) {
-      if (!c.isGroup && c.peer == peer) return c.id;
-    }
-    return null;
-  }
+  String? existingDirectId(String peer) => app.findExistingDirectId(peer);
 
   @override
   Future<String> startDirect(String peer) => app.startConversation(peer);

@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,10 +10,12 @@ import 'auth_layout.dart';
 import 'chat_screen.dart';
 import 'home/chat_list.dart';
 import 'home/compose.dart';
-import 'settings/profile_link.dart';
 import 'link_screen.dart';
+import 'settings/profile_link.dart';
+import 'shell_nav.dart';
 import 'strings/home.dart';
 import 'theme/theme.dart';
+import 'web_url.dart';
 
 /// The home screen: the chat list. On phones it is one screen and a chat opens over it. From 840 dp
 /// it is two panes: the list (360 dp) and the open chat.
@@ -26,22 +31,89 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _selected;
   bool _recoveryDialogOpen = false;
   String? _invite;
+  late Listenable _listenable;
+  StreamSubscription<Uri>? _linkSub;
 
   YapApp get app => widget.app;
 
   @override
   void initState() {
     super.initState();
+    _listenable = Listenable.merge([app.chatListChanges, app.rootChanges]);
+    registerWideChatOpener(app, _openInWideShell);
     _invite = kIsWeb ? inviteUsername(Uri.base) : null;
+    if (!kIsWeb) _initNativeLinks();
+  }
+
+  @override
+  void didUpdateWidget(HomeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app) {
+      unregisterWideChatOpener(oldWidget.app, _openInWideShell);
+      registerWideChatOpener(widget.app, _openInWideShell);
+      _listenable = Listenable.merge([
+        widget.app.chatListChanges,
+        widget.app.rootChanges,
+      ]);
+    }
+  }
+
+  @override
+  void dispose() {
+    unregisterWideChatOpener(app, _openInWideShell);
+    _linkSub?.cancel();
+    super.dispose();
+  }
+
+  void _initNativeLinks() {
+    try {
+      final links = AppLinks();
+      unawaited(
+        links.getInitialLink().then((uri) {
+          if (uri != null) _handleIncomingUri(uri);
+        }).catchError((Object _) {}),
+      );
+      _linkSub = links.uriLinkStream.listen(
+        _handleIncomingUri,
+        onError: (Object _) {},
+      );
+    } catch (_) {
+      // Platform channel unavailable (for example in widget tests).
+    }
+  }
+
+  void _handleIncomingUri(Uri uri) {
+    final who = inviteUsername(uri);
+    if (who == null || !mounted) return;
+    if (app.recoveryKeyToShow != null) {
+      setState(() => _invite = who);
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      startNewMessage(
+        context,
+        app,
+        initialUsername: who,
+        onOpened: (c) => _open(c, _isWide(context)),
+      );
+    });
   }
 
   bool _isWide(BuildContext context) =>
       ScreenClass.of(context) == ScreenClass.expanded;
 
+  bool _openInWideShell(String id) {
+    if (!mounted || !_isWide(context)) return false;
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    setState(() => _selected = id);
+    return true;
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: app,
+      listenable: _listenable,
       builder: (context, _) {
         // The recovery key is shown exactly once, right after it is created.
         final key = app.recoveryKeyToShow;
@@ -55,8 +127,16 @@ class _HomeScreenState extends State<HomeScreen> {
         final invite = _invite;
         if (key == null && invite != null) {
           _invite = null;
+          if (kIsWeb) clearWebInvitePath();
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) startNewMessage(context, app, initialUsername: invite, onOpened: (c) => _open(c, _isWide(context)));
+            if (mounted) {
+              startNewMessage(
+                context,
+                app,
+                initialUsername: invite,
+                onOpened: (c) => _open(c, _isWide(context)),
+              );
+            }
           });
         }
         final wide = _isWide(context);
@@ -146,6 +226,5 @@ class _SelectChatPane extends StatelessWidget {
 
 /// Whether this build runs on a touch-first platform (used for composer behaviour).
 bool get isTouchPlatform =>
-    !kIsWeb &&
-    (defaultTargetPlatform == TargetPlatform.android ||
-        defaultTargetPlatform == TargetPlatform.iOS);
+    defaultTargetPlatform == TargetPlatform.android ||
+    defaultTargetPlatform == TargetPlatform.iOS;

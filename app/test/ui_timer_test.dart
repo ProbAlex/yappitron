@@ -22,6 +22,9 @@ import 'ui_test_harness.dart';
 class _NoCore implements CoreBackend {
   @override
   Uint8List call(Uint8List request) => throw StateError('no core in this test');
+
+  @override
+  Future<Uint8List> callAsync(Uint8List request) async => call(request);
 }
 
 YapApp _app() => YapApp(core: YapCore(_NoCore()), store: MemoryStore(), serverUrl: 'http://127.0.0.1:1');

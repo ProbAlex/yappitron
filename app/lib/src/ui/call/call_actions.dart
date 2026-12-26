@@ -54,9 +54,23 @@ Future<void> joinRingingCallFromUi(
   final ring = c.incomingCall;
   if (ring == null) return;
   final messenger = ScaffoldMessenger.maybeOf(context);
-  app.dismissIncomingCall(c);
+  final nativeUuid = ring.nativeUuid;
+  if (nativeUuid != null) {
+    // Clear the in-app banner locally without dismissing the native CallKit/Telecom call;
+    // joinCall notifies native via reportIncomingCallAnswered to transition it cleanly to active.
+    app.dismissIncomingCall(c, fromNative: true);
+  } else {
+    app.dismissIncomingCall(c);
+  }
   try {
-    await app.joinCall(c, ring.callId, video: video);
+    await app.joinCall(
+      c,
+      ring.callId,
+      video: video,
+      nativeUuid: nativeUuid,
+      answeredNativeIncoming: nativeUuid != null,
+      nativeCaller: ring.from,
+    );
     app.setCallScreenOpen(true);
   } on ApiException catch (e) {
     messenger?.showSnackBar(SnackBar(content: Text(e.message)));

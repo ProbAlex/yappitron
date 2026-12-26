@@ -13,10 +13,12 @@ extension YapAppTyping on YapApp {
       // The sender is authenticated by the frame's signature, not claimed by it.
       final who = o.sender.split('/').first;
       if (who == username) return; // another device of mine
-      // Frames can arrive out of order; a sender restart resets the counter, hence the slack.
-      final last = c.typingSeqIn[who] ?? -1;
+      // Key incoming typing sequences by full `username/device-id` so multiple devices of the
+      // same peer never drop each other's frames.
+      final deviceKey = o.sender;
+      final last = c.typingSeqIn[deviceKey] ?? -1;
       if (o.seq <= last && last - o.seq < 1000) return;
-      c.typingSeqIn[who] = o.seq;
+      c.typingSeqIn[deviceKey] = o.seq;
       final key = '$convId/$who';
       _draftExpiry[key]?.cancel();
       final indicator = o.mode == typingModeIndicator;
@@ -25,11 +27,15 @@ extension YapAppTyping on YapApp {
       } else {
         c.typers[who] = LiveDraft(sender: who, text: o.text, indicator: indicator, seq: o.seq);
         _draftExpiry[key] = Timer(_typingExpiry, () {
+          _draftExpiry.remove(key);
           c.typers.remove(who);
-          notifyListeners();
+          // Clear this sender's typing sequence counters on idle expiry so restarting/reloading
+          // an app (which resets outgoing seq to 0) never drops the next 51 typing bursts.
+          c.typingSeqIn.removeWhere((k, _) => k == deviceKey || k == who || k.startsWith('$who/'));
+          _notifyTypingOnly({convId});
         });
       }
-      _notifyTypingChanged();
+      _notifyTypingChanged(convId);
     } on CoreException {
       // A frame from another epoch, a forged sender, or garbage: drop it.
     }
@@ -40,14 +46,18 @@ extension YapAppTyping on YapApp {
   void debugHandleTyping(String convId, String frameB64) => _handleTyping(convId, frameB64);
 
   /// Tells the UI about incoming typing at most once per [_typingNotifyGap], with a trailing
-  /// notification so the final preview text is never dropped.
-  void _notifyTypingChanged() {
+  /// notification so the final preview text is never dropped. Uses scoped typing-only updates so
+  /// message lists, call overlays, lock gates and the chat list do not rebuild on every keystroke.
+  void _notifyTypingChanged(String convId) {
     if (_disposed) return;
+    _typingDirtyConvs.add(convId);
     if (_typingNotifyTimer != null) {
       _typingNotifyPending = true;
       return;
     }
-    notifyListeners();
+    final dirty = Set<String>.of(_typingDirtyConvs);
+    _typingDirtyConvs.clear();
+    _notifyTypingOnly(dirty);
     _typingNotifyTimer = Timer(_typingNotifyGap, _typingGapElapsed);
   }
 
@@ -55,7 +65,11 @@ extension YapAppTyping on YapApp {
     _typingNotifyTimer = null;
     if (_disposed || !_typingNotifyPending) return;
     _typingNotifyPending = false;
-    _notifyTypingChanged();
+    final dirty = Set<String>.of(_typingDirtyConvs);
+    _typingDirtyConvs.clear();
+    if (dirty.isEmpty) return;
+    _notifyTypingOnly(dirty);
+    _typingNotifyTimer = Timer(_typingNotifyGap, _typingGapElapsed);
   }
 
   /// What this device sends while typing in [c]: the chat's own choice, else the global one.
@@ -110,9 +124,10 @@ extension YapAppTyping on YapApp {
   /// Choose what this chat shares while I type; null follows the global setting.
   Future<void> setTypingMode(Conversation c, TypingMode? mode) async {
     c.chat.typingMode = mode;
+    c.touch();
     if (mode == TypingMode.off) clearDraft(c);
     await _saveConvs();
-    notifyListeners();
+    _notifyStateChange(mlsChanged: false);
   }
 
   /// The old on/off switch: off now means "indicator only" (people still see that I am typing).

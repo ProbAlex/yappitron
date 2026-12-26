@@ -10,17 +10,34 @@ import 'settings_group.dart';
 import 'profile_link.dart';
 import 'settings_widgets.dart';
 
-class AccountSection extends StatelessWidget {
+class AccountSection extends StatefulWidget {
   const AccountSection({super.key, required this.app, this.largeTitle});
   final YapApp app;
   final String? largeTitle;
 
   @override
+  State<AccountSection> createState() => _AccountSectionState();
+}
+
+class _AccountSectionState extends State<AccountSection> {
+  late Listenable _listenable = _merge(widget.app);
+
+  static Listenable _merge(YapApp app) =>
+      Listenable.merge([app.rootChanges, app.chatListChanges]);
+
+  @override
+  void didUpdateWidget(AccountSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app) _listenable = _merge(widget.app);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final app = widget.app;
     return ListenableBuilder(
-      listenable: app,
+      listenable: _listenable,
       builder: (context, _) {
-        return SettingsList(largeTitle: largeTitle, children: [
+        return SettingsList(largeTitle: widget.largeTitle, children: [
           SettingsGroup(
             children: [
               SettingsRow(
@@ -103,11 +120,20 @@ class _DeleteAccountSheetState extends State<_DeleteAccountSheet> {
       if (widget.rootContext.mounted) Navigator.of(widget.rootContext).popUntil((r) => r.isFirst);
     } on ApiException catch (e) {
       if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = e.message;
-        });
+        setState(
+          () => _error = e.message.trim().isEmpty
+              ? 'Something went wrong. Check your connection and try again.'
+              : e.message,
+        );
       }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _error = 'Something went wrong. Check your connection and try again.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -115,50 +141,53 @@ class _DeleteAccountSheetState extends State<_DeleteAccountSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final bottom = MediaQuery.viewInsetsOf(context).bottom;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(YapSpace.lg, YapSpace.lg, YapSpace.lg, bottom + YapSpace.lg),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(SettingsStrings.deleteSheetTitle, style: theme.textTheme.titleLarge),
-            const SizedBox(height: YapSpace.md),
-            const Text(SettingsStrings.deleteWhat),
-            const SizedBox(height: YapSpace.sm),
-            const Text(SettingsStrings.deleteWhatChats),
-            const SizedBox(height: YapSpace.sm),
-            const Text(SettingsStrings.deleteWhatOthers),
-            const SizedBox(height: YapSpace.sm),
-            const Text(SettingsStrings.deleteWhatHere),
-            const SizedBox(height: YapSpace.sm),
-            Text(SettingsStrings.deleteWhatNever, style: TextStyle(color: context.yap.danger, fontWeight: FontWeight.w600)),
-            const SizedBox(height: YapSpace.lg),
-            TextField(
-              controller: _typed,
-              autocorrect: false,
-              enabled: !_busy,
-              decoration: InputDecoration(
-                labelText: SettingsStrings.deleteTypeLabel,
-                hintText: widget.app.username,
-              ),
-            ),
-            if (_error != null) ...[
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(YapSpace.lg, YapSpace.lg, YapSpace.lg, bottom + YapSpace.lg),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(SettingsStrings.deleteSheetTitle, style: theme.textTheme.titleLarge),
+              const SizedBox(height: YapSpace.md),
+              const Text(SettingsStrings.deleteWhat),
               const SizedBox(height: YapSpace.sm),
-              Text(_error!, style: TextStyle(color: context.yap.danger)),
+              const Text(SettingsStrings.deleteWhatChats),
+              const SizedBox(height: YapSpace.sm),
+              const Text(SettingsStrings.deleteWhatOthers),
+              const SizedBox(height: YapSpace.sm),
+              const Text(SettingsStrings.deleteWhatHere),
+              const SizedBox(height: YapSpace.sm),
+              Text(SettingsStrings.deleteWhatNever, style: TextStyle(color: context.yap.danger, fontWeight: FontWeight.w600)),
+              const SizedBox(height: YapSpace.lg),
+              TextField(
+                controller: _typed,
+                autocorrect: false,
+                enabled: !_busy,
+                decoration: InputDecoration(
+                  labelText: SettingsStrings.deleteTypeLabel,
+                  hintText: widget.app.username,
+                ),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: YapSpace.sm),
+                Text(_error!, style: TextStyle(color: context.yap.danger)),
+              ],
+              const SizedBox(height: YapSpace.lg),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: context.yap.danger, foregroundColor: context.yap.onDanger),
+                onPressed: _matches && !_busy ? _delete : null,
+                child: const Text(SettingsStrings.deleteConfirm),
+              ),
+              const SizedBox(height: YapSpace.sm),
+              TextButton(
+                onPressed: _busy ? null : () => Navigator.pop(context),
+                child: const Text(SettingsStrings.cancel),
+              ),
             ],
-            const SizedBox(height: YapSpace.lg),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: context.yap.danger, foregroundColor: context.yap.onDanger),
-              onPressed: _matches && !_busy ? _delete : null,
-              child: const Text(SettingsStrings.deleteConfirm),
-            ),
-            const SizedBox(height: YapSpace.sm),
-            TextButton(
-              onPressed: _busy ? null : () => Navigator.pop(context),
-              child: const Text(SettingsStrings.cancel),
-            ),
-          ],
+          ),
         ),
       ),
     );

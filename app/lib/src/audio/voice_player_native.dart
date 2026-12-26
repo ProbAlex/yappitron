@@ -68,7 +68,9 @@ class NativeVoicePlayer implements VoicePlayer {
     }
     _set(PlayerState.loading);
     try {
-      await _player.setSourceBytes(Uint8List.fromList(bytes), mimeType: mime);
+      await _player.setReleaseMode(ap.ReleaseMode.stop);
+      final data = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
+      await _player.setSourceBytes(data, mimeType: mime);
       _set(PlayerState.ready);
     } catch (_) {
       _set(PlayerState.error);
@@ -79,6 +81,9 @@ class NativeVoicePlayer implements VoicePlayer {
   Future<void> play() async {
     if (_state == PlayerState.unsupported) return;
     try {
+      if (_state == PlayerState.ended) {
+        await _player.seek(Duration.zero);
+      }
       await _player.resume();
     } catch (_) {
       _set(PlayerState.error);

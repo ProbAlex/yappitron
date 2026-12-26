@@ -36,6 +36,7 @@ class _FileCardState extends State<FileCard> {
   bool _downloaded = false;
   bool _busy = false;
   bool _disposed = false;
+  int _loadGen = 0;
 
   bool get _needsTap => !_autoLoads && !_downloaded;
 
@@ -44,6 +45,17 @@ class _FileCardState extends State<FileCard> {
     super.initState();
     _busy = _autoLoads;
     if (_autoLoads) _download();
+  }
+
+  @override
+  void didUpdateWidget(FileCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.attachment.id != widget.attachment.id) {
+      _loadGen++;
+      _downloaded = false;
+      _busy = _autoLoads;
+      if (_autoLoads) _download();
+    }
   }
 
   @override
@@ -61,13 +73,15 @@ class _FileCardState extends State<FileCard> {
 
   /// Downloads the file. [_busy] is already set by the caller (see initState and [_tapDownload]).
   Future<void> _download() async {
+    final gen = ++_loadGen;
+    final attachment = widget.attachment;
     try {
-      await widget.host.load(widget.attachment);
-      if (!_disposed) setState(() => _downloaded = true);
+      await widget.host.load(attachment);
+      if (!_disposed && gen == _loadGen) setState(() => _downloaded = true);
     } catch (_) {
       // Left as it is: a tap tries again.
     } finally {
-      if (!_disposed) setState(() => _busy = false);
+      if (!_disposed && gen == _loadGen) setState(() => _busy = false);
     }
   }
 
@@ -123,8 +137,13 @@ class _FileCardState extends State<FileCard> {
                           maxLines: 1,
                           textDirection: Directionality.of(context),
                           textScaler: scaler,
-                        )..layout();
-                        return tp.width <= constraints.maxWidth;
+                        );
+                        try {
+                          tp.layout();
+                          return tp.width <= constraints.maxWidth;
+                        } finally {
+                          tp.dispose();
+                        }
                       });
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,

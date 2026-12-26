@@ -74,6 +74,43 @@ fn store(st: &AppState) -> ApiResult<&BlobStore> {
     ))
 }
 
+/// Removes a temporary or uncommitted blob file automatically if the upload fails or the
+/// request future is dropped mid-stream (client abort).
+struct TempFileGuard {
+    path: Option<PathBuf>,
+}
+
+impl TempFileGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path: Some(path) }
+    }
+
+    fn disarm(&mut self) {
+        self.path = None;
+    }
+
+    /// Asynchronously unlink the guarded file and disarm the guard on explicit error paths.
+    async fn remove_now(&mut self) {
+        if let Some(path) = self.path.take() {
+            let _ = tokio::fs::remove_file(&path).await;
+        }
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.path.take() {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn_blocking(move || {
+                    let _ = std::fs::remove_file(&path);
+                });
+            } else {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+}
+
 async fn member_state(st: &AppState, conv: Uuid, account: Uuid) -> ApiResult<Option<String>> {
     Ok(sqlx::query_scalar(
         "SELECT state FROM conversation_members WHERE conversation_id = $1 AND account_id = $2",
@@ -84,32 +121,27 @@ async fn member_state(st: &AppState, conv: Uuid, account: Uuid) -> ApiResult<Opt
     .await?)
 }
 
-/// `PUT /api/v1/conversations/{id}/blobs`: the body is the encrypted file. Returns its id.
-pub async fn upload(
-    State(st): State<AppState>,
-    headers: HeaderMap,
-    Path(conv): Path<Uuid>,
-    body: Body,
-) -> ApiResult<Json<Value>> {
-    let me = chat::caller(&st, &headers).await?;
-    let store = store(&st)?;
-    if !st.limiter.allow(
-        &format!("blob:{}", me.account),
-        120,
-        Duration::from_secs(600),
-    ) {
-        return Err(ApiError::TooManyRequests);
-    }
-    match member_state(&st, conv, me.account).await?.as_deref() {
-        Some("joined") => {}
-        _ => return Err(ApiError::Forbidden("not a member of this conversation")),
+async fn check_upload_eligibility(
+    conn: &mut sqlx::PgConnection,
+    conv: Uuid,
+    account: Uuid,
+) -> ApiResult<()> {
+    let mine: Option<String> = sqlx::query_scalar(
+        "SELECT state FROM conversation_members WHERE conversation_id = $1 AND account_id = $2",
+    )
+    .bind(conv)
+    .bind(account)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if mine.as_deref() != Some("joined") {
+        return Err(ApiError::Forbidden("not a member of this conversation"));
     }
     let others: Vec<(String,)> = sqlx::query_as(
         "SELECT state FROM conversation_members WHERE conversation_id = $1 AND account_id <> $2",
     )
     .bind(conv)
-    .bind(me.account)
-    .fetch_all(&st.db)
+    .bind(account)
+    .fetch_all(&mut *conn)
     .await?;
     if !others.is_empty()
         && others
@@ -130,14 +162,39 @@ pub async fn upload(
             "SELECT count(*) FROM blobs WHERE conversation_id = $1 AND account_id = $2",
         )
         .bind(conv)
-        .bind(me.account)
-        .fetch_one(&st.db)
+        .bind(account)
+        .fetch_one(&mut *conn)
         .await?;
         if sent >= MAX_BLOBS_BEFORE_ACCEPT {
             return Err(ApiError::Forbidden(
                 "waiting for the other person to accept",
             ));
         }
+    }
+    Ok(())
+}
+
+/// `PUT /api/v1/conversations/{id}/blobs`: the body is the encrypted file. Returns its id.
+pub async fn upload(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(conv): Path<Uuid>,
+    body: Body,
+) -> ApiResult<Json<Value>> {
+    let me = chat::caller(&st, &headers).await?;
+    let store = store(&st)?;
+    if !st.limiter.allow(
+        &format!("blob:{}", me.account),
+        120,
+        Duration::from_secs(600),
+    ) {
+        return Err(ApiError::TooManyRequests);
+    }
+
+    // Fast pre-checks before streaming the body to disk.
+    {
+        let mut conn = st.db.acquire().await?;
+        check_upload_eligibility(&mut conn, conv, me.account).await?;
     }
 
     let declared: Option<u64> = headers
@@ -154,12 +211,15 @@ pub async fn upload(
     .fetch_one(&st.db)
     .await?;
     let used = used.max(0) as u64;
-    if used + declared.unwrap_or(0) > store.account_quota {
+    if used.saturating_add(declared.unwrap_or(0)) > store.account_quota {
         return Err(ApiError::TooLarge("storage quota reached"));
     }
 
     let id = Uuid::new_v4();
     let tmp = store.tmp_path(id);
+    // Declared BEFORE `write_body` so if the request is aborted mid-stream, the open File drops
+    // first and then `tmp_guard` unlinks the partial file in `tmp/`.
+    let mut tmp_guard = TempFileGuard::new(tmp.clone());
     let size = match write_body(
         &tmp,
         body,
@@ -168,41 +228,70 @@ pub async fn upload(
     )
     .await
     {
-        Ok(n) => n,
+        Ok(size) => size,
         Err(e) => {
-            let _ = tokio::fs::remove_file(&tmp).await;
+            tmp_guard.remove_now().await;
             return Err(e);
         }
     };
     if size < MIN_BLOB_BYTES {
-        let _ = tokio::fs::remove_file(&tmp).await;
+        tmp_guard.remove_now().await;
         return Err(ApiError::BadRequest("not an encrypted file"));
     }
 
-    let dest = store.path(id);
-    let moved = async {
-        if let Some(parent) = dest.parent() {
-            tokio::fs::create_dir_all(parent).await?;
+    // Authoritative serialized check + insert inside a transaction locked on the account row so
+    // concurrent uploads cannot race past the quota or pre-accept cap.
+    let commit_result: ApiResult<()> = async {
+        let mut tx = st.db.begin().await?;
+        sqlx::query("SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE")
+            .bind(me.account)
+            .execute(&mut *tx)
+            .await?;
+        check_upload_eligibility(&mut tx, conv, me.account).await?;
+        let locked_used: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(size), 0)::BIGINT FROM blobs WHERE account_id = $1",
+        )
+        .bind(me.account)
+        .fetch_one(&mut *tx)
+        .await?;
+        let locked_used = locked_used.max(0) as u64;
+        if locked_used.saturating_add(size) > store.account_quota {
+            return Err(ApiError::TooLarge("storage quota reached"));
         }
-        tokio::fs::rename(&tmp, &dest).await
+        sqlx::query(
+            "INSERT INTO blobs (id, conversation_id, account_id, size) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(id)
+        .bind(conv)
+        .bind(me.account)
+        .bind(size as i64)
+        .execute(&mut *tx)
+        .await?;
+
+        let dest = store.path(id);
+        let moved = async {
+            if let Some(parent) = dest.parent() {
+                tokio::fs::create_dir_all(parent).await?;
+            }
+            tokio::fs::rename(&tmp, &dest).await
+        }
+        .await;
+        if moved.is_err() {
+            return Err(ApiError::Internal("blob store"));
+        }
+        tmp_guard.disarm();
+        let mut dest_guard = TempFileGuard::new(dest);
+        if let Err(e) = tx.commit().await {
+            dest_guard.remove_now().await;
+            return Err(e.into());
+        }
+        dest_guard.disarm();
+        Ok(())
     }
     .await;
-    if moved.is_err() {
-        let _ = tokio::fs::remove_file(&tmp).await;
-        return Err(ApiError::Internal("blob store"));
-    }
-    let inserted = sqlx::query(
-        "INSERT INTO blobs (id, conversation_id, account_id, size) VALUES ($1, $2, $3, $4)",
-    )
-    .bind(id)
-    .bind(conv)
-    .bind(me.account)
-    .bind(size as i64)
-    .execute(&st.db)
-    .await;
-    if let Err(e) = inserted {
-        let _ = tokio::fs::remove_file(&dest).await;
-        return Err(e.into());
+    if let Err(e) = commit_result {
+        tmp_guard.remove_now().await;
+        return Err(e);
     }
     Ok(Json(json!({ "id": id, "size": size })))
 }

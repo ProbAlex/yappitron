@@ -25,11 +25,15 @@ All settings are environment variables (see `.env.example`). The ones that matte
 The gateway speaks plain HTTP (and WebSocket on `/ws`) and expects something in front of it to
 provide TLS. That proxy must:
 
-- **Append the real client address to `X-Forwarded-For`.** The gateway uses the LAST entry, only
-  for in-memory rate limits. If the header is missing, every visitor shares one rate-limit bucket
-  (so a few signups lock everyone out). If a Caddy sits between the VPS and the gateway, it
-  replaces the header with the tunnel's address unless told otherwise: use
-  `header_up X-Forwarded-For {http.request.header.X-Forwarded-For}` in the site block.
+- **Append the real client address to `X-Forwarded-For` from a trusted hop only.** The gateway uses
+  the LAST entry, only for in-memory rate limits. If the header is missing, every visitor shares one
+  rate-limit bucket (so a few signups lock everyone out). When Caddy sits behind HAProxy on the VPS
+  over TCP passthrough, enable `proxy_protocol` restricted to the WireGuard subnet (as in
+  `caddy/Caddyfile`) so Caddy sees the true client IP directly. When Caddy sits behind an L7 reverse
+  proxy instead, configure Caddy's global `servers { trusted_proxies static <proxy-ip-or-cidr> }`
+  option so Caddy trusts `X-Forwarded-For` only from that proxy and rejects spoofed client headers.
+  Never forward an untrusted `{http.request.header.X-Forwarded-For}` header directly with
+  `header_up`.
 - **Pass WebSocket upgrades** on `/ws` and allow long-lived connections (live typing and
   delivery run over it).
 - **Not log requests.** The server keeps no metadata logs; a proxy that does defeats that.

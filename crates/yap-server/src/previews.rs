@@ -426,9 +426,17 @@ pub fn parse_meta(html: &str) -> Meta {
             "twitter:description" => tw_desc = tw_desc.or(clean(&content, 300)),
             "description" => std_desc = std_desc.or(clean(&content, 300)),
             "og:image" | "og:image:url" | "og:image:secure_url" => {
-                og_image = og_image.or(Some(content))
+                let decoded = decode_entities(&content).trim().to_string();
+                if !decoded.is_empty() {
+                    og_image = og_image.or(Some(decoded));
+                }
             }
-            "twitter:image" | "twitter:image:src" => tw_image = tw_image.or(Some(content)),
+            "twitter:image" | "twitter:image:src" => {
+                let decoded = decode_entities(&content).trim().to_string();
+                if !decoded.is_empty() {
+                    tw_image = tw_image.or(Some(decoded));
+                }
+            }
             "og:site_name" => site = site.or(clean(&content, 80)),
             _ => {}
         }
@@ -669,5 +677,23 @@ mod tests {
         assert_eq!(m.description.unwrap().chars().count(), 300);
         // It stays text; clients render it as text, never as markup.
         assert_eq!(m.title.as_deref(), Some("<script>alert(1)</script>"));
+    }
+
+    #[test]
+    fn image_urls_decode_html_entities_and_trim() {
+        let m = parse_meta(
+            r#"<head><meta property="og:image" content="  https://cdn.example.com/pic.png?w=600&amp;q=80&amp;fit=crop  "></head>"#,
+        );
+        assert_eq!(
+            m.image.as_deref(),
+            Some("https://cdn.example.com/pic.png?w=600&q=80&fit=crop")
+        );
+        let tw = parse_meta(
+            r#"<head><meta name="twitter:image" content="https://cdn.example.com/tw.jpg?a=1&amp;b=2"></head>"#,
+        );
+        assert_eq!(
+            tw.image.as_deref(),
+            Some("https://cdn.example.com/tw.jpg?a=1&b=2")
+        );
     }
 }

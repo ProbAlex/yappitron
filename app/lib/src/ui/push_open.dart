@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../state/app_state.dart';
 import 'call/call_picker.dart' show yapNavigatorKey;
 import 'chat_screen.dart';
+import 'shell_nav.dart';
 
 class PushOpenHandler extends StatefulWidget {
   const PushOpenHandler({super.key, required this.app, required this.child});
@@ -25,16 +26,40 @@ class _PushOpenHandlerState extends State<PushOpenHandler> {
   @override
   void initState() {
     super.initState();
-    widget.app.push.pendingOpen.addListener(_check);
-    widget.app.addListener(_check);
+    _attach(widget.app);
     // An app opened by a notification may have received its pending chat before this widget mounted.
-    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _check(); });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _check();
+    });
+  }
+
+  @override
+  void didUpdateWidget(PushOpenHandler oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app) {
+      _detach(oldWidget.app);
+      _attach(widget.app);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _check();
+      });
+    }
+  }
+
+  void _attach(YapApp app) {
+    app.push.pendingOpen.addListener(_check);
+    app.chatListChanges.addListener(_check);
+    app.rootChanges.addListener(_check);
+  }
+
+  void _detach(YapApp app) {
+    app.push.pendingOpen.removeListener(_check);
+    app.chatListChanges.removeListener(_check);
+    app.rootChanges.removeListener(_check);
   }
 
   @override
   void dispose() {
-    widget.app.push.pendingOpen.removeListener(_check);
-    widget.app.removeListener(_check);
+    _detach(widget.app);
     _giveUp?.cancel();
     super.dispose();
   }
@@ -44,7 +69,10 @@ class _PushOpenHandlerState extends State<PushOpenHandler> {
     final id = app.push.pendingOpen.value;
     if (id == null || app.phase != Phase.signedIn) return;
     if (app.conversation(id) == null) {
-      _giveUp ??= Timer(const Duration(seconds: 20), () => app.push.pendingOpen.value = null);
+      _giveUp ??= Timer(
+        const Duration(seconds: 20),
+        () => app.push.pendingOpen.value = null,
+      );
       return;
     }
     _giveUp?.cancel();
@@ -52,10 +80,18 @@ class _PushOpenHandlerState extends State<PushOpenHandler> {
     app.push.pendingOpen.value = null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || app.phase != Phase.signedIn) return;
-      yapNavigatorKey.currentState?.push(MaterialPageRoute<void>(
-        builder: (_) => ChatScreen(app: app, conversationId: id),
-      ));
+      if (app.callsEnabled) {
+        unawaited(app.refreshActiveCall(id));
+      }
+      if (app.openConversationId == id) return;
+      if (openConversationInShell(app, id)) return;
+      yapNavigatorKey.currentState?.push(
+        MaterialPageRoute<void>(
+          builder: (_) => ChatScreen(app: app, conversationId: id),
+        ),
+      );
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   @override

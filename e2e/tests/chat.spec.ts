@@ -1,6 +1,6 @@
 import { test, expect, Browser, BrowserContext, Page } from '@playwright/test';
 
-import { MAIL_FILE, RESEND_KEY, PASSWORD, emailFor, codeFor, fill, button, openNewChat, addPerson, signup } from './helpers';
+import { MAIL_FILE, RESEND_KEY, PASSWORD, emailFor, codeFor, fill, button, openNewChat, addPerson, signup, acceptTerms } from './helpers';
 
 /** Any request to a host other than the app's own: there must never be one. */
 const foreignRequests: string[] = [];
@@ -110,6 +110,7 @@ test('a wrong password is refused and the page never contacts a third party', as
   await page.goto('/');
   await fill(page, 'Username', 'nobody_here');
   await fill(page, 'Password', 'whatever password');
+  await acceptTerms(page);
   await button(page, 'Log in').click();
   await expect(page.getByText('Wrong username or password').first()).toBeVisible();
   expect([...foreign]).toEqual([]);

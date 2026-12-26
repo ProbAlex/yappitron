@@ -35,14 +35,15 @@ wasm-test:
 
 # Compile the Rust core for the browser into app/web/yap_wasm (needs wasm-bindgen-cli).
 web-core:
-    cargo build -p yap-wasm --target wasm32-unknown-unknown --release
-    wasm-bindgen --target web --no-typescript --out-dir app/web/yap_wasm target/wasm32-unknown-unknown/release/yap_wasm.wasm
+    cargo build -p yap-wasm --target wasm32-unknown-unknown --profile release-wasm
+    wasm-bindgen --target web --no-typescript --out-dir app/web/yap_wasm target/wasm32-unknown-unknown/release-wasm/yap_wasm.wasm
 
 # Build the web app. CanvasKit and all fonts (incl. emoji and non-Latin scripts) are bundled (nothing is fetched from a CDN) and the
 # output satisfies the strict Content-Security-Policy.
 web-app: web-core
     cd app && flutter pub get && tool/build_worker.sh && flutter build web --release --no-web-resources-cdn --csp
     scripts/fetch-web-fonts.sh
+    find app/build/web -type f \( -name '*.js' -o -name '*.wasm' -o -name '*.json' -o -name '*.svg' -o -name '*.html' \) -exec gzip -9 -k -f {} +
 
 # Run Dart unit tests against the real core over FFI.
 app-test:

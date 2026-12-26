@@ -72,23 +72,30 @@ FCM passes the notification on to Apple (APNs). Everything below is done once, b
 
    Without these values the app shows no push setting and does nothing with FCM.
 
+### Direct APNs VoIP pushes (iOS PushKit + CallKit incoming calls)
+
+To ring locked iPhones and iPads like a native phone call, the gateway also supports direct HTTP/2 VoIP pushes to Apple (`api.push.apple.com` / `api.sandbox.push.apple.com`) using the same Apple `.p8` APNs authentication key:
+
+```
+YAP_APNS_KEY_FILE=/run/secrets/AuthKey_XXXXXXXXXX.p8
+YAP_APNS_KEY_ID=XXXXXXXXXX
+YAP_APNS_TEAM_ID=YYYYYYYYYY
+YAP_APNS_BUNDLE_ID=tech.leafyserver.yappitron
+```
+
+iOS devices register their PushKit VoIP token via `PUT /api/v1/push/voip` alongside their regular FCM alert token. Incoming calls ring via PushKit + CallKit; if the caller hangs up before answer, `POST /api/v1/conversations/{id}/call/cancel` sends a regular silent background push (`call_cancel`, never a second VoIP push) to dismiss CallKit cleanly.
+
+Android incoming calls use high-priority data-only FCM messages (`t: "call"` / `"call_cancel"`) handled natively by `YapFirebaseMessagingService`, `YapCallService`, `YapConnectionService`, and `IncomingCallActivity` (`CallStyle` full-screen ring on the `calls` channel).
+
 ### App-side steps (iOS and Android)
 
-These are done once in the Xcode and Android projects, after the steps above:
+These are pre-wired in the Xcode and Android projects (`tech.leafyserver.yappitron`, see [STORE_LAUNCH.md](STORE_LAUNCH.md)):
 
-- **iOS capability.** Open `app/ios/Runner.xcworkspace` in Xcode, select the Runner target, and under
-  Signing & Capabilities add **Push Notifications**. Add **Background Modes** and tick **Remote
-  notifications** (the app's `Info.plist` already lists it). Xcode writes the `aps-environment`
-  entitlement into `Runner/Runner.entitlements`, which already holds the app group and is set to
-  `production`. Without this step the target does not sign with push, and no token is issued.
-- **iOS deployment target.** Use the minimum that the Firebase iOS SDK in use requires (see the
-  `firebase_messaging` package's README for the current number). A lower target fails at build time.
-- **Android.** `POST_NOTIFICATIONS` is in the manifest. Android 13 and later asks for it the first time
-  the switch is turned on. The manifest names a default channel `messages`; the app does not create it,
-  so Android shows background pushes in its fallback channel. The Google services Gradle plugin is not
-  applied: Firebase starts from the `--dart-define` values, so no `google-services.json` is needed.
+- **iOS capability.** `Runner/Runner.entitlements` is linked in `project.pbxproj` with `aps-environment`, App Group `group.tech.leafyserver.yappitron`, and Associated Domains `applinks:yap.leafyserver.tech`; `Info.plist` includes `audio`, `voip`, and `remote-notification` background modes. Add your signing Team ID in Xcode or GitHub Secrets when archiving.
+- **iOS deployment target.** Set to iOS 15.0 to match `firebase_messaging` 17.2.0 and SwiftPM.
+- **Android.** `POST_NOTIFICATIONS`, `USE_FULL_SCREEN_INTENT`, `MANAGE_OWN_CALLS`, and `FOREGROUND_SERVICE_{PHONE_CALL,MICROPHONE,MEDIA_PROJECTION}` are declared; `YapNotificationChannels.kt` creates the `messages`, `calls`, and `ongoing_call` channels at startup, and `ic_stat_yappitron.xml` supplies the monochrome status-bar icon. Firebase auto-init is disabled until user opt-in.
 - **Test a build.** Install a build that has the four `--dart-define` values, sign in, turn the switch on
-  under Settings, Notifications, then send a message from a second account with the app closed.
+  under Settings, Notifications, then send a message or start a call from a second account with the app closed.
 
 Builds for the desktop platforms (Windows and macOS) include the Firebase plugins as well, because the
 plugin registrants are generated from the same `pubspec.yaml`. Native desktop apps are not supported, and

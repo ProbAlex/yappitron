@@ -106,10 +106,13 @@ class _JoinApi implements ApiClient {
   }
 
   @override
-  Future<({String token, String url})> callToken(String conversationId, String callId) async {
+  Future<({String token, String url})> callToken(String conversationId, String callId, {bool video = false}) async {
     tokens.add(callId);
     return (token: 'fake-token', url: '/');
   }
+
+  @override
+  Future<void> cancelCall(String conversationId, String callId) async {}
 
   @override
   Future<int> postMessage(String id, int kind, Uint8List data, {bool notify = false}) async {
@@ -234,6 +237,11 @@ void main() {
       testWidgets(
         'alone in the call: waiting line, self view, every control labelled',
         (tester) async {
+          final isPhone = entry.key == 'phone';
+          debugDefaultTargetPlatformOverride = isPhone
+              ? TargetPlatform.android
+              : TargetPlatform.linux;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
           final s = setUpCall([local()]);
           final sem = await pumpAt(
             tester,
@@ -248,19 +256,20 @@ void main() {
           for (final label in [
             'Unmute microphone',
             'Turn camera on',
+            if (isPhone) 'Turn on speaker',
             'Share screen',
             'Leave call',
           ]) {
             expect(find.bySemanticsLabel(label), findsWidgets, reason: label);
           }
-          // Every control is a 48 dp target at least: mic, camera, screen share and leave.
+          // Every control is a 48 dp target at least: mic, camera, (speaker on mobile,) screen share and leave.
           final targets = find.byWidgetPredicate(
             (w) =>
                 w is SizedBox &&
                 w.width == YapSpace.tapTarget &&
                 w.height == YapSpace.tapTarget,
           );
-          expect(targets, findsNWidgets(4));
+          expect(targets, findsNWidgets(isPhone ? 5 : 4));
           expect(find.byTooltip('Minimise call'), findsOneWidget);
           sem!.dispose();
         },
@@ -1080,8 +1089,8 @@ void main() {
       await tester.pump();
       expect(api.activeCalls, 1);
 
-      now = now.add(const Duration(seconds: 10));
-      await tester.pump(const Duration(seconds: 10));
+      now = now.add(const Duration(seconds: 30));
+      await tester.pump(const Duration(seconds: 30));
       await tester.pump();
       expect(api.activeCalls, 2);
 
@@ -1089,8 +1098,8 @@ void main() {
       h.app.foreground = false;
       h.app.notifyListeners();
       await tester.pump();
-      now = now.add(const Duration(seconds: 20));
-      await tester.pump(const Duration(seconds: 20));
+      now = now.add(const Duration(seconds: 60));
+      await tester.pump(const Duration(seconds: 60));
       await tester.pump();
       expect(api.activeCalls, 2);
 
@@ -1100,8 +1109,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 10));
       expect(api.activeCalls, 3);
-      now = now.add(const Duration(seconds: 10));
-      await tester.pump(const Duration(seconds: 10));
+      now = now.add(const Duration(seconds: 30));
+      await tester.pump(const Duration(seconds: 30));
       await tester.pump();
       expect(api.activeCalls, 4);
 
@@ -1112,8 +1121,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      now = now.add(const Duration(seconds: 20));
-      await tester.pump(const Duration(seconds: 20));
+      now = now.add(const Duration(seconds: 60));
+      await tester.pump(const Duration(seconds: 60));
       await tester.pump();
       expect(api.activeCalls, 4);
 

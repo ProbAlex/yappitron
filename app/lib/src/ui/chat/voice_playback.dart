@@ -166,14 +166,20 @@ class VoicePlayback extends ChangeNotifier {
   }
 }
 
-class VoicePlaybackScope extends InheritedNotifier<VoicePlayback> {
+class VoicePlaybackScope extends InheritedWidget {
   const VoicePlaybackScope({
     super.key,
-    required VoicePlayback playback,
+    required this.playback,
     required super.child,
-  }) : super(notifier: playback);
+  });
+
+  final VoicePlayback playback;
 
   static VoicePlayback? maybeOf(BuildContext context) => context
       .dependOnInheritedWidgetOfExactType<VoicePlaybackScope>()
-      ?.notifier;
+      ?.playback;
+
+  @override
+  bool updateShouldNotify(VoicePlaybackScope oldWidget) =>
+      oldWidget.playback != playback;
 }

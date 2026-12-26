@@ -44,6 +44,7 @@ class ChatRow extends StatefulWidget {
     this.swipeStart = const [],
     this.swipeEnd = const [],
     this.menu = const [],
+    this.menuBuilder,
     this.menuLabel,
   });
 
@@ -78,6 +79,10 @@ class ChatRow extends StatefulWidget {
   /// The row's menu: long-press, right-click, the "..." button and the keyboard open it.
   final List<YapMenuEntry> menu;
 
+  /// Optional lazy builder for the row's menu, preferred over [menu] to avoid building action
+  /// lists on every row rebuild.
+  final List<YapMenuEntry> Function()? menuBuilder;
+
   /// Tooltip and name of the "..." button (desktop).
   final String? menuLabel;
 
@@ -86,12 +91,17 @@ class ChatRow extends StatefulWidget {
 }
 
 class _ChatRowState extends State<ChatRow> {
-  bool _hovered = false;
   bool _focused = false;
-  bool _pressed = false;
+  final ValueNotifier<bool> _pressed = ValueNotifier<bool>(false);
 
   void _setPressed(bool v) {
-    if (_pressed != v) setState(() => _pressed = v);
+    if (_pressed.value != v) _pressed.value = v;
+  }
+
+  @override
+  void dispose() {
+    _pressed.dispose();
+    super.dispose();
   }
 
   @override
@@ -112,9 +122,6 @@ class _ChatRowState extends State<ChatRow> {
           selected: widget.selected,
           selectedTileColor: c.accentSoft,
           selectedColor: c.onAccentSoft,
-          tileColor: _hovered && !widget.selected
-              ? c.surfaceRaised.withValues(alpha: 0.6)
-              : null,
           hoverColor: c.surfaceRaised.withValues(alpha: 0.6),
           focusColor: c.surfaceRaised.withValues(alpha: 0.6),
           shape: RoundedRectangleBorder(
@@ -207,9 +214,11 @@ class _ChatRowState extends State<ChatRow> {
       ),
     );
 
+    final hasMenu = widget.menuBuilder != null || widget.menu.isNotEmpty;
     final target = YapMenuTarget(
-      entries: widget.menu,
-      showMoreButton: wide && widget.menu.isNotEmpty,
+      entries: widget.menuBuilder == null ? widget.menu : null,
+      entriesBuilder: widget.menuBuilder,
+      showMoreButton: wide && hasMenu,
       moreLabel: widget.menuLabel ?? HomeStrings.moreActions(widget.title),
       child: row,
     );
@@ -225,33 +234,35 @@ class _ChatRowState extends State<ChatRow> {
       ],
     );
 
+    final rowContent = Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (f) => setState(() => _focused = f),
+      child: SwipeRow(
+        enabled: !wide && isTouchSwipePlatform,
+        startActions: widget.swipeStart,
+        endActions: widget.swipeEnd,
+        onDragStart: () => _setPressed(false),
+        child: body,
+      ),
+    );
+
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: (_) => _setPressed(true),
       onPointerUp: (_) => _setPressed(false),
       onPointerCancel: (_) => _setPressed(false),
-      child: AnimatedScale(
-        scale: _pressed && !reduced ? 0.98 : 1,
-        duration: YapMotion.duration(
-          context,
-          const Duration(milliseconds: 140),
-        ),
-        curve: Curves.easeOutBack,
-        child: MouseRegion(
-          onEnter: (_) => setState(() => _hovered = true),
-          onExit: (_) => setState(() => _hovered = false),
-          child: Focus(
-            canRequestFocus: false,
-            skipTraversal: true,
-            onFocusChange: (f) => setState(() => _focused = f),
-            child: SwipeRow(
-              enabled: !wide && isTouchSwipePlatform,
-              startActions: widget.swipeStart,
-              endActions: widget.swipeEnd,
-              onDragStart: () => _setPressed(false),
-              child: body,
-            ),
+      child: ValueListenableBuilder<bool>(
+        valueListenable: _pressed,
+        child: rowContent,
+        builder: (context, pressed, child) => AnimatedScale(
+          scale: pressed && !reduced ? 0.98 : 1,
+          duration: YapMotion.duration(
+            context,
+            const Duration(milliseconds: 140),
           ),
+          curve: YapMotion.enter,
+          child: child,
         ),
       ),
     );
@@ -279,6 +290,7 @@ class _PreviewLine extends StatelessWidget {
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
               child: const GhostDots(
+                glow: false,
                 semanticsLabel: HomeStrings.typingIndicator,
               ),
             ),

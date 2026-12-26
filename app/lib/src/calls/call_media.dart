@@ -53,6 +53,15 @@ abstract interface class CallMedia {
   Future<void> setMicrophone(bool on);
   Future<void> setCamera(bool on);
 
+  /// Routes call audio to the loudspeaker (true) or earpiece (false) on phones.
+  Future<void> setSpeakerphoneOn(bool on);
+
+  /// Flips between front and back cameras on phones while the camera is active.
+  Future<void> switchCamera();
+
+  /// True on platforms that have switchable front/back cameras.
+  bool get canSwitchCamera;
+
   /// [pickScreen] is asked on desktop when more than one screen can be shared; it returns the
   /// chosen source id, or null to cancel. Resolves to whether the screen is shared afterwards.
   Future<bool> setScreenShare(bool on, {Future<String?> Function(List<({String id, String name})> sources)? pickScreen});

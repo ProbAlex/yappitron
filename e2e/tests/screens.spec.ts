@@ -3,7 +3,7 @@
 import { test, expect, Browser, Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { PASSWORD, emailFor, enterCode, fill, button, signup, openNewChat, addPerson } from './helpers';
+import { PASSWORD, emailFor, enterCode, fill, button, signup, openNewChat, addPerson, acceptTerms } from './helpers';
 import { person } from './calls.helpers';
 
 test.skip(!process.env.E2E_SCREENSHOTS, 'set E2E_SCREENSHOTS=1 to take the screen screenshots');
@@ -44,6 +44,7 @@ for (const size of sizes) {
       await button(page, 'Create an account').click();
       await fill(page, 'Email address', email);
       await shot(page, size.label, 'sign-up-email');
+      await acceptTerms(page);
       await button(page, 'Send me a code').click();
       await enterCode(page, email, () => shot(page, size.label, 'code'));
       await fill(page, 'Username', name);
@@ -51,6 +52,7 @@ for (const size of sizes) {
       await shot(page, size.label, 'password');
       await fill(page, 'Password', PASSWORD);
       await fill(page, 'Repeat password', PASSWORD);
+      await acceptTerms(page);
       await button(page, 'Create account').click();
 
       await expect(page.getByText('Save your recovery key').first()).toBeVisible();
@@ -67,6 +69,7 @@ for (const size of sizes) {
       await button(second, 'Log in').waitFor();
       await fill(second, 'Username', name);
       await fill(second, 'Password', PASSWORD);
+      await acceptTerms(second);
       await button(second, 'Log in').click();
       await expect(second.getByText('Approve this device').first()).toBeVisible();
       await shot(second, size.label, 'link-waiting');

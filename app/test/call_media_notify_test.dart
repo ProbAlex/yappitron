@@ -47,8 +47,11 @@ class _CallApi implements ApiClient {
   String? token;
 
   @override
-  Future<({String token, String url})> callToken(String conversationId, String callId) async =>
+  Future<({String token, String url})> callToken(String conversationId, String callId, {bool video = false}) async =>
       (token: 'fake-token', url: '/');
+
+  @override
+  Future<void> cancelCall(String conversationId, String callId) async {}
 
   @override
   Future<int> postMessage(String id, int kind, Uint8List data, {bool notify = false}) async => ++_seq;

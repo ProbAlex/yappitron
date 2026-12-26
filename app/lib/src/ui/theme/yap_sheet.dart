@@ -54,7 +54,10 @@ abstract final class YapSheet {
         padding: EdgeInsets.only(
           bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
         ),
-        child: _SpringIn(child: Builder(builder: builder)),
+        child: SafeArea(
+          top: false,
+          child: _SpringIn(child: Builder(builder: builder)),
+        ),
       ),
     );
   }

@@ -2,3 +2,10 @@
 # Install once: cargo install wasm-bindgen-cli --version <same as wasm-bindgen in Cargo.lock> --locked
 [target.wasm32-unknown-unknown]
 runner = "wasm-bindgen-test-runner"
+
+# Google Play requires 16 KB ELF page alignment for 64-bit Android native libraries (Android 15+).
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
+
+[target.x86_64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]

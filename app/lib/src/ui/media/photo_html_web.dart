@@ -9,13 +9,49 @@ import 'dart:ui_web' as ui_web;
 import 'package:flutter/widgets.dart';
 import 'package:web/web.dart' as web;
 
-Widget? htmlPhotoFallback({required Uint8List bytes, required bool cover, required VoidCallback onFailed}) =>
-    _HtmlPhoto(bytes: bytes, cover: cover, onFailed: onFailed);
+Widget? htmlPhotoFallback({
+  required Uint8List bytes,
+  required bool cover,
+  required VoidCallback onFailed,
+}) => _HtmlPhoto(bytes: bytes, cover: cover, onFailed: onFailed);
 
-int _nextView = 0;
+const String _viewType = 'yap-photo-html';
+bool _registered = false;
+int _nextId = 0;
+
+typedef _PhotoConfig = ({String url, bool cover, VoidCallback onFailed});
+final Map<int, _PhotoConfig> _configs = {};
+
+void _ensureRegistered() {
+  if (_registered) return;
+  _registered = true;
+  ui_web.platformViewRegistry.registerViewFactory(_viewType, (
+    int viewId, {
+    Object? params,
+  }) {
+    final cfg = params is int ? _configs[params] : null;
+    final img = web.HTMLImageElement()
+      ..alt = ''
+      ..draggable = false;
+    img.style
+      ..width = '100%'
+      ..height = '100%'
+      ..display = 'block';
+    if (cfg != null) {
+      img.src = cfg.url;
+      img.style.objectFit = cfg.cover ? 'cover' : 'contain';
+      img.onerror = ((web.Event _) => cfg.onFailed()).toJS;
+    }
+    return img;
+  });
+}
 
 class _HtmlPhoto extends StatefulWidget {
-  const _HtmlPhoto({required this.bytes, required this.cover, required this.onFailed});
+  const _HtmlPhoto({
+    required this.bytes,
+    required this.cover,
+    required this.onFailed,
+  });
   final Uint8List bytes;
   final bool cover;
   final VoidCallback onFailed;
@@ -25,37 +61,29 @@ class _HtmlPhoto extends StatefulWidget {
 }
 
 class _HtmlPhotoState extends State<_HtmlPhoto> {
-  final String _viewType = 'yap-photo-${_nextView++}';
+  late final int _id = _nextId++;
   late final String _url;
 
   @override
   void initState() {
     super.initState();
+    _ensureRegistered();
     _url = web.URL.createObjectURL(web.Blob([widget.bytes.toJS].toJS));
-    final url = _url;
-    final cover = widget.cover;
-    final onFailed = widget.onFailed;
-    ui_web.platformViewRegistry.registerViewFactory(_viewType, (int viewId) {
-      final img = web.HTMLImageElement()
-        ..src = url
-        ..alt = ''
-        ..draggable = false;
-      img.style
-        ..width = '100%'
-        ..height = '100%'
-        ..objectFit = cover ? 'cover' : 'contain'
-        ..display = 'block';
-      img.onerror = ((web.Event _) => onFailed()).toJS;
-      return img;
-    });
+    _configs[_id] = (
+      url: _url,
+      cover: widget.cover,
+      onFailed: widget.onFailed,
+    );
   }
 
   @override
   void dispose() {
+    _configs.remove(_id);
     web.URL.revokeObjectURL(_url);
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => HtmlElementView(viewType: _viewType);
+  Widget build(BuildContext context) =>
+      HtmlElementView(viewType: _viewType, creationParams: _id);
 }

@@ -9,10 +9,12 @@ import 'package:material_ui/material_ui.dart';
 import '../../api/api_client.dart';
 import '../../state/app_state.dart';
 import '../../state/models.dart';
+import '../moderation/report_sheet.dart';
 import '../settings/chat_settings_sheet.dart';
 import '../strings/chat_actions.dart';
 import '../strings/home.dart';
 import '../strings/menu.dart';
+import '../strings/moderation.dart';
 import '../theme/theme.dart';
 import '../theme/yap_sheet.dart';
 import '../widgets/action_menu.dart';
@@ -106,6 +108,16 @@ ChatActionSet chatActions(BuildContext context, YapApp app, Conversation c, {Voi
             }());
           },
         );
+  final YapMenuAction? report = c.isGroup
+      ? null
+      : YapMenuAction(
+          label: ModerationStrings.reportAction,
+          icon: Icons.flag_outlined,
+          onTap: () {
+            if (!context.mounted) return;
+            unawaited(showReportSheet(context, app, targetUsername: c.peer, conversationId: c.id));
+          },
+        );
   // The swipe panel is narrow, so its delete says just "Delete" (or "Leave" for a group).
   final swipeDelete = YapMenuAction(
     label: c.isGroup ? HomeStrings.leaveShort : ChatActionStrings.deleteConfirmAction,
@@ -122,14 +134,18 @@ ChatActionSet chatActions(BuildContext context, YapApp app, Conversation c, {Voi
       const YapMenuDivider(),
       mute,
       settings,
-      if (block != null) ...[const YapMenuDivider(), block],
+      if (report != null || block != null) ...[
+        const YapMenuDivider(),
+        ?report,
+        ?block,
+      ],
       const YapMenuDivider(),
       delete,
     ],
   );
 }
 
-/// The actions on a message request: accept, decline and, for a person (not a group), block.
+/// The actions on a message request: accept, decline and, for a person (not a group), report and block.
 List<YapMenuEntry> requestMenu(BuildContext context, YapApp app, Conversation c) => [
   YapMenuAction(
     label: HomeStrings.acceptAction,
@@ -144,6 +160,14 @@ List<YapMenuEntry> requestMenu(BuildContext context, YapApp app, Conversation c)
   if (!c.isGroup) ...[
     const YapMenuDivider(),
     YapMenuAction(
+      label: ModerationStrings.reportAction,
+      icon: Icons.flag_outlined,
+      onTap: () {
+        if (!context.mounted) return;
+        unawaited(showReportSheet(context, app, targetUsername: c.peer, conversationId: c.id));
+      },
+    ),
+    YapMenuAction(
       label: HomeStrings.blockAction,
       icon: Icons.block,
       destructive: true,
@@ -154,12 +178,17 @@ List<YapMenuEntry> requestMenu(BuildContext context, YapApp app, Conversation c)
 
 /// Runs a row action and shows a plain SnackBar if the server refuses it or the request fails.
 /// Returns whether it succeeded, so follow-up UI (toasts, callbacks) only runs on success.
-Future<bool> runChatAction(BuildContext context, Future<void> Function() action) async {
-  final messenger = ScaffoldMessenger.maybeOf(context);
+Future<bool> runChatAction(
+  BuildContext context,
+  Future<void> Function() action, {
+  ScaffoldMessengerState? messenger,
+}) async {
+  final captured = messenger ?? (context.mounted ? ScaffoldMessenger.maybeOf(context) : null);
   void report(String text) {
-    final target = context.mounted ? (ScaffoldMessenger.maybeOf(context) ?? messenger) : messenger;
+    final target = context.mounted ? (ScaffoldMessenger.maybeOf(context) ?? captured) : captured;
+    if (target == null || !target.mounted) return;
     target
-      ?..clearSnackBars()
+      ..clearSnackBars()
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
@@ -182,13 +211,15 @@ Future<void> runRequestAction(BuildContext context, Future<void> Function() acti
 
 /// The duration choice for a mute. The chosen duration is written to the synced chat state.
 Future<void> showMuteSheet(BuildContext context, YapApp app, Conversation c) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
   final choice = await YapSheet.show<MuteFor>(context, builder: (_) => _MuteChoices(name: c.title));
   if (choice == null || !context.mounted) return;
-  await runChatAction(context, () => app.muteChat(c.id, muteDuration(choice)));
+  await runChatAction(context, () => app.muteChat(c.id, muteDuration(choice)), messenger: messenger);
 }
 
 /// Asks, then deletes the chat for me (a group: leaves it too). A toast offers Undo for the undo window.
 Future<void> confirmAndDeleteChat(BuildContext context, YapApp app, Conversation c) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
   final ok = await YapSheet.show<bool>(
     context,
     builder: (_) => _Confirm(
@@ -198,16 +229,22 @@ Future<void> confirmAndDeleteChat(BuildContext context, YapApp app, Conversation
     ),
   );
   if (ok != true || !context.mounted) return;
-  final deleted = await runChatAction(context, () => app.deleteChat(c.id));
-  if (deleted && context.mounted && app.pendingDelete?.conversationId == c.id) {
-    showDeleteToast(context, app, c.id);
+  final deleted = await runChatAction(context, () => app.deleteChat(c.id), messenger: messenger);
+  final target = context.mounted ? (ScaffoldMessenger.maybeOf(context) ?? messenger) : messenger;
+  if (deleted && app.pendingDelete?.conversationId == c.id) {
+    _showDeleteToastWithMessenger(target, app, c.id);
   }
 }
 
 /// The "Chat deleted" toast with Undo. Undo takes back the chat only while it is still waiting.
 void showDeleteToast(BuildContext context, YapApp app, String id) {
-  ScaffoldMessenger.maybeOf(context)
-    ?..clearSnackBars()
+  _showDeleteToastWithMessenger(ScaffoldMessenger.maybeOf(context), app, id);
+}
+
+void _showDeleteToastWithMessenger(ScaffoldMessengerState? messenger, YapApp app, String id) {
+  if (messenger == null || !messenger.mounted) return;
+  messenger
+    ..clearSnackBars()
     ..showSnackBar(
       SnackBar(
         content: const Text(ChatActionStrings.chatDeleted),
@@ -232,33 +269,57 @@ Future<void> confirmAndBlock(BuildContext context, YapApp app, Conversation c) =
 /// Asks, then blocks [peer]. With a [conversationId] (their direct chat) the sheet also offers
 /// "Block and delete". After a plain block the toast offers Undo (unblock).
 Future<void> confirmAndBlockPerson(BuildContext context, YapApp app, String peer, {String? conversationId}) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
   final choice = await YapSheet.show<_BlockChoice>(
     context,
     builder: (_) => _BlockConfirm(message: ChatActionStrings.blockConfirm(peer), withDelete: conversationId != null),
   );
   if (choice == null || !context.mounted) return;
   if (choice == _BlockChoice.blockAndDelete && conversationId != null) {
-    final done = await runChatAction(context, () => app.blockAndDeleteChat(conversationId));
-    if (done && context.mounted && app.pendingDelete?.conversationId == conversationId) {
-      showDeleteToast(context, app, conversationId);
+    final done = await runChatAction(context, () => app.blockAndDeleteChat(conversationId), messenger: messenger);
+    final target = context.mounted ? (ScaffoldMessenger.maybeOf(context) ?? messenger) : messenger;
+    if (done && app.pendingDelete?.conversationId == conversationId) {
+      _showDeleteToastWithMessenger(target, app, conversationId);
     }
     return;
   }
-  final blocked = await runChatAction(context, () => app.blockUser(peer));
-  if (!blocked || !context.mounted) return;
-  ScaffoldMessenger.maybeOf(context)
-    ?..clearSnackBars()
+  final blocked = await runChatAction(context, () => app.blockUser(peer), messenger: messenger);
+  final target = context.mounted ? (ScaffoldMessenger.maybeOf(context) ?? messenger) : messenger;
+  if (!blocked || target == null || !target.mounted) return;
+  target
+    ..clearSnackBars()
     ..showSnackBar(
       SnackBar(
         content: Text(ChatActionStrings.blockedToast(peer)),
         action: SnackBarAction(
           label: ChatActionStrings.undo,
           onPressed: () {
-            unawaited(unblockPerson(context, app, peer));
+            unawaited(_unblockWithMessenger(target, app, peer));
           },
         ),
       ),
     );
+}
+
+Future<void> _unblockWithMessenger(ScaffoldMessengerState messenger, YapApp app, String peer) async {
+  try {
+    await app.unblockUser(peer);
+    if (!messenger.mounted) return;
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(content: Text(ChatActionStrings.unblockedToast(peer))));
+  } on ApiException catch (e) {
+    if (!messenger.mounted) return;
+    final text = e.message.trim().isEmpty ? MenuStrings.actionFailed : e.message;
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  } catch (_) {
+    if (!messenger.mounted) return;
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(const SnackBar(content: Text(MenuStrings.actionFailed)));
+  }
 }
 
 /// Unblocks the person of a direct chat, and says so.
@@ -266,10 +327,12 @@ Future<void> unblockFromChat(BuildContext context, YapApp app, Conversation c) =
 
 /// Unblocks [peer] and says so.
 Future<void> unblockPerson(BuildContext context, YapApp app, String peer) async {
-  final done = await runChatAction(context, () => app.unblockUser(peer));
-  if (!done || !context.mounted) return;
-  ScaffoldMessenger.maybeOf(context)
-    ?..clearSnackBars()
+  final messenger = context.mounted ? ScaffoldMessenger.maybeOf(context) : null;
+  final done = await runChatAction(context, () => app.unblockUser(peer), messenger: messenger);
+  final target = context.mounted ? (ScaffoldMessenger.maybeOf(context) ?? messenger) : messenger;
+  if (!done || target == null || !target.mounted) return;
+  target
+    ..clearSnackBars()
     ..showSnackBar(SnackBar(content: Text(ChatActionStrings.unblockedToast(peer))));
 }
 

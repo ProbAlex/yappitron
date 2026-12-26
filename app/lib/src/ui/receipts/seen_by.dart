@@ -70,8 +70,10 @@ class SeenBySheet extends StatelessWidget {
     final r = groupReceiptsFor(conversation, message);
     final theme = Theme.of(context);
     final colors = context.yap;
+    final wide = YapSheet.isWide(context);
     // Scrolls when a large group does not fit a phone's sheet.
     return SingleChildScrollView(
+      padding: wide ? EdgeInsets.zero : const EdgeInsets.all(YapSpace.lg),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,

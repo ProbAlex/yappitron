@@ -12,6 +12,7 @@ import 'package:record/record.dart';
 import 'peaks.dart';
 import 'voice_limits.dart';
 import 'voice_recorder.dart';
+import 'wakelock_guard.dart';
 
 const _levelTick = Duration(milliseconds: 50);
 
@@ -33,6 +34,7 @@ class NativeVoiceRecorder implements VoiceRecorder {
   Future<VoiceClip?>? _finishing;
   bool _cancelled = false;
   bool _disposed = false;
+  bool _wakelockHeld = false;
 
   @override
   bool get canPause => true;
@@ -43,11 +45,46 @@ class NativeVoiceRecorder implements VoiceRecorder {
   @override
   Duration get elapsed => _elapsed.elapsed;
 
+  Future<void> _setWakelock(bool enable) async {
+    if (enable == _wakelockHeld) return;
+    _wakelockHeld = enable;
+    if (enable) {
+      await WakelockGuard.acquire();
+    } else {
+      await WakelockGuard.release();
+    }
+  }
+
+  void _armLimitTimer() {
+    _limit?.cancel();
+    final leftMs = maxVoiceMs - _elapsed.elapsedMilliseconds;
+    if (leftMs <= 0) {
+      _finishing ??= _finish();
+      return;
+    }
+    _limit = Timer(Duration(milliseconds: leftMs), () {
+      _finishing ??= _finish();
+    });
+  }
+
+  Future<void> _cleanupAbortedRecording(String path) async {
+    try {
+      await _rec.stop();
+    } catch (_) {}
+    try {
+      final f = File(path);
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+    await _setWakelock(false);
+  }
+
   @override
   Future<void> start() async {
-    if (_recording) return;
+    if (_recording || _cancelled || _disposed) return;
     if (!await _rec.hasPermission()) throw const VoiceError(VoiceErrorKind.permissionDenied);
+    if (_cancelled || _disposed) return;
     final dir = await getTemporaryDirectory();
+    if (_cancelled || _disposed) return;
     final path = '${dir.path}/voice-${DateTime.now().microsecondsSinceEpoch}.m4a';
     try {
       await _rec.start(
@@ -56,6 +93,10 @@ class NativeVoiceRecorder implements VoiceRecorder {
       );
     } catch (_) {
       throw const VoiceError(VoiceErrorKind.failed);
+    }
+    if (_cancelled || _disposed) {
+      await _cleanupAbortedRecording(path);
+      return;
     }
     _path = path;
     _recording = true;
@@ -69,20 +110,26 @@ class NativeVoiceRecorder implements VoiceRecorder {
       if (!_paused) _peaks.add(level);
       if (!_levels.isClosed) _levels.add(level);
     });
-    _limit = Timer(const Duration(minutes: 5), () {
-      _finishing ??= _finish();
-    });
+    _armLimitTimer();
+    await _setWakelock(true);
+    if (_cancelled || _disposed) {
+      await (_finishing ??= _finish());
+    }
   }
 
   @override
   Future<VoiceClip?> stop() => _finishing ??= _finish();
 
   Future<VoiceClip?> _finish() async {
-    if (!_recording) return null;
+    if (!_recording) {
+      await _setWakelock(false);
+      return null;
+    }
     final elapsedMs = _elapsed.elapsedMilliseconds;
     _elapsed.stop();
     _recording = false;
     _limit?.cancel();
+    _limit = null;
     String? path;
     try {
       path = await _rec.stop();
@@ -91,6 +138,7 @@ class NativeVoiceRecorder implements VoiceRecorder {
     }
     await _amplitude?.cancel();
     _amplitude = null;
+    await _setWakelock(false);
     final peaks = _peaks.finish();
     final file = File(path ?? _path ?? '');
     Uint8List? bytes;
@@ -124,6 +172,8 @@ class NativeVoiceRecorder implements VoiceRecorder {
     await _rec.pause();
     _paused = true;
     _elapsed.stop();
+    _limit?.cancel();
+    _limit = null;
   }
 
   @override
@@ -132,6 +182,7 @@ class NativeVoiceRecorder implements VoiceRecorder {
     await _rec.resume();
     _paused = false;
     _elapsed.start();
+    _armLimitTimer();
   }
 
   @override
@@ -143,7 +194,9 @@ class NativeVoiceRecorder implements VoiceRecorder {
       await (_finishing ??= _finish());
     }
     _limit?.cancel();
+    _limit = null;
     await _amplitude?.cancel();
+    await _setWakelock(false);
     await _rec.dispose();
     await _levels.close();
   }

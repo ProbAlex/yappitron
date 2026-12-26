@@ -37,7 +37,8 @@ extension YapAppSettings on YapApp {
     _sync.dirty.clear();
     if (sealed != null && key != null) {
       try {
-        final j = jsonDecode(utf8.decode(core.vaultOpen(key, 'settings:$name', sealed))) as Map<String, dynamic>;
+        final opened = await core.vaultOpenAsync(key, 'settings:$name', sealed);
+        final j = jsonDecode(utf8.decode(opened)) as Map<String, dynamic>;
         settings = AppSettings.fromJson((j['s'] as Map<String, dynamic>?) ?? const {}, version: (j['v'] as int?) ?? 0);
         _sync.dirty.addAll(((j['d'] as List?) ?? const []).whereType<String>());
       } catch (_) {
@@ -61,10 +62,8 @@ extension YapAppSettings on YapApp {
     final key = _localKey;
     if (name == null || key == null) return;
     final body = jsonEncode({'v': settings.version, 'd': _sync.dirty.toList(), 's': settings.toJson()});
-    await store.putBytes(
-      'settings.$name',
-      core.vaultSeal(key, 'settings:$name', Uint8List.fromList(utf8.encode(body))),
-    );
+    final sealed = await core.vaultSealAsync(key, 'settings:$name', Uint8List.fromList(utf8.encode(body)));
+    await store.putBytes('settings.$name', sealed);
   }
 
   // ------------------------------------------------------ changing settings
@@ -123,7 +122,7 @@ extension YapAppSettings on YapApp {
     final key = _histKey;
     if (key == null || username == null || _deviceState != DeviceState.approved || _sync.dirty.isEmpty) return;
     final sent = settings.toJson();
-    final sealed = core.vaultSeal(key, _settingsContext, Uint8List.fromList(utf8.encode(jsonEncode(sent))));
+    final sealed = await core.vaultSealAsync(key, _settingsContext, Uint8List.fromList(utf8.encode(jsonEncode(sent))));
     final SettingsWrite result;
     try {
       result = await api.putSettings(version: settings.version, data: sealed);
@@ -260,11 +259,23 @@ extension YapAppSettings on YapApp {
     final name = username;
     if (name == null) throw ApiException(401, 'You are not signed in');
     await api.deleteAccount(typedUsername.trim());
+    try {
+      await push.registrar.unsubscribe();
+    } catch (_) {}
+    try {
+      await api.deleteVoipPush();
+    } on ApiException {
+      // Account is already deleted on the server (cascading VoIP rows).
+    }
+    await device.setPushOnHere(false);
+    await device.clearPushForUser(name);
+    await device.removePin();
     await _teardownSession();
     await _wipeLocal(name);
     await store.deleteSecret('session.$name');
     await store.deleteSecretKey('local.$name');
     if (await store.getString('last_user') == name) await store.delete('last_user');
+    await device.setActiveUser(null);
     _localKey = null;
     _blobCache.clear();
     _blobCacheBytes = 0;
@@ -273,7 +284,7 @@ extension YapAppSettings on YapApp {
     username = null;
     notice = SettingsStrings.accountDeletedNotice;
     phase = Phase.signedOut;
-    notifyListeners();
+    _notifyStateChange();
   }
 
   // -------------------------------------------------------------- export
@@ -282,6 +293,9 @@ extension YapAppSettings on YapApp {
   /// sizes of files (never the file contents). The UI saves it.
   Future<String> exportData() async {
     final me = username;
+    for (final c in _convs.values.toList()) {
+      if (!c.messagesLoaded) await ensureMessagesLoaded(c.id);
+    }
     final chats = [
       for (final c in conversations)
         {
@@ -291,7 +305,7 @@ extension YapAppSettings on YapApp {
             for (final m in c.messages)
               {
                 'time': m.time.toUtc().toIso8601String(),
-                'from': m.mine ? me : c.peer,
+                'from': m.mine ? me : (m.sender.isNotEmpty ? m.sender : c.peer),
                 'text': m.text,
                 if (m.attachments.isNotEmpty)
                   'files': [

@@ -15,7 +15,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>yappitron</string>
+	<string>Yappitron</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -24,8 +24,32 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<!-- Disable Flutter's built-in Navigator deep-link hijacking so app_links handles Universal Links cleanly. -->
+	<key>FlutterDeepLinkingEnabled</key>
+	<false/>
+	<!--
+		Yappitron implements custom MLS + XChaCha20-Poly1305 end-to-end encryption (non-exempt under Apple
+		App Store export compliance). File the open-source BIS/NSA TSU public-availability notification
+		(EAR 742.15(b)) and, if distributing in France, the ANSSI declaration before App Store submission.
+	-->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<true/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Yappitron uses the camera for video calls and taking photos to send in chats.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Yappitron uses your local network to connect voice and video calls on Wi-Fi.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Yappitron uses the microphone for calls and voice messages.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Yappitron saves photos and videos you choose to download into your photo library.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Yappitron accesses your photo library so you can choose photos and videos to send in encrypted chats.</string>
+	<key>RTCAppGroupIdentifier</key>
+	<string>group.tech.leafyserver.yappitron</string>
+	<key>RTCScreenSharingExtension</key>
+	<string>tech.leafyserver.yappitron.BroadcastExtension</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -49,6 +73,12 @@
 	</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+		<string>voip</string>
+		<string>remote-notification</string>
+	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
@@ -65,19 +95,6 @@
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
-	</array>
-	<key>NSCameraUsageDescription</key>
-	<string>Yappitron uses the camera for video calls.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Yappitron uses the microphone for calls and voice messages.</string>
-	<key>RTCAppGroupIdentifier</key>
-	<string>group.app.yappitron.ios</string>
-	<key>RTCScreenSharingExtension</key>
-	<string>app.yappitron.ios.BroadcastExtension</string>
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>audio</string>
-		<string>remote-notification</string>
 	</array>
 </dict>
 </plist>

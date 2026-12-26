@@ -56,7 +56,26 @@ class _VoiceComposerState extends State<VoiceComposer> {
   bool _keyboardStart = false;
   bool _previewPlaying = false;
   final _stopFocus = FocusNode(debugLabel: 'Voice stop');
-  final _levels = <double>[];
+  final ValueNotifier<List<double>> _levels = ValueNotifier<List<double>>(
+    const <double>[],
+  );
+  final ValueNotifier<Duration> _elapsed = ValueNotifier<Duration>(
+    Duration.zero,
+  );
+
+  void _armLimit(VoiceRecorder recorder) {
+    _limit?.cancel();
+    final remainingMs = maxVoiceMs - recorder.elapsed.inMilliseconds;
+    if (remainingMs <= 0) {
+      unawaited(_finish(send: !_locked));
+      return;
+    }
+    _limit = Timer(Duration(milliseconds: remainingMs), () {
+      if (mounted && _recorder == recorder && _state == _Recording.recording) {
+        unawaited(_finish(send: !_locked));
+      }
+    });
+  }
 
   void _toast(String text) {
     if (mounted) {
@@ -157,7 +176,8 @@ class _VoiceComposerState extends State<VoiceComposer> {
     _cancelPending = false;
     _stopAfterStart = false;
     _cancelAfterStart = false;
-    _levels.clear();
+    _levels.value = const <double>[];
+    _elapsed.value = Duration.zero;
     setState(() => _state = _Recording.starting);
     try {
       await recorder.start();
@@ -184,20 +204,19 @@ class _VoiceComposerState extends State<VoiceComposer> {
       }
       _levelsSub = recorder.levels.listen((level) {
         if (!mounted || _state != _Recording.recording) return;
-        setState(() {
-          _levels.add(level);
-          if (_levels.length > 64) _levels.removeAt(0);
-        });
+        final prev = _levels.value;
+        _levels.value = prev.length >= 64
+            ? [...prev.sublist(prev.length - 63), level]
+            : [...prev, level];
       });
-      _limit = Timer(const Duration(milliseconds: maxVoiceMs), () {
-        unawaited(_finish(send: !_locked));
-      });
+      _armLimit(recorder);
       _clock = Timer.periodic(const Duration(milliseconds: 100), (_) {
-        if (!mounted) return;
-        if (recorder.elapsed.inMilliseconds >= maxVoiceMs) {
+        if (!mounted || _state != _Recording.recording) return;
+        final elapsed = recorder.elapsed;
+        if (elapsed.inMilliseconds >= maxVoiceMs) {
           unawaited(_finish(send: !_locked));
-        } else {
-          setState(() {});
+        } else if (elapsed.inSeconds != _elapsed.value.inSeconds) {
+          _elapsed.value = elapsed;
         }
       });
       if (_stopAfterStart) await _finish(send: !_locked);
@@ -291,7 +310,9 @@ class _VoiceComposerState extends State<VoiceComposer> {
         if (!mounted || _recorder != recorder || _state != _Recording.paused) {
           return;
         }
+        _elapsed.value = recorder.elapsed;
         setState(() => _state = _Recording.recording);
+        _armLimit(recorder);
       } else {
         await recorder.pause();
         if (!mounted ||
@@ -299,6 +320,9 @@ class _VoiceComposerState extends State<VoiceComposer> {
             _state != _Recording.recording) {
           return;
         }
+        _limit?.cancel();
+        _limit = null;
+        _elapsed.value = recorder.elapsed;
         setState(() => _state = _Recording.paused);
       }
     } catch (_) {
@@ -422,6 +446,8 @@ class _VoiceComposerState extends State<VoiceComposer> {
     _clock?.cancel();
     _limit?.cancel();
     _stopFocus.dispose();
+    _levels.dispose();
+    _elapsed.dispose();
     unawaited(_levelsSub?.cancel());
     unawaited(_clearPreview());
     // A pending start or finish owns the recorder and disposes it when it resolves.
@@ -443,9 +469,6 @@ class _VoiceComposerState extends State<VoiceComposer> {
     final review = _state == _Recording.review;
     final cancelPending = _cancelPending && !_locked && !review;
     final clip = _clip;
-    final elapsed = clip == null
-        ? _recorder?.elapsed ?? Duration.zero
-        : Duration(milliseconds: clip.durationMs);
     final microphone = Listener(
       behavior: HitTestBehavior.opaque,
       onPointerDown: _pointerDown,
@@ -519,26 +542,54 @@ class _VoiceComposerState extends State<VoiceComposer> {
                 const SizedBox(width: YapSpace.sm),
                 Expanded(
                   child: RepaintBoundary(
-                    child: VoiceWaveform(
-                      levels: clip == null
-                          ? [
-                              ...List<double>.filled(64 - _levels.length, 0),
-                              ..._levels,
-                            ]
-                          : clip.peaks.map((p) => p / 255).toList(),
-                      color: cancelPending ? colors.danger : colors.textMuted,
-                      playedColor: cancelPending
-                          ? colors.danger
-                          : colors.accent,
-                      progress: 1,
-                    ),
+                    child: clip != null
+                        ? VoiceWaveform(
+                            levels: clip.peaks.map((p) => p / 255).toList(),
+                            color: cancelPending
+                                ? colors.danger
+                                : colors.textMuted,
+                            playedColor: cancelPending
+                                ? colors.danger
+                                : colors.accent,
+                            progress: 1,
+                          )
+                        : ValueListenableBuilder<List<double>>(
+                            valueListenable: _levels,
+                            builder: (context, levels, _) => VoiceWaveform(
+                              levels: [
+                                ...List<double>.filled(64 - levels.length, 0),
+                                ...levels,
+                              ],
+                              color: cancelPending
+                                  ? colors.danger
+                                  : colors.textMuted,
+                              playedColor: cancelPending
+                                  ? colors.danger
+                                  : colors.accent,
+                              progress: 1,
+                            ),
+                          ),
                   ),
                 ),
                 const SizedBox(width: YapSpace.sm),
-                Text(
-                  voiceTime(elapsed),
-                  semanticsLabel: VoiceStrings.elapsed(voiceTime(elapsed)),
-                ),
+                if (clip != null)
+                  Text(
+                    voiceTime(Duration(milliseconds: clip.durationMs)),
+                    semanticsLabel: VoiceStrings.elapsed(
+                      voiceTime(Duration(milliseconds: clip.durationMs)),
+                    ),
+                  )
+                else
+                  ValueListenableBuilder<Duration>(
+                    valueListenable: _elapsed,
+                    builder: (context, elapsed, _) {
+                      final formatted = voiceTime(elapsed);
+                      return Text(
+                        formatted,
+                        semanticsLabel: VoiceStrings.elapsed(formatted),
+                      );
+                    },
+                  ),
               ],
             ),
             if (!_locked && !review)

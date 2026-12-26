@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart';
 
@@ -8,13 +10,15 @@ import 'src/core/yap_core.dart';
 import 'src/data/local_store.dart';
 import 'src/state/app_state.dart';
 import 'src/ui/app.dart';
+import 'src/ui/semantics_gate.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Accessibility tree on from the start: screen readers work, and so do the end-to-end tests.
-  // (On web this logs one harmless "Null check operator" error from Flutter's own text-editing
-  // layer at startup; switching it on later breaks text-field focus, so it stays here.)
-  SemanticsBinding.instance.ensureSemantics();
+  // Only force the semantics DOM eagerly for automated E2E runs or explicit opt-in; real users
+  // activate semantics on demand via OS screen readers / Flutter's web accessibility button.
+  if (shouldForceSemantics) {
+    SemanticsBinding.instance.ensureSemantics();
+  }
   Object? failure;
   YapApp? app;
   try {
@@ -25,9 +29,12 @@ Future<void> main() async {
     final core = YapCore(await openBackend());
     final store = await PlatformStore.open();
     app = YapApp(core: core, store: store, serverUrl: defaultServerUrl(), deviceLabel: deviceLabel());
-    await app.boot();
   } catch (e) {
     failure = e;
   }
+  // Paint frame 1 immediately (splash / cached state) while boot() restores the session in the background.
   runApp(YapRoot(app: app, startupError: failure));
+  if (app != null) {
+    unawaited(app.boot());
+  }
 }

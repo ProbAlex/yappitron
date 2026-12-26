@@ -61,6 +61,17 @@ services:
       YAP_LIVEKIT_KEY: ${YAP_LIVEKIT_KEY:-}
       YAP_LIVEKIT_SECRET: ${YAP_LIVEKIT_SECRET:-}
       YAP_LIVEKIT_INTERNAL: http://livekit:7880
+      # Push notifications (optional; empty strings disable). Mount secret key files read-only.
+      YAP_FCM_PROJECT_ID: ${YAP_FCM_PROJECT_ID:-}
+      YAP_FCM_SERVICE_ACCOUNT_FILE: ${YAP_FCM_SERVICE_ACCOUNT_FILE:-}
+      YAP_APNS_KEY_FILE: ${YAP_APNS_KEY_FILE:-}
+      YAP_APNS_KEY_ID: ${YAP_APNS_KEY_ID:-}
+      YAP_APNS_TEAM_ID: ${YAP_APNS_TEAM_ID:-}
+      YAP_APNS_BUNDLE_ID: ${YAP_APNS_BUNDLE_ID:-tech.leafyserver.yappitron}
+      # Moderation & store compliance (Universal Links / Android App Links).
+      YAP_MODERATION_EMAIL: ${YAP_MODERATION_EMAIL:-alex.dial@outlook.com}
+      YAP_APPLE_TEAM_ID: ${YAP_APPLE_TEAM_ID:-}
+      YAP_ANDROID_SHA256: ${YAP_ANDROID_SHA256:-}
       RUST_LOG: warn
     volumes:
       - blobs:/var/lib/yappitron/blobs

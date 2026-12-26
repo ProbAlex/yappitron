@@ -120,8 +120,8 @@ See [CALLS.md](CALLS.md) for the flow.
   make). Only the re-encoded copy is encrypted and uploaded.
 - **HEIC, HEIF, AVIF and TIFF photos** are converted the same way, whatever the quality setting. A photo
   the browser cannot read is not sent: the app says so, and nothing is uploaded.
-- **The native apps** remove metadata from JPEG, PNG, WebP and GIF files by their bytes (see
-  `strip_metadata.dart`). They refuse HEIC, HEIF, AVIF and TIFF, whose metadata they cannot remove.
+- **The native apps** decode photos (including HEIC, HEIF, AVIF, TIFF, JPEG, PNG and WebP) through the platform's native image codec (`ImageIO` on iOS, `ImageDecoder`/`BitmapFactory` on Android), apply EXIF orientation, drop all metadata (location, camera and lens, capture times, comments, embedded thumbnails), and scale according to the photo quality setting; pure-Dart byte stripping (`strip_metadata.dart`) remains the fallback on desktop.
+- **User-submitted abuse reports.** Messages stay end-to-end encrypted; if a user explicitly files a report (`POST /api/v1/reports`) and chooses to attach a message excerpt, that chosen excerpt and reason are stored in `moderation_reports` for 24-hour moderation review. Blocking a user also records a non-content moderation event in `moderation_events`.
 - **The setting "Remove location and camera details from photos" still applies** on the native apps.
   Off, JPEG, PNG and WebP are sent unchanged there. On the web they are sent unchanged only at Original
   quality with the setting off; a photo that must be converted (HEIC and the like) is always converted,

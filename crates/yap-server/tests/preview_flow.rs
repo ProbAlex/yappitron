@@ -43,13 +43,37 @@ async fn site() -> SocketAddr {
             format!("<head><title>big</title></head>{}", "x".repeat(600_000)),
         )
     }
+    async fn amp_image_page() -> impl IntoResponse {
+        (
+            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+            r#"<html><head>
+               <meta property="og:title" content="Encoded image URL">
+               <meta property="og:image" content="/cover.png?w=600&amp;q=80">
+               </head></html>"#,
+        )
+    }
     let app = Router::new()
         .route("/page", get(page))
+        .route("/amp-image", get(amp_image_page))
         .route("/svg-page", get(svg_page))
         .route("/huge", get(huge))
         .route(
             "/cover.png",
-            get(|| async { ([(header::CONTENT_TYPE, "image/png")], PNG) }),
+            get(
+                |axum::extract::RawQuery(q): axum::extract::RawQuery| async move {
+                    if let Some(q) = q
+                        && q.contains("&amp;")
+                    {
+                        return (
+                            StatusCode::BAD_REQUEST,
+                            [(header::CONTENT_TYPE, "text/plain")],
+                            &b"bad query"[..],
+                        )
+                            .into_response();
+                    }
+                    ([(header::CONTENT_TYPE, "image/png")], PNG).into_response()
+                },
+            ),
         )
         .route(
             "/pic.svg",
@@ -113,6 +137,15 @@ async fn builds_a_card_with_title_description_site_and_picture() {
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["url"], format!("http://{addr}/page"));
     assert_eq!(v["title"], "A great article");
+
+    // HTML entities like `&amp;` inside `og:image` URLs are decoded before fetching.
+    let (s, v) = preview(&h, &alice, &format!("http://{addr}/amp-image")).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["image"]["mime"], "image/png");
+    assert_eq!(
+        B64.decode(v["image"]["data"].as_str().unwrap()).unwrap(),
+        PNG
+    );
 }
 
 #[tokio::test]

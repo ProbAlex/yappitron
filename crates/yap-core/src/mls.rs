@@ -9,6 +9,7 @@ use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::{MemoryStorage, OpenMlsRustCrypto};
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 /// MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519
 pub const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
@@ -129,12 +130,17 @@ pub struct TypingFrame {
 /// added (sent just before, delivered just after) can still be read.
 const MAX_PAST_EPOCHS: usize = 5;
 
+type TypingKeyCache = HashMap<Vec<u8>, (u64, [u8; 32])>;
+
 /// One device's MLS identity and state.
 pub struct Device {
     provider: OpenMlsRustCrypto,
     signer: SignatureKeyPair,
     credential: CredentialWithKey,
     name: Vec<u8>,
+    /// Cached `(epoch, key)` live-typing exporter keys per group id.
+    /// Ephemeral (not persisted in [`Device::export`]); invalidated on epoch transitions.
+    typing_keys: Mutex<TypingKeyCache>,
 }
 
 fn credential_for(name: &[u8], signer: &SignatureKeyPair) -> CredentialWithKey {
@@ -156,6 +162,7 @@ impl Device {
             signer,
             credential,
             name: name.to_vec(),
+            typing_keys: Mutex::new(HashMap::new()),
         })
     }
 
@@ -216,6 +223,7 @@ impl Device {
             signer,
             credential,
             name,
+            typing_keys: Mutex::new(HashMap::new()),
         })
     }
 
@@ -263,6 +271,7 @@ impl Device {
             self.credential.clone(),
         )
         .map_err(mls)?;
+        self.invalidate_typing_key(group_id);
         Ok(())
     }
 
@@ -281,7 +290,9 @@ impl Device {
             .map_err(mls)?
             .into_group(&self.provider)
             .map_err(mls)?;
-        Ok(group.group_id().as_slice().to_vec())
+        let group_id = group.group_id().as_slice().to_vec();
+        self.invalidate_typing_key(&group_id);
+        Ok(group_id)
     }
 
     /// Add one or more devices in a single commit and apply it locally right away. Use
@@ -328,7 +339,9 @@ impl Device {
     pub fn confirm_pending(&self, group_id: &[u8]) -> Result<(), Error> {
         self.group(group_id)?
             .merge_pending_commit(&self.provider)
-            .map_err(mls)
+            .map_err(mls)?;
+        self.invalidate_typing_key(group_id);
+        Ok(())
     }
 
     /// Drop the commit staged by [`Device::add_members_staged`]; the group is unchanged.
@@ -383,9 +396,13 @@ impl Device {
             .process_message(&self.provider, protocol)
             .map_err(mls)?;
         match processed.into_content() {
-            ProcessedMessageContent::StagedCommitMessage(staged) => group
-                .merge_staged_commit(&self.provider, *staged)
-                .map_err(mls),
+            ProcessedMessageContent::StagedCommitMessage(staged) => {
+                group
+                    .merge_staged_commit(&self.provider, *staged)
+                    .map_err(mls)?;
+                self.invalidate_typing_key(group_id);
+                Ok(())
+            }
             _ => Err(Error::UnexpectedMessage("expected a commit")),
         }
     }
@@ -480,7 +497,7 @@ impl Device {
     ) -> Result<Vec<u8>, Error> {
         use openmls_traits::signatures::Signer as _;
         let group = self.group(group_id)?;
-        let key = self.typing_key(group_id)?;
+        let key = self.typing_key_for(&group)?;
         let mut frame = crate::typing::seal(
             &key,
             group.epoch().as_u64(),
@@ -512,7 +529,8 @@ impl Device {
         if epoch != group.epoch().as_u64() {
             return Err(Error::Typing("different epoch"));
         }
-        let opened = crate::typing::open(&self.typing_key(group_id)?, group_id, body)
+        let key = self.typing_key_for(&group)?;
+        let opened = crate::typing::open(&key, group_id, body)
             .map_err(|_| Error::Typing("cannot be opened"))?;
         let member = group
             .member_at(LeafNodeIndex::new(opened.leaf))
@@ -538,16 +556,52 @@ impl Device {
         })
     }
 
+    fn invalidate_typing_key(&self, group_id: &[u8]) {
+        self.typing_keys
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(group_id);
+    }
+
+    fn typing_key_for(&self, group: &MlsGroup) -> Result<[u8; 32], Error> {
+        let group_id = group.group_id().as_slice();
+        if !group.is_active() {
+            self.invalidate_typing_key(group_id);
+            return group
+                .export_secret(self.provider.crypto(), TYPING_KEY_LABEL, &[], 32)
+                .map_err(mls)?
+                .try_into()
+                .map_err(|_| Error::UnexpectedMessage("exporter returned wrong length"));
+        }
+
+        let epoch = group.epoch().as_u64();
+        {
+            let cache = self.typing_keys.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(&(cached_epoch, key)) = cache.get(group_id)
+                && cached_epoch == epoch
+            {
+                return Ok(key);
+            }
+        }
+
+        let secret = group
+            .export_secret(self.provider.crypto(), TYPING_KEY_LABEL, &[], 32)
+            .map_err(mls)?;
+        let key: [u8; 32] = secret
+            .try_into()
+            .map_err(|_| Error::UnexpectedMessage("exporter returned wrong length"))?;
+        self.typing_keys
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(group_id.to_vec(), (epoch, key));
+        Ok(key)
+    }
+
     /// 32-byte key for live-typing frames, derived from the current epoch's exporter secret.
     /// Both members derive the same key; it changes every epoch.
     pub fn typing_key(&self, group_id: &[u8]) -> Result<[u8; 32], Error> {
-        let secret = self
-            .group(group_id)?
-            .export_secret(self.provider.crypto(), TYPING_KEY_LABEL, &[], 32)
-            .map_err(mls)?;
-        secret
-            .try_into()
-            .map_err(|_| Error::UnexpectedMessage("exporter returned wrong length"))
+        let group = self.group(group_id)?;
+        self.typing_key_for(&group)
     }
 }
 
@@ -561,4 +615,178 @@ pub fn key_package_signer(key_package: &[u8]) -> Result<Vec<u8>, Error> {
         .validate(provider.crypto(), ProtocolVersion::Mls10)
         .map_err(mls)?;
     Ok(kp.leaf_node().signature_key().as_slice().to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::typing;
+
+    #[test]
+    fn typing_key_cache_reuses_within_epoch_and_rotates_on_commit() {
+        let gid = b"typing-cache-conv";
+        let alice = Device::new(b"alice/phone").unwrap();
+        let bob = Device::new(b"bob/laptop").unwrap();
+        alice.create_conversation(gid).unwrap();
+        let (_commit, welcome) = alice
+            .add_members(gid, &[&bob.key_package().unwrap()])
+            .unwrap();
+        bob.join(&welcome).unwrap();
+
+        let epoch1 = alice.epoch(gid).unwrap();
+        assert_eq!(bob.epoch(gid).unwrap(), epoch1);
+
+        // Cache starts empty until first typing operation.
+        assert!(alice.typing_keys.lock().unwrap().is_empty());
+
+        // Key is derived once, cached for epoch 1, and remains identical across calls.
+        let k1_a = alice.typing_key(gid).unwrap();
+        let k1_a_again = alice.typing_key(gid).unwrap();
+        assert_eq!(k1_a, k1_a_again);
+        assert_eq!(
+            alice.typing_keys.lock().unwrap().get(gid.as_slice()),
+            Some(&(epoch1, k1_a))
+        );
+
+        let frame_e1_a = alice
+            .typing_seal(gid, 1, typing::MODE_PREVIEW, "epoch 1 draft")
+            .unwrap();
+        let opened = bob.typing_open(gid, &frame_e1_a).unwrap();
+        assert_eq!(opened.text, "epoch 1 draft");
+        assert_eq!(opened.sender, b"alice/phone");
+        assert_eq!(
+            bob.typing_keys.lock().unwrap().get(gid.as_slice()),
+            Some(&(epoch1, k1_a))
+        );
+
+        // Multiple frames in the same epoch reuse the cached key cleanly.
+        let frame_e1_b = bob
+            .typing_seal(gid, 2, typing::MODE_PREVIEW, "still epoch 1")
+            .unwrap();
+        assert_eq!(
+            alice.typing_open(gid, &frame_e1_b).unwrap().text,
+            "still epoch 1"
+        );
+        assert_eq!(alice.typing_key(gid).unwrap(), k1_a);
+        assert_eq!(bob.typing_key(gid).unwrap(), k1_a);
+
+        // Advance the epoch by adding Carol: Alice's commit immediately invalidates her cache.
+        let carol = Device::new(b"carol/phone").unwrap();
+        let (commit, welcome) = alice
+            .add_members(gid, &[&carol.key_package().unwrap()])
+            .unwrap();
+        assert!(
+            !alice
+                .typing_keys
+                .lock()
+                .unwrap()
+                .contains_key(gid.as_slice()),
+            "commit must invalidate cached key immediately"
+        );
+
+        let epoch2 = alice.epoch(gid).unwrap();
+        assert_eq!(epoch2, epoch1 + 1);
+        let k2_a = alice.typing_key(gid).unwrap();
+        assert_ne!(k2_a, k1_a, "typing key must rotate on epoch advance");
+        assert_eq!(
+            alice.typing_keys.lock().unwrap().get(gid.as_slice()),
+            Some(&(epoch2, k2_a))
+        );
+
+        // Cross-epoch frames must fail before Bob catches up.
+        let frame_e2_a = alice
+            .typing_seal(gid, 3, typing::MODE_PREVIEW, "epoch 2 draft")
+            .unwrap();
+        assert!(
+            matches!(
+                bob.typing_open(gid, &frame_e2_a),
+                Err(Error::Typing("different epoch"))
+            ),
+            "Bob (on epoch 1) must reject epoch 2 frame"
+        );
+        assert!(
+            matches!(
+                alice.typing_open(gid, &frame_e1_b),
+                Err(Error::Typing("different epoch"))
+            ),
+            "Alice (on epoch 2) must reject epoch 1 frame"
+        );
+        // Even raw AEAD decryption with the mismatched epoch key fails.
+        let unsigned_e1 = &frame_e1_a[..frame_e1_a.len() - typing::SIG_LEN];
+        let unsigned_e2 = &frame_e2_a[..frame_e2_a.len() - typing::SIG_LEN];
+        assert!(typing::open(&k2_a, gid, unsigned_e1).is_err());
+        assert!(typing::open(&k1_a, gid, unsigned_e2).is_err());
+
+        // Bob applies the commit and Carol joins: Bob's cache invalidates immediately and
+        // everyone derives the identical new epoch-2 key.
+        bob.apply_commit(gid, &commit).unwrap();
+        assert!(
+            !bob.typing_keys.lock().unwrap().contains_key(gid.as_slice()),
+            "apply_commit must invalidate cached key immediately"
+        );
+        carol.join(&welcome).unwrap();
+
+        assert_eq!(bob.typing_key(gid).unwrap(), k2_a);
+        assert_eq!(carol.typing_key(gid).unwrap(), k2_a);
+        assert_eq!(
+            bob.typing_open(gid, &frame_e2_a).unwrap().text,
+            "epoch 2 draft"
+        );
+        assert_eq!(
+            carol.typing_open(gid, &frame_e2_a).unwrap().text,
+            "epoch 2 draft"
+        );
+        // Epoch-1 frames remain rejected on epoch 2.
+        assert!(matches!(
+            bob.typing_open(gid, &frame_e1_a),
+            Err(Error::Typing("different epoch"))
+        ));
+
+        // Removing Carol invalidates her cached epoch-2 key and cuts off typing access.
+        let remove_commit = alice.remove_members_staged(gid, &[b"carol/"]).unwrap();
+        alice.confirm_pending(gid).unwrap();
+        assert!(
+            !alice
+                .typing_keys
+                .lock()
+                .unwrap()
+                .contains_key(gid.as_slice()),
+            "confirm_pending must invalidate cached key"
+        );
+        bob.apply_commit(gid, &remove_commit).unwrap();
+        carol.apply_commit(gid, &remove_commit).unwrap();
+        assert!(
+            !carol
+                .typing_keys
+                .lock()
+                .unwrap()
+                .contains_key(gid.as_slice()),
+            "removed device's cached key must be cleared"
+        );
+        assert!(carol.typing_key(gid).is_err());
+        assert!(
+            carol
+                .typing_seal(gid, 4, typing::MODE_PREVIEW, "evicted")
+                .is_err()
+        );
+
+        let k3_a = alice.typing_key(gid).unwrap();
+        assert_eq!(k3_a, bob.typing_key(gid).unwrap());
+        assert_ne!(k3_a, k2_a);
+        let frame_e3 = alice
+            .typing_seal(gid, 5, typing::MODE_PREVIEW, "after removal")
+            .unwrap();
+        assert!(carol.typing_open(gid, &frame_e3).is_err());
+        assert_eq!(
+            bob.typing_open(gid, &frame_e3).unwrap().text,
+            "after removal"
+        );
+
+        // Export + import starts with a fresh empty cache and derives the same epoch key.
+        let export_key = [7u8; 32];
+        let blob = alice.export(&export_key).unwrap();
+        let restored = Device::import(&blob, &export_key).unwrap();
+        assert!(restored.typing_keys.lock().unwrap().is_empty());
+        assert_eq!(restored.typing_key(gid).unwrap(), k3_a);
+    }
 }

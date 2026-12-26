@@ -40,4 +40,6 @@ native!(
     kdf_slow_is_deterministic_salted_and_strict,
     api_errors_are_returned_not_panicked,
     api_password_login_through_the_byte_api,
+    typing_keys_stay_identical_within_epoch_and_rotate_on_commit,
+    api_parallel_registrations_and_logins_succeed,
 );

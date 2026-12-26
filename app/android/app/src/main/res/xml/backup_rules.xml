@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Exclude all app data from Android Auto Backup (API <= 30).
+  Yappitron stores sealed MLS state and Keystore-wrapped credentials locally; backing them up
+  to unencrypted or cloud-managed backups would break device-bound key isolation.
+-->
+<full-backup-content>
+    <exclude domain="root" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="external" path="." />
+</full-backup-content>

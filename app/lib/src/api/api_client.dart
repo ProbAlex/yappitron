@@ -144,6 +144,9 @@ class ApiClient {
     return r.json;
   }
 
+  static const _defaultTimeout = Duration(seconds: 30);
+  static const _blobTimeout = Duration(seconds: 120);
+
   /// One request. Does not throw for HTTP error statuses (the caller reads the body); only a
   /// connection failure throws.
   Future<({int status, Map<String, dynamic> json})> _sendRaw(String method, String path, Object? body) async {
@@ -151,45 +154,52 @@ class ApiClient {
     request.headers['content-type'] = 'application/json';
     if (token != null) request.headers['authorization'] = 'Bearer $token';
     if (body != null) request.body = jsonEncode(body);
-    final http.StreamedResponse streamed;
+    final int status;
+    final String text;
     try {
-      streamed = await _http.send(request);
+      final streamed = await _http.send(request).timeout(_defaultTimeout);
+      status = streamed.statusCode;
+      text = await streamed.stream.bytesToString().timeout(_defaultTimeout);
     } catch (e) {
       throw ApiException(0, 'Cannot reach the server', cause: e);
     }
-    final text = await streamed.stream.bytesToString();
     Map<String, dynamic> json = const {};
     if (text.isNotEmpty) {
       try {
         json = jsonDecode(text) as Map<String, dynamic>;
       } catch (_) {}
     }
-    return (status: streamed.statusCode, json: json);
+    return (status: status, json: json);
   }
 
   // ----- attachments (encrypted files; see docs/MEDIA.md) -----
 
   /// Upload an already-encrypted file into a conversation. Returns the blob id.
   Future<String> uploadBlob(String conversationId, Uint8List sealed) async {
-    final request = http.Request('PUT', base.replace(path: '/api/v1/conversations/$conversationId/blobs'))
-      ..bodyBytes = sealed;
-    request.headers['content-type'] = 'application/octet-stream';
-    if (token != null) request.headers['authorization'] = 'Bearer $token';
-    final http.StreamedResponse streamed;
-    try {
-      streamed = await _http.send(request);
-    } catch (e) {
-      throw ApiException(0, 'Cannot reach the server', cause: e);
+    for (var attempt = 0;; attempt++) {
+      final request = http.Request('PUT', base.replace(path: '/api/v1/conversations/$conversationId/blobs'))
+        ..bodyBytes = sealed;
+      request.headers['content-type'] = 'application/octet-stream';
+      if (token != null) request.headers['authorization'] = 'Bearer $token';
+      final int status;
+      final String text;
+      try {
+        final streamed = await _http.send(request).timeout(_blobTimeout);
+        status = streamed.statusCode;
+        text = await streamed.stream.bytesToString().timeout(_blobTimeout);
+      } catch (e) {
+        if (attempt == 0) continue; // stale keep-alive socket: retry once
+        throw ApiException(0, 'Cannot reach the server', cause: e);
+      }
+      Map<String, dynamic> json = const {};
+      try {
+        json = jsonDecode(text) as Map<String, dynamic>;
+      } catch (_) {}
+      if (status >= 400) {
+        throw ApiException(status, (json['error'] as String?) ?? 'Upload failed ($status)');
+      }
+      return json['id'] as String;
     }
-    final text = await streamed.stream.bytesToString();
-    Map<String, dynamic> json = const {};
-    try {
-      json = jsonDecode(text) as Map<String, dynamic>;
-    } catch (_) {}
-    if (streamed.statusCode >= 400) {
-      throw ApiException(streamed.statusCode, (json['error'] as String?) ?? 'Upload failed (${streamed.statusCode})');
-    }
-    return json['id'] as String;
   }
 
   /// Download an encrypted file (still encrypted).
@@ -198,8 +208,8 @@ class ApiClient {
       final request = http.Request('GET', base.replace(path: '/api/v1/blobs/$id'));
       if (token != null) request.headers['authorization'] = 'Bearer $token';
       try {
-        final streamed = await _http.send(request);
-        final bytes = await streamed.stream.toBytes();
+        final streamed = await _http.send(request).timeout(_blobTimeout);
+        final bytes = await streamed.stream.toBytes().timeout(_blobTimeout);
         if (streamed.statusCode >= 400) {
           throw ApiException(streamed.statusCode, streamed.statusCode == 404 ? 'This file is no longer available' : 'Download failed (${streamed.statusCode})');
         }
@@ -274,6 +284,34 @@ class ApiClient {
   }
 
   Future<String> me() async => (await _send('GET', '/api/v1/me'))['username'] as String;
+
+  /// Revoke the current session on the server and close this device's WebSocket.
+  Future<void> logout() => _send('POST', '/api/v1/logout', null, false);
+
+  /// Submit a voluntary moderation report (see crates/yap-server/src/moderation.rs).
+  Future<String> submitReport({
+    required String reason,
+    String? targetUsername,
+    String? conversationId,
+    int? messageSeq,
+    String? details,
+    String? excerpt,
+  }) async {
+    final r = await _send(
+      'POST',
+      '/api/v1/reports',
+      {
+        'reason': reason,
+        if (targetUsername != null && targetUsername.isNotEmpty) 'target_username': targetUsername,
+        if (conversationId != null && conversationId.isNotEmpty) 'conversation_id': conversationId,
+        'message_seq': ?messageSeq,
+        if (details != null && details.isNotEmpty) 'details': details,
+        if (excerpt != null && excerpt.isNotEmpty) 'excerpt': excerpt,
+      },
+      false,
+    );
+    return (r['id'] as String?) ?? '';
+  }
 
   // ----- devices -----
 
@@ -483,10 +521,21 @@ class ApiClient {
   Future<Map<String, dynamic>> callsConfig() => _send('GET', '/api/v1/calls/config');
 
   /// A join token for one call. Everyone who uses the same [callId] is in the same room.
-  Future<({String token, String url})> callToken(String conversationId, String callId) async {
-    final j = await _send('POST', '/api/v1/conversations/$conversationId/call', {'call_id': callId});
+  Future<({String token, String url})> callToken(String conversationId, String callId, {bool video = false}) async {
+    final j = await _send('POST', '/api/v1/conversations/$conversationId/call', {
+      'call_id': callId,
+      if (video) 'video': true,
+    });
     return (token: j['token'] as String, url: j['url'] as String);
   }
+
+  /// Alias for [callToken] matching `POST /api/v1/conversations/{id}/call`.
+  Future<({String token, String url})> startCall(String conversationId, String callId, {bool video = false}) =>
+      callToken(conversationId, callId, video: video);
+
+  /// Dismiss a ringing call on offline devices (`POST /api/v1/conversations/{id}/call/cancel`).
+  Future<void> cancelCall(String conversationId, String callId) =>
+      _send('POST', '/api/v1/conversations/$conversationId/call/cancel', {'call_id': callId});
 
   /// The call id of the active call in [conversationId], or null when the SFU answered and no
   /// call is active. A 502 means the gateway could not check with the SFU; callers must not treat
@@ -575,7 +624,17 @@ class ApiClient {
   /// Writes [data] if [version] is still the stored one. A stale version is not an error: it comes
   /// back as [SettingsConflict] with the current copy (HTTP 409). Other failures throw.
   Future<SettingsWrite> putSettings({required int version, required Uint8List data}) async {
-    final r = await _sendRaw('PUT', '/api/v1/account/settings', {'version': version, 'data': b64e(data)});
+    final body = {'version': version, 'data': b64e(data)};
+    ({int status, Map<String, dynamic> json}) r;
+    try {
+      r = await _sendRaw('PUT', '/api/v1/account/settings', body);
+    } on ApiException catch (e) {
+      if (e.status == 0 && e.cause != null) {
+        r = await _sendRaw('PUT', '/api/v1/account/settings', body);
+      } else {
+        rethrow;
+      }
+    }
     final status = r.status;
     final json = r.json;
     if (status == 409) {
@@ -602,15 +661,35 @@ class ApiClient {
   Future<void> deleteArchive(String conversation, List<int> seqs) =>
       _send('DELETE', '/api/v1/archive/$conversation', {'seqs': seqs});
 
+  /// Remove ALL of this account's archive entries for [conversation] in one call.
+  Future<void> deleteArchiveAll(String conversation) =>
+      _send('DELETE', '/api/v1/archive/$conversation', {'all': true});
+
   // ----- push notifications (docs/PUSH.md; the server side is crates/yap-server/src/push) -----
 
-  /// The public VAPID key (web) and whether native push is on: `{web: {vapid_public}|null, fcm: bool}`.
+  /// The public VAPID key (web) and whether native push / APNs VoIP are on:
+  /// `{web: {vapid_public}|null, fcm: bool, apns_voip: bool}`.
   Future<Map<String, dynamic>> pushConfig() => _send('GET', '/api/v1/push/config');
 
   /// This device's subscription, replacing any earlier one. [body] is built by pushSubscriptionBody.
   Future<void> putPushSubscription(Map<String, Object?> body) => _send('PUT', '/api/v1/push/subscription', body);
 
   Future<void> deletePushSubscription() => _send('DELETE', '/api/v1/push/subscription');
+
+  /// Register or update this iOS device's PushKit VoIP token (`PUT /api/v1/push/voip`).
+  Future<void> putVoipPush({
+    required String token,
+    required bool sandbox,
+    required bool showSender,
+  }) =>
+      _send('PUT', '/api/v1/push/voip', {
+        'token': token,
+        'sandbox': sandbox,
+        'show_sender': showSender,
+      });
+
+  /// Remove this iOS device's PushKit VoIP token (`DELETE /api/v1/push/voip`).
+  Future<void> deleteVoipPush() => _send('DELETE', '/api/v1/push/voip');
 
   /// This device's muted chats: conversation id to the mute's end (epoch ms), or -1 for until off.
   Future<void> putPushMuted(Map<String, int> muted) => _send('PUT', '/api/v1/push/muted', {'muted': muted});

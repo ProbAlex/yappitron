@@ -269,6 +269,13 @@ class _RecoveryEntryDialogState extends State<_RecoveryEntryDialog> {
           _error = e.message;
         });
       }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = 'Something went wrong. Try again.';
+        });
+      }
     }
   }
 
@@ -495,6 +502,8 @@ class _ApprovalDialogState extends State<_ApprovalDialog> {
       if (mounted) Navigator.pop(context);
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Something went wrong. Try again.');
     }
   }
 
@@ -513,6 +522,13 @@ class _ApprovalDialogState extends State<_ApprovalDialog> {
           _error = e.message;
         });
       }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = 'Something went wrong. Try again.';
+        });
+      }
     }
   }
 
@@ -528,7 +544,9 @@ class _ApprovalDialogState extends State<_ApprovalDialog> {
         if (snap.hasError) {
           final e = snap.error;
           body = Text(
-            e is ApiException ? e.message : '$e',
+            e is ApiException && e.message.trim().isNotEmpty
+                ? e.message
+                : 'Something went wrong. Check your connection and try again.',
             style: TextStyle(color: c.danger),
           );
         } else if (data == null) {

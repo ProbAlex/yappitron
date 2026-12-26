@@ -9,6 +9,7 @@ import 'package:yappitron/src/core/yap_core.dart';
 import 'package:yappitron/src/data/local_store.dart';
 import 'package:yappitron/src/state/app_state.dart';
 import 'package:yappitron/src/state/settings.dart';
+import 'package:yappitron/src/state/settings_device.dart';
 import 'package:yappitron/src/ui/settings/accent_picker.dart';
 import 'package:yappitron/src/ui/settings/app_lock.dart';
 import 'package:yappitron/src/ui/settings/settings_screen.dart';
@@ -150,6 +151,83 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text(SettingsStrings.lockEnterPin), findsNothing);
     expectNoErrors(tester, 'unlocking');
+    app.dispose();
+  });
+
+  testWidgets('app lock PIN field supports long-press selection above Navigator without Overlay error', (tester) async {
+    await useSize(tester, const Size(390, 844));
+    final app = makeApp();
+    await app.device.setPin('1357');
+    // Mount AppLockGate inside MaterialApp.builder (above the Navigator), matching YapRoot.
+    await tester.pumpWidget(MaterialApp(
+      theme: yapTheme(Brightness.light),
+      builder: (context, child) => AppLockGate(app: app, child: child!),
+      home: const Scaffold(body: Center(child: Text('the chats'))),
+    ));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text(SettingsStrings.lockEnterPin), findsOneWidget);
+
+    final pinField = find.byType(TextField);
+    expect(Overlay.maybeOf(tester.element(pinField)), isNotNull);
+    expect(Material.maybeOf(tester.element(pinField)), isNotNull);
+    await tester.enterText(pinField, '1357');
+    await tester.pump();
+    await tester.longPress(pinField);
+    await tester.pump(const Duration(milliseconds: 100));
+    tester.state<EditableTextState>(find.byType(EditableText)).showToolbar();
+    await tester.pump(const Duration(milliseconds: 200));
+    expectNoErrors(tester, 'long-pressing and opening selection toolbar on the PIN field');
+
+    await tester.tap(find.text(SettingsStrings.unlock));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text(SettingsStrings.lockEnterPin), findsNothing);
+    expectNoErrors(tester, 'unlocking after PIN text selection');
+    app.dispose();
+  });
+
+  testWidgets('app lock survives repeated lock -> unlock -> lock -> unlock cycles cleanly', (tester) async {
+    await useSize(tester, const Size(390, 844));
+    final app = makeApp();
+    await app.device.setPin('1357');
+    await app.device.setLockTimeout(LockTimeout.immediately);
+
+    var rebuildCount = 0;
+    Widget buildRoot() => MaterialApp(
+      theme: yapTheme(Brightness.light),
+      builder: (context, child) => AppLockGate(app: app, child: child!),
+      home: Scaffold(body: Center(child: Text('the chats $rebuildCount'))),
+    );
+
+    await tester.pumpWidget(buildRoot());
+    await tester.pump(const Duration(milliseconds: 50));
+
+    for (var cycle = 0; cycle < 3; cycle++) {
+      expect(find.text(SettingsStrings.lockEnterPin), findsOneWidget, reason: 'locked in cycle $cycle');
+
+      // Force a parent rebuild while locked to exercise _LockOverlayState.didUpdateWidget.
+      rebuildCount++;
+      await tester.pumpWidget(buildRoot());
+      await tester.pump(const Duration(milliseconds: 20));
+      expectNoErrors(tester, 'rebuilding while locked (cycle $cycle)');
+
+      await tester.enterText(find.byType(TextField), '1357');
+      await tester.tap(find.text(SettingsStrings.unlock));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text(SettingsStrings.lockEnterPin), findsNothing, reason: 'unlocked in cycle $cycle');
+      expectNoErrors(tester, 'unlocking in cycle $cycle');
+
+      if (cycle < 2) {
+        // Background and resume to re-trigger the lock.
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump(const Duration(milliseconds: 20));
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump(const Duration(milliseconds: 50));
+        expectNoErrors(tester, 're-locking after cycle $cycle');
+      }
+    }
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    expectNoErrors(tester, 'disposing after repeated lock/unlock cycles');
     app.dispose();
   });
 

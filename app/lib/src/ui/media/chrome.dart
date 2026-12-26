@@ -4,6 +4,7 @@
 
 import 'dart:ui' show FontFeature, ImageFilter;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/glass_bar.dart';
@@ -41,9 +42,15 @@ class InkGlass extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final allowed = GlassBar.blurAllowed(context);
+    final highContrast = MediaQuery.highContrastOf(context);
+    // Skip BackdropFilter on the web to avoid expensive CanvasKit blur passes inside scrolling
+    // chat lists and over <video> elements; fall back to a translucent dark surface instead.
+    final allowed = !kIsWeb && GlassBar.blurAllowed(context);
+    final alpha = allowed
+        ? opacity
+        : (kIsWeb && !highContrast ? 0.78 : 0.9);
     final body = DecoratedBox(
-      decoration: BoxDecoration(color: inkColor.withValues(alpha: allowed ? opacity : 0.9)),
+      decoration: BoxDecoration(color: inkColor.withValues(alpha: alpha)),
       child: Padding(padding: padding ?? EdgeInsets.zero, child: child),
     );
     return ClipRRect(

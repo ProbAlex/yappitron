@@ -6,7 +6,11 @@ import 'package:material_ui/material_ui.dart';
 import '../../api/api_client.dart';
 import '../../state/app_state.dart';
 import '../../state/models.dart';
+import '../chat_screen.dart';
+import '../moderation/report_sheet.dart';
+import '../shell_nav.dart';
 import '../strings/chat.dart';
+import '../strings/moderation.dart';
 import '../theme/skeleton.dart';
 import '../theme/theme.dart';
 import '../theme/widgets.dart';
@@ -48,11 +52,13 @@ class RequestBar extends StatelessWidget {
     BuildContext context,
     Future<void> Function() action,
   ) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       await action();
     } on ApiException catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      final target = context.mounted ? (ScaffoldMessenger.maybeOf(context) ?? messenger) : messenger;
+      if (target != null && target.mounted) {
+        target.showSnackBar(SnackBar(content: Text(e.message)));
       }
     }
   }
@@ -112,6 +118,16 @@ class RequestBar extends StatelessWidget {
                 onPressed: () => _run(context, () => app.decline(conversation)),
                 child: const Text(ChatStrings.decline),
               ),
+              TextButton.icon(
+                icon: const Icon(Icons.flag_outlined, size: 18),
+                label: const Text(ModerationStrings.reportAction),
+                onPressed: () => showReportSheet(
+                  context,
+                  app,
+                  targetUsername: conversation.peer,
+                  conversationId: conversation.id,
+                ),
+              ),
               TextButton(
                 onPressed: () => _confirmBlock(context),
                 child: const Text(ChatStrings.block),
@@ -148,11 +164,25 @@ class StaleBar extends StatelessWidget {
             children: [
               FilledButton(
                 onPressed: () async {
+                  final messenger = ScaffoldMessenger.maybeOf(context);
                   try {
-                    await app.startConversation(conversation.peer);
+                    final newId = await app.startConversation(conversation.peer);
+                    if (!context.mounted) return;
+                    if (!openConversationInShell(app, newId)) {
+                      final nav = Navigator.of(context);
+                      final route = MaterialPageRoute<void>(
+                        builder: (_) => ChatScreen(app: app, conversationId: newId),
+                      );
+                      if (nav.canPop()) {
+                        nav.pushReplacement(route);
+                      } else {
+                        nav.push(route);
+                      }
+                    }
                   } on ApiException catch (e) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+                    final target = context.mounted ? (ScaffoldMessenger.maybeOf(context) ?? messenger) : messenger;
+                    if (target != null && target.mounted) {
+                      target.showSnackBar(SnackBar(content: Text(e.message)));
                     }
                   }
                 },

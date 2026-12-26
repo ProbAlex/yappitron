@@ -16,9 +16,13 @@ import 'chat_controller.dart';
 /// Height of the pinned-message bar that sits under the chat header.
 const double kPinnedBarHeight = 44;
 
-String _who(ChatMessage m) {
+String _who(ChatMessage m, Conversation conversation) {
   if (m.mine) return GroupStrings.you;
-  return m.sender.isEmpty ? GroupStrings.you : m.sender;
+  if (m.sender.isNotEmpty) return m.sender;
+  if (!conversation.isGroup && conversation.peer.isNotEmpty) {
+    return conversation.peer;
+  }
+  return 'Someone';
 }
 
 /// The slim bar under the header showing the newest pinned message. Tapping it jumps to the
@@ -50,7 +54,7 @@ class PinnedMessagesBar extends StatelessWidget {
     final c = context.yap;
     final theme = Theme.of(context);
     final top = messages.first;
-    final sender = _who(top);
+    final sender = _who(top, conversation);
     final preview = top.summary;
     final count = messages.length;
     void jump() => ChatActionsScope.maybeOf(context)?.scrollToSeq(top.seq);
@@ -65,7 +69,10 @@ class PinnedMessagesBar extends StatelessWidget {
         child: InkWell(
           onTap: jump,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: YapSpace.sm),
+            padding: const EdgeInsets.symmetric(
+              horizontal: YapSpace.sm,
+              vertical: YapSpace.xs,
+            ),
             child: Row(
               children: [
                 Icon(Icons.push_pin_rounded, size: 16, color: c.accent),
@@ -101,55 +108,57 @@ class PinnedMessagesBar extends StatelessWidget {
       ),
     );
 
-    return SizedBox(
-      height: kPinnedBarHeight,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: kPinnedBarHeight),
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: c.surfaceRaised,
           border: Border(bottom: BorderSide(color: c.divider)),
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(child: main),
-            if (count > 1)
-              Padding(
-                padding: const EdgeInsets.only(right: YapSpace.xs),
-                child: Semantics(
-                  container: true,
-                  button: true,
-                  label: PinStrings.count(count),
-                  hint: PinStrings.openPinned(count),
-                  onTap: () => _openSheet(context),
-                  excludeSemantics: true,
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      customBorder: const StadiumBorder(),
-                      onTap: () => _openSheet(context),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          minWidth: YapSpace.tapTarget,
-                          minHeight: YapSpace.tapTarget,
-                        ),
-                        child: Center(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: YapSpace.sm,
-                              vertical: YapSpace.xxs,
-                            ),
-                            decoration: BoxDecoration(
-                              color: c.accentSoft,
-                              borderRadius: BorderRadius.circular(YapRadius.pill),
-                              border: Border.all(
-                                color: c.accent.withValues(alpha: 0.4),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: main),
+              if (count > 1)
+                Padding(
+                  padding: const EdgeInsets.only(right: YapSpace.xs),
+                  child: Semantics(
+                    container: true,
+                    button: true,
+                    label: PinStrings.count(count),
+                    hint: PinStrings.openPinned(count),
+                    onTap: () => _openSheet(context),
+                    excludeSemantics: true,
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        customBorder: const StadiumBorder(),
+                        onTap: () => _openSheet(context),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            minWidth: YapSpace.tapTarget,
+                            minHeight: YapSpace.tapTarget,
+                          ),
+                          child: Center(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: YapSpace.sm,
+                                vertical: YapSpace.xxs,
                               ),
-                            ),
-                            child: Text(
-                              PinStrings.count(count),
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: c.onAccentSoft,
-                                fontWeight: FontWeight.w600,
+                              decoration: BoxDecoration(
+                                color: c.accentSoft,
+                                borderRadius: BorderRadius.circular(YapRadius.pill),
+                                border: Border.all(
+                                  color: c.accent.withValues(alpha: 0.4),
+                                ),
+                              ),
+                              child: Text(
+                                PinStrings.count(count),
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: c.onAccentSoft,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                           ),
@@ -158,8 +167,8 @@ class PinnedMessagesBar extends StatelessWidget {
                     ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -188,6 +197,27 @@ class _PinnedMessagesSheet extends StatefulWidget {
 
 class _PinnedMessagesSheetState extends State<_PinnedMessagesSheet> {
   String? _error;
+  late Listenable _listenable;
+
+  Listenable _createListenable() => Listenable.merge([
+        widget.app.messagesChanges(widget.conversation.id),
+        widget.app.rootChanges,
+      ]);
+
+  @override
+  void initState() {
+    super.initState();
+    _listenable = _createListenable();
+  }
+
+  @override
+  void didUpdateWidget(_PinnedMessagesSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app ||
+        oldWidget.conversation.id != widget.conversation.id) {
+      _listenable = _createListenable();
+    }
+  }
 
   Future<void> _unpin(ChatMessage m) async {
     try {
@@ -265,7 +295,7 @@ class _PinnedMessagesSheetState extends State<_PinnedMessagesSheet> {
             ),
           Expanded(
             child: ListenableBuilder(
-              listenable: app,
+              listenable: _listenable,
               builder: (context, _) {
                 final pins = app.pinnedMessages(conversation.id);
                 if (pins.isEmpty) {
@@ -288,6 +318,7 @@ class _PinnedMessagesSheetState extends State<_PinnedMessagesSheet> {
                   itemBuilder: (context, i) {
                     final m = pins[i];
                     return _PinnedRow(
+                      conversation: conversation,
                       message: m,
                       onTap: () => Navigator.pop(context, m.seq),
                       onUnpin: () => _unpin(m),
@@ -305,10 +336,12 @@ class _PinnedMessagesSheetState extends State<_PinnedMessagesSheet> {
 
 class _PinnedRow extends StatelessWidget {
   const _PinnedRow({
+    required this.conversation,
     required this.message,
     required this.onTap,
     required this.onUnpin,
   });
+  final Conversation conversation;
   final ChatMessage message;
   final VoidCallback onTap;
   final VoidCallback onUnpin;
@@ -317,7 +350,7 @@ class _PinnedRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.yap;
     final theme = Theme.of(context);
-    final sender = _who(message);
+    final sender = _who(message, conversation);
     final preview = message.summary;
     final time = shortTime(message.time);
     return Row(

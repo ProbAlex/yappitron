@@ -590,4 +590,7 @@ class _PinApi implements ApiClient {
 class _NoBackend implements CoreBackend {
   @override
   Uint8List call(Uint8List request) => throw StateError('no core in this test');
+
+  @override
+  Future<Uint8List> callAsync(Uint8List request) async => call(request);
 }

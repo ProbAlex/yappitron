@@ -13,15 +13,40 @@ extension YapAppBlocking on YapApp {
   /// Load the server's list (at sign-in and on each refresh).
   Future<void> refreshBlocks() async {
     blockedUsernames = (await api.blocks()).toSet();
-    notifyListeners();
+    _notifyStateChange(mlsChanged: false);
   }
 
-  /// Block [input]. They are not told. The server also declines a request waiting from them, and
-  /// the same happens here.
+  /// Block [input]. They are not told. Optimistically hides their messages and dismisses any
+  /// active incoming call from them immediately, rolling back if the server request fails.
   Future<void> blockUser(String input) async {
     final name = _canonical(input);
     if (name == username) throw ApiException(0, 'You cannot block yourself');
-    await api.block(name);
+    final alreadyBlocked = blockedUsernames.contains(name);
+    blockedUsernames = {...blockedUsernames, name};
+    var dismissedRing = false;
+    for (final c in _convs.values) {
+      if (c.incomingCall?.from.toLowerCase() == name) {
+        final nativeUuid = c.incomingCall?.nativeUuid;
+        calls.ringTimers[c.id]?.cancel();
+        calls.ringTimers.remove(c.id);
+        c.incomingCall = null;
+        dismissedRing = true;
+        if (nativeUuid != null) {
+          unawaited(calls.nativeBridge.dismissIncomingCall(uuid: nativeUuid));
+        }
+      }
+    }
+    if (dismissedRing) _syncRingtoneState();
+    _notifyStateChange(mlsChanged: false, forceCall: dismissedRing);
+    try {
+      await api.block(name);
+    } catch (_) {
+      if (!alreadyBlocked) {
+        blockedUsernames = {...blockedUsernames}..remove(name);
+        _notifyStateChange(mlsChanged: false);
+      }
+      rethrow;
+    }
     for (final c
         in _convs.values
             .where(

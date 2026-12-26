@@ -52,9 +52,18 @@ class _DocumentCardState extends State<DocumentCard> {
     if (a.size <= widget.host.autoLoad.filesMaxBytes) _future = _read();
   }
 
+  @override
+  void didUpdateWidget(DocumentCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.attachment.id != widget.attachment.id) {
+      _future = a.size <= widget.host.autoLoad.filesMaxBytes ? _read() : null;
+    }
+  }
+
   Future<TextPreview?> _read() async {
-    final Uint8List bytes = await widget.host.load(a);
-    return textPreview(bytes, name: a.name);
+    final attachment = a;
+    final Uint8List bytes = await widget.host.load(attachment);
+    return textPreview(bytes, name: attachment.name);
   }
 
   void _load() => setState(() => _future = _read());
@@ -159,7 +168,6 @@ class _DocumentCardState extends State<DocumentCard> {
                       if (onOpen != null) TextButton(onPressed: onOpen, child: const Text(MediaStrings.open)),
                       IconButton(
                         tooltip: MediaStrings.saveFile,
-                        visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.download, size: 20),
                         onPressed: () => widget.host.save(context, a),
                       ),
@@ -444,6 +452,22 @@ class _Scrolling extends StatefulWidget {
 
 class _ScrollingState extends State<_Scrolling> {
   bool _more = false;
+  bool _pendingMore = false;
+  bool _scheduled = false;
+
+  void _updateMore(ScrollMetrics m) {
+    final more = m.pixels < m.maxScrollExtent - 2;
+    if (more == _more && (!_scheduled || more == _pendingMore)) return;
+    _pendingMore = more;
+    if (_scheduled) return;
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scheduled = false;
+      if (mounted && _pendingMore != _more) {
+        setState(() => _more = _pendingMore);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -452,10 +476,11 @@ class _ScrollingState extends State<_Scrolling> {
       children: [
         NotificationListener<Notification>(
           onNotification: (n) {
-            if (n is ScrollMetricsNotification || n is ScrollNotification) {
-              final m = n is ScrollMetricsNotification ? n.metrics : (n as ScrollNotification).metrics;
-              final more = m.pixels < m.maxScrollExtent - 2;
-              if (more != _more) setState(() => _more = more);
+            // Only observe our own vertical scroll view (depth 0), not inner horizontal text scrolling.
+            if (n is ScrollMetricsNotification && n.depth == 0) {
+              _updateMore(n.metrics);
+            } else if (n is ScrollNotification && n.depth == 0) {
+              _updateMore(n.metrics);
             }
             return false;
           },
