@@ -6,33 +6,64 @@ extension YapAppSession on YapApp {
   // ---------------------------------------------------------------- boot
 
   Future<void> boot() async {
-    await device.load();
-    unawaited(initNativeCalls());
-    final saved = await store.getString('server_url');
-    if (saved != null && saved != _serverUrl) _useServer(saved);
-    final user = await store.getString('last_user');
-    final token = user == null ? null : await store.getSecret('session.$user');
-    if (user != null && token != null) {
-      api.token = token;
+    try {
       try {
-        await _enterSession(await api.me());
-        return;
-      } on ApiException catch (e) {
-        if (e.isUnauthorized) {
-          await store.deleteSecret('session.$user');
-          api.token = null;
-        } else if (e.status == 0) {
-          // Server unreachable: stay signed in offline with cached local history instead of
-          // kicking the user out to the sign-in screen. Realtime reconnects automatically.
-          if (await _tryEnterOfflineSession(user)) return;
-          api.token = null;
-        } else {
-          api.token = null;
+        await device.load();
+      } catch (e, st) {
+        onBackgroundError?.call(e, st);
+      }
+      unawaited(initNativeCalls());
+      final saved = await store.getString('server_url');
+      if (saved != null && saved != _serverUrl) _useServer(saved);
+      final user = await store.getString('last_user');
+      String? token;
+      if (user != null) {
+        try {
+          token = await store.getSecret('session.$user');
+        } catch (e, st) {
+          onBackgroundError?.call(e, st);
         }
       }
+      if (user != null && token != null) {
+        api.token = token;
+        final hasCachedDevice = await store.getString('deviceid.$user') != null;
+        try {
+          // When local history is already on this device, cap the initial online probe so a flaky
+          // mobile network opens cached chats quickly instead of spinning for 60 seconds.
+          final me = await api.me(
+            timeout: hasCachedDevice ? const Duration(seconds: 8) : null,
+            retry: hasCachedDevice ? false : null,
+          );
+          await _enterSession(me);
+          return;
+        } on ApiException catch (e) {
+          if (e.isUnauthorized) {
+            await store.deleteSecret('session.$user');
+            api.token = null;
+          } else if (e.status == 0) {
+            // Server unreachable: stay signed in offline with cached local history instead of
+            // kicking the user out to the sign-in screen. Realtime reconnects automatically.
+            if (await _tryEnterOfflineSession(user)) return;
+            api.token = null;
+          } else {
+            api.token = null;
+          }
+        }
+      }
+    } catch (e, st) {
+      // Never leave the app stranded on the booting spinner if storage or crypto threw unexpectedly.
+      onBackgroundError?.call(e, st);
+      try {
+        await _teardownSession();
+      } catch (_) {}
+      api.token = null;
+      username = null;
+      notice ??= 'Could not restore your saved session on this device. Please sign in again.';
     }
-    phase = Phase.signedOut;
-    _notifyStateChange();
+    if (phase == Phase.booting) {
+      phase = Phase.signedOut;
+      _notifyStateChange();
+    }
   }
 
   /// Opens an already-provisioned local session while offline (server unreachable during boot).

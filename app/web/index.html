@@ -22,9 +22,12 @@
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 
-  <!-- Preload the Rust crypto WASM module and Flutter bootstrap so they download in parallel. -->
-  <link rel="preload" href="yap_wasm/yap_wasm_bg.wasm" as="fetch" crossorigin>
+  <!-- Preload scripts in parallel so Flutter and the Rust WASM loader start on the first round trip.
+       Do not preload yap_wasm_bg.wasm with `crossorigin`: WebKit misses the preload cache on
+       no-cache fetch() and downloads the 3.4 MB WASM module twice. -->
+  <link rel="modulepreload" href="yap_wasm/yap_wasm.js">
   <link rel="preload" href="flutter_bootstrap.js" as="script">
+  <link rel="preload" href="main.dart.js" as="script">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
@@ -84,6 +87,32 @@
       box-shadow: 0 0 10px 2px rgba(19, 135, 127, 0.35);
       animation: yap-pulse 1600ms ease-in-out infinite;
     }
+    #yap-splash .yap-status {
+      min-height: 20px;
+      max-width: 280px;
+      padding: 0 16px;
+      text-align: center;
+      font-size: 13px;
+      line-height: 1.4;
+      color: #4D6260;
+      opacity: 0;
+      transition: opacity 220ms ease;
+    }
+    #yap-splash .yap-status.yap-visible { opacity: 1; }
+    #yap-splash .yap-retry {
+      pointer-events: auto;
+      margin-top: 4px;
+      padding: 10px 20px;
+      border: 0;
+      border-radius: 999px;
+      background: #0B6B68;
+      color: #FFFFFF;
+      font: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    #yap-splash .yap-retry[hidden] { display: none; }
     @keyframes yap-pulse {
       0%, 100% { transform: scale(0.8); opacity: 0.5; }
       50% { transform: scale(1); opacity: 1; }
@@ -96,6 +125,8 @@
         box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
       }
       #yap-splash .yap-dot { background: #5EE6D6; box-shadow: 0 0 10px 2px rgba(94, 230, 214, 0.3); }
+      #yap-splash .yap-status { color: #9BAAB8; }
+      #yap-splash .yap-retry { background: #2BB8A8; color: #06211F; }
     }
     @media (prefers-reduced-motion: reduce) {
       #yap-splash .yap-dot { animation: none; opacity: 0.8; }
@@ -116,6 +147,8 @@
     </div>
     <div class="yap-name">Yappitron</div>
     <div class="yap-dot"></div>
+    <div class="yap-status" id="yap-splash-status" aria-live="polite"></div>
+    <button type="button" class="yap-retry" id="yap-splash-retry" hidden>Reload</button>
   </div>
   <!--
     You can customize the "flutter_bootstrap.js" script.

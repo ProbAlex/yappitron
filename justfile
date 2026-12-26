@@ -43,7 +43,7 @@ web-core:
 web-app: web-core
     cd app && flutter pub get && tool/build_worker.sh && flutter build web --release --no-web-resources-cdn --csp
     scripts/fetch-web-fonts.sh
-    find app/build/web -type f \( -name '*.js' -o -name '*.wasm' -o -name '*.json' -o -name '*.svg' -o -name '*.html' \) -exec gzip -9 -k -f {} +
+    node scripts/compress-web.mjs app/build/web
 
 # Run Dart unit tests against the real core over FFI.
 app-test:

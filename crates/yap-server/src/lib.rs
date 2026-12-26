@@ -293,8 +293,9 @@ pub fn web_csp_for_domain(domain: &str) -> HeaderValue {
 /// - App entrypoints (`index.html`, `main.dart.js`, `flutter_bootstrap.js`, `yap_boot.js`,
 ///   `yap_splash.js`, `sw.js`, `version.json`, `manifest.json`, `/yap_wasm/*`,
 ///   `/e2ee.worker.dart.js`, SPA fallback routes) stay `no-cache` so updates land immediately.
-/// - Bundled fonts and CanvasKit assets (`/fonts/*`, `/canvaskit/*`, `/assets/fonts/*`) get
-///   `public, max-age=31536000, immutable` (unless a missing path fell back to `index.html`).
+/// - Bundled fonts and CanvasKit assets (`/fonts/*`, `/canvaskit/*`, `/assets/fonts/*`,
+///   `/assets/assets/fonts/*`, `/assets/packages/*`) get `public, max-age=31536000, immutable`
+///   (unless a missing path fell back to `index.html`).
 async fn web_cache_control(req: Request, next: Next) -> Response {
     let path = req.uri().path().to_owned();
     let mut resp = next.run(req).await;
@@ -307,13 +308,21 @@ async fn web_cache_control(req: Request, next: Next) -> Response {
         let immutable = !is_html
             && (path.starts_with("/fonts/")
                 || path.starts_with("/canvaskit/")
-                || path.starts_with("/assets/fonts/"));
+                || path.starts_with("/assets/fonts/")
+                || path.starts_with("/assets/assets/fonts/")
+                || path.starts_with("/assets/packages/"));
         let value = if immutable {
             HeaderValue::from_static("public, max-age=31536000, immutable")
         } else {
             HeaderValue::from_static("no-cache")
         };
         resp.headers_mut().insert(header::CACHE_CONTROL, value);
+    }
+    if resp.headers().contains_key(header::CONTENT_ENCODING)
+        && !resp.headers().contains_key(header::VARY)
+    {
+        resp.headers_mut()
+            .insert(header::VARY, HeaderValue::from_static("accept-encoding"));
     }
     resp
 }

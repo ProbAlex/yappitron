@@ -18,6 +18,9 @@ import 'local_store_base.dart';
 const _dbName = 'yappitron_vault';
 const _storeName = 'blobs';
 const _fallbackMarkerPrefix = '_yap_idb_fb.';
+// Bounded timeouts so a wedged mobile Safari IndexedDB process never stalls app startup.
+const _idbOpenTimeout = Duration(milliseconds: 2500);
+const _idbOpTimeout = Duration(seconds: 3);
 
 class PlatformStore implements LocalStore {
   PlatformStore._(this._prefs, web.IDBDatabase? db) {
@@ -27,7 +30,9 @@ class PlatformStore implements LocalStore {
   static Future<PlatformStore> open() async {
     final prefs = await SharedPreferences.getInstance();
     final store = PlatformStore._(prefs, null);
-    await store._ensureDb();
+    // Warm IndexedDB in the background so first paint never blocks on WebKit's storage daemon;
+    // subsequent byte reads/writes await the same bounded Future via _ensureDb().
+    unawaited(store._ensureDb());
     return store;
   }
 
@@ -82,7 +87,15 @@ class PlatformStore implements LocalStore {
         }
       }).toJS;
       req.onsuccess = ((web.Event _) {
-        if (!completer.isCompleted) completer.complete(req.result as web.IDBDatabase);
+        final db = req.result as web.IDBDatabase;
+        if (!completer.isCompleted) {
+          completer.complete(db);
+        } else {
+          // Timed out earlier: close the late handle so it cannot block future upgrades.
+          try {
+            db.close();
+          } catch (_) {}
+        }
       }).toJS;
       req.onerror = ((web.Event _) {
         if (!completer.isCompleted) completer.complete(null);
@@ -90,7 +103,7 @@ class PlatformStore implements LocalStore {
       req.onblocked = ((web.Event _) {
         if (!completer.isCompleted) completer.complete(null);
       }).toJS;
-      return await completer.future;
+      return await completer.future.timeout(_idbOpenTimeout, onTimeout: () => null);
     } catch (_) {
       return null;
     }
@@ -119,7 +132,10 @@ class PlatformStore implements LocalStore {
       req.onerror = ((web.Event _) {
         if (!completer.isCompleted) completer.complete(null);
       }).toJS;
-      return await completer.future;
+      return await completer.future.timeout(_idbOpTimeout, onTimeout: () {
+        _invalidateDb(db);
+        return null;
+      });
     } catch (_) {
       _invalidateDb(db);
       if (retry) return _idbGet(key, retry: false);
@@ -145,7 +161,10 @@ class PlatformStore implements LocalStore {
       tx.onabort = ((web.Event _) {
         if (!completer.isCompleted) completer.complete(false);
       }).toJS;
-      return await completer.future;
+      return await completer.future.timeout(_idbOpTimeout, onTimeout: () {
+        _invalidateDb(db);
+        return false;
+      });
     } catch (_) {
       _invalidateDb(db);
       if (retry) return _idbPut(key, value, retry: false);
@@ -169,7 +188,10 @@ class PlatformStore implements LocalStore {
       tx.onabort = ((web.Event _) {
         if (!completer.isCompleted) completer.complete(false);
       }).toJS;
-      return await completer.future;
+      return await completer.future.timeout(_idbOpTimeout, onTimeout: () {
+        _invalidateDb(db);
+        return false;
+      });
     } catch (_) {
       _invalidateDb(db);
       if (retry) return _idbDelete(key, retry: false);

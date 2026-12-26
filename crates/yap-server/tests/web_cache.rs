@@ -86,6 +86,8 @@ async fn immutable_assets_and_compression_work_without_breaking_entrypoints() {
     std::fs::create_dir_all(dir.join("fonts")).unwrap();
     std::fs::create_dir_all(dir.join("canvaskit")).unwrap();
     std::fs::create_dir_all(dir.join("assets/fonts")).unwrap();
+    std::fs::create_dir_all(dir.join("assets/assets/fonts")).unwrap();
+    std::fs::create_dir_all(dir.join("assets/packages/cupertino_icons/assets")).unwrap();
     std::fs::create_dir_all(dir.join("yap_wasm")).unwrap();
 
     let big_js = "console.log('yappitron');\n".repeat(40);
@@ -96,6 +98,18 @@ async fn immutable_assets_and_compression_work_without_breaking_entrypoints() {
     std::fs::write(dir.join("fonts/Figtree.woff2"), vec![1u8; 256]).unwrap();
     std::fs::write(dir.join("canvaskit/canvaskit.js"), &big_js).unwrap();
     std::fs::write(dir.join("assets/fonts/Icons.otf"), vec![2u8; 256]).unwrap();
+    std::fs::write(
+        dir.join("assets/assets/fonts/Figtree-Regular.ttf"),
+        vec![3u8; 256],
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("assets/packages/cupertino_icons/assets/CupertinoIcons.ttf"),
+        vec![4u8; 256],
+    )
+    .unwrap();
+    // Precompressed Brotli sibling is served directly with Vary: accept-encoding.
+    std::fs::write(dir.join("canvaskit/canvaskit.js.br"), b"precompressed-br").unwrap();
 
     let app = serve_web(Router::new(), &dir);
 
@@ -103,6 +117,8 @@ async fn immutable_assets_and_compression_work_without_breaking_entrypoints() {
         "/fonts/Figtree.woff2",
         "/canvaskit/canvaskit.js",
         "/assets/fonts/Icons.otf",
+        "/assets/assets/fonts/Figtree-Regular.ttf",
+        "/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
     ] {
         let res = get(&app, path, None).await;
         assert_eq!(res.status(), StatusCode::OK, "{path}");
@@ -112,6 +128,32 @@ async fn immutable_assets_and_compression_work_without_breaking_entrypoints() {
             "{path}"
         );
     }
+
+    let br_pre = get(
+        &app,
+        "/canvaskit/canvaskit.js",
+        Some(("accept-encoding", "br, gzip".into())),
+    )
+    .await;
+    assert_eq!(br_pre.status(), StatusCode::OK);
+    assert_eq!(br_pre.headers()[header::CONTENT_ENCODING], "br");
+    assert_eq!(
+        br_pre.headers()[header::VARY]
+            .to_str()
+            .unwrap()
+            .to_ascii_lowercase(),
+        "accept-encoding"
+    );
+    assert_eq!(
+        br_pre
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .as_ref(),
+        b"precompressed-br"
+    );
 
     // Entrypoints and missing paths under /fonts/ (falling back to index.html) stay no-cache.
     for path in [

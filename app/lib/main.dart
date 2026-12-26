@@ -35,6 +35,11 @@ Future<void> main() async {
   // Paint frame 1 immediately (splash / cached state) while boot() restores the session in the background.
   runApp(YapRoot(app: app, startupError: failure));
   if (app != null) {
-    unawaited(app.boot());
+    final instance = app;
+    unawaited(
+      instance.boot().catchError((Object e, StackTrace st) {
+        instance.onBackgroundError?.call(e, st);
+      }),
+    );
   }
 }

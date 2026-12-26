@@ -43,7 +43,7 @@ if want web; then
   wasm-bindgen --target web --no-typescript --out-dir app/web/yap_wasm target/wasm32-unknown-unknown/release-wasm/yap_wasm.wasm
   (cd app && flutter pub get >/dev/null && tool/build_worker.sh && flutter build web --release --no-web-resources-cdn --csp)
   scripts/fetch-web-fonts.sh
-  find app/build/web -type f \( -name '*.js' -o -name '*.wasm' -o -name '*.json' -o -name '*.svg' -o -name '*.html' \) -exec gzip -9 -k -f {} +
+  node scripts/compress-web.mjs app/build/web
 fi
 if want e2e; then
   step "browser + native end-to-end"
