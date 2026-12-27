@@ -115,7 +115,7 @@ class _JoinApi implements ApiClient {
   Future<void> cancelCall(String conversationId, String callId) async {}
 
   @override
-  Future<int> postMessage(String id, int kind, Uint8List data, {bool notify = false}) async {
+  Future<int> postMessage(String id, int kind, Uint8List data, {bool notify = false, int? baseSeq}) async {
     posted.add(data);
     return posted.length;
   }

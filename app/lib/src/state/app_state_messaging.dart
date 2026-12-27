@@ -29,21 +29,28 @@ extension YapAppMessaging on YapApp {
 
   /// A card for the first link in [text], or none. Never blocks sending for long and never
   /// fails the send: a message goes out without a card if the page cannot be fetched.
-  Future<List<LinkPreview>> _previewsFor(Conversation c, String text) async {
+  Future<List<LinkPreview>> _previewsFor(
+    Conversation c,
+    String text, {
+    Duration timeout = const Duration(seconds: 5),
+    bool showPending = true,
+  }) async {
     if (!linkPreviews) return const [];
     final urls = extractUrls(text);
     if (urls.isEmpty) return const [];
     // The composer shows the card as "being built" and can cancel it (the message then goes
     // out without a card).
     final skipped = Completer<void>();
-    pendingPreview.value = PendingPreview(
-      url: urls.first.toString(),
-      skip: () {
-        if (!skipped.isCompleted) skipped.complete();
-      },
-    );
+    if (showPending) {
+      pendingPreview.value = PendingPreview(
+        url: urls.first.toString(),
+        skip: () {
+          if (!skipped.isCompleted) skipped.complete();
+        },
+      );
+    }
     try {
-      final fetched = api.linkPreview(urls.first.toString()).timeout(const Duration(seconds: 5));
+      final fetched = api.linkPreview(urls.first.toString()).timeout(timeout);
       final LinkPreviewDto? p = await Future.any<LinkPreviewDto?>([fetched, skipped.future.then((_) => null)]);
       if (p == null) return const [];
       Attachment? image;
@@ -61,7 +68,7 @@ extension YapAppMessaging on YapApp {
     } catch (_) {
       return const [];
     } finally {
-      pendingPreview.value = null;
+      if (showPending) pendingPreview.value = null;
     }
   }
 
@@ -146,6 +153,9 @@ extension YapAppMessaging on YapApp {
   }
 
   void _checkCanSend(Conversation c) {
+    if (_multiTabConflict) {
+      throw ApiException(0, 'Yappitron is active in another tab. Tap "Use here" to continue in this tab.');
+    }
     if (c.stale) {
       throw ApiException(0, c.isGroup
           ? GroupStrings.readOnlyGroup
@@ -176,6 +186,9 @@ extension YapAppMessaging on YapApp {
     Map<String, dynamic>? data,
     int? replyToSeq,
     void Function()? onPosted,
+    String? localId,
+    ChatMessage? pendingToReplace,
+    bool deferPersistence = false,
   }) => _exclusive(() async {
     _checkCanSend(c);
     if (!c.messagesLoaded) await ensureMessagesLoaded(c.id);
@@ -194,10 +207,27 @@ extension YapAppMessaging on YapApp {
       'cd': ?data,
       if (ex > 0) 'ex': ex,
     });
-    final ct = core.convEncrypt(_device!, uuidBytes(c.id), Uint8List.fromList(utf8.encode(payload)));
-    await _saveDevice();
-    // Only ordinary messages may notify the other people's devices; control messages never do.
-    final seq = await api.postMessage(c.id, 1, ct, notify: ctl == null);
+    final payloadBytes = Uint8List.fromList(utf8.encode(payload));
+    final gid = uuidBytes(c.id);
+    late int seq;
+    for (var attempt = 0; attempt < 5; attempt++) {
+      final ct = core.convEncrypt(_device!, gid, payloadBytes);
+      await _saveDevice();
+      try {
+        // Only ordinary messages may notify the other people's devices; control messages never do.
+        seq = await api.postMessage(c.id, 1, ct, notify: ctl == null, baseSeq: c.lastSeq);
+        break;
+      } on ApiException catch (e) {
+        if (e.status == 409 && attempt < 4) {
+          // Conversation advanced to a new epoch (e.g. a member commit landed): catch up,
+          // re-encrypt under the new epoch, persist device, and retry.
+          await _fetchMissing(c);
+          _checkCanSend(c);
+          continue;
+        }
+        rethrow;
+      }
+    }
     onPosted?.call();
     final m = ChatMessage(
       seq: seq,
@@ -211,8 +241,13 @@ extension YapAppMessaging on YapApp {
       data: data,
       ex: ex,
       rp: replyToSeq,
+      localId: localId,
+      sendStatus: MessageSendStatus.sent,
     );
     var messagesChanged = false;
+    if (pendingToReplace != null) {
+      c.pendingMessages.remove(pendingToReplace);
+    }
     if (ctl == null || m.isSystem) {
       c.addMessage(m);
       messagesChanged = true;
@@ -229,11 +264,18 @@ extension YapAppMessaging on YapApp {
       _applyControl(c, m);
       if (_controlMutatesMessages(ctl)) messagesChanged = true;
     }
-    if (messagesChanged) await _saveMessages(c);
-    await _saveConvs();
-    _rt?.sendAck(c.id, c.lastSeq);
-    _notifyStateChange(mlsChanged: false, forceCall: ctl == 'call');
-    _armExpiry();
+    if (deferPersistence) {
+      _rt?.sendAck(c.id, c.lastSeq);
+      _notifyStateChange(mlsChanged: false, forceCall: ctl == 'call');
+      _armExpiry();
+      _scheduleSave(conv: messagesChanged ? c : null, convs: true);
+    } else {
+      if (messagesChanged) await _saveMessages(c);
+      await _saveConvs();
+      _rt?.sendAck(c.id, c.lastSeq);
+      _notifyStateChange(mlsChanged: false, forceCall: ctl == 'call');
+      _armExpiry();
+    }
     unawaited(_flushArchive());
     if (ctl == null && settings.sounds && foreground && calls.session == null) {
       unawaited(_messageSounds.play(incoming: false));
@@ -244,42 +286,121 @@ extension YapAppMessaging on YapApp {
   // ------------------------------------------------------------ attachments
 
   /// The decrypted bytes of an attachment: downloaded and decrypted on first use, then kept in
-  /// memory (up to [_blobCacheLimit]). With [keep] false the bytes are not kept: a large video
-  /// is read once and handed on, so the decrypted copy does not stay in memory. Throws
-  /// [AttachmentException] (an [ApiException]) with the reason, if it cannot be fetched or does not
-  /// match its key (it was tampered with).
-  Future<Uint8List> loadAttachment(Attachment a, {bool keep = true}) {
+  /// memory (up to [_blobCacheLimit], skipping single blobs > 8 MB). With [keep] false the bytes
+  /// are not kept: a large video is read once and handed on, so the decrypted copy does not stay
+  /// in memory. Requests are scheduled through a bounded LIFO queue; optional [isStillNeeded]
+  /// lets scrolled-past tiles skip network & crypto before dispatch. Throws [AttachmentException]
+  /// (an [ApiException]) with the reason, if it cannot be fetched or does not match its key.
+  Future<Uint8List> loadAttachment(
+    Attachment a, {
+    bool keep = true,
+    bool Function()? isStillNeeded,
+  }) {
     final hit = _blobCache.remove(a.id);
     if (hit != null) {
       _blobCache[a.id] = hit; // most recently used
       return Future.value(hit);
     }
-    return _blobLoading.putIfAbsent(a.id, () async {
-      try {
-        final Uint8List sealed;
-        try {
-          sealed = await api.downloadBlob(a.id);
-        } on ApiException catch (e) {
-          final failure = e.status == 404 ? AttachmentFailure.gone : AttachmentFailure.network;
-          throw AttachmentException(failure, e.status, e.message, cause: e.cause);
-        }
-        final Uint8List plain;
-        try {
-          plain = await core.blobOpenAsync(a.key, sealed);
-        } on CoreException {
-          throw AttachmentException(AttachmentFailure.decrypt, 0, 'This file is damaged and cannot be opened');
-        }
-        if (!keep) return plain;
-        _blobCache[a.id] = plain;
-        _blobCacheBytes += plain.length;
-        while (_blobCacheBytes > YapApp._blobCacheLimit && _blobCache.length > 1) {
-          final oldest = _blobCache.keys.first;
-          _blobCacheBytes -= _blobCache.remove(oldest)!.length;
-        }
-        return plain;
-      } finally {
-        _blobLoading.remove(a.id);
+    final active = _blobLoading[a.id];
+    if (active != null) return active;
+
+    final existing = _blobQueuedById[a.id];
+    if (existing != null) {
+      // Promote to top of LIFO priority queue (most recently requested visible item loads first).
+      _blobQueue.remove(existing);
+      _blobQueue.add(existing);
+      if (keep) existing.keep = true;
+      if (isStillNeeded != null) {
+        existing.stillNeededChecks.add(isStillNeeded);
+      } else {
+        existing.hasUnconditionalCaller = true;
       }
-    });
+      return existing.completer.future;
+    }
+
+    final completer = Completer<Uint8List>();
+    final job = _BlobLoadJob(attachment: a, keep: keep, completer: completer);
+    if (isStillNeeded != null) {
+      job.stillNeededChecks.add(isStillNeeded);
+    } else {
+      job.hasUnconditionalCaller = true;
+    }
+    _blobQueue.add(job);
+    _blobQueuedById[a.id] = job;
+    _pumpBlobQueue();
+    return completer.future;
+  }
+
+  void _pumpBlobQueue() {
+    while (_blobInFlight < YapApp._maxConcurrentBlobLoads && _blobQueue.isNotEmpty) {
+      final job = _blobQueue.removeLast(); // LIFO: newest visible tiles first
+      _blobQueuedById.remove(job.attachment.id);
+      if (_disposed || !job.isStillNeeded) {
+        if (!job.completer.isCompleted) {
+          job.completer.completeError(
+            AttachmentException(AttachmentFailure.network, 0, 'Cancelled'),
+          );
+        }
+        continue;
+      }
+      _blobInFlight++;
+      final future = _executeBlobLoad(job);
+      _blobLoading[job.attachment.id] = future;
+      unawaited(
+        future.then(
+          (bytes) {
+            if (!job.completer.isCompleted) job.completer.complete(bytes);
+          },
+          onError: (Object e, StackTrace st) {
+            if (!job.completer.isCompleted) job.completer.completeError(e, st);
+          },
+        ).whenComplete(() {
+          _blobLoading.remove(job.attachment.id);
+          _blobInFlight--;
+          if (!_disposed) _pumpBlobQueue();
+        }),
+      );
+    }
+  }
+
+  Future<Uint8List> _executeBlobLoad(_BlobLoadJob job) async {
+    final a = job.attachment;
+    final Uint8List sealed;
+    try {
+      sealed = await api.downloadBlob(a.id);
+    } on ApiException catch (e) {
+      final failure = e.status == 404 ? AttachmentFailure.gone : AttachmentFailure.network;
+      throw AttachmentException(failure, e.status, e.message, cause: e.cause);
+    }
+    final Uint8List plain;
+    try {
+      plain = await core.blobOpenAsync(a.key, sealed);
+    } on CoreException {
+      throw AttachmentException(AttachmentFailure.decrypt, 0, 'This file is damaged and cannot be opened');
+    }
+    if (!job.keep || plain.length > YapApp._maxCacheableBlobBytes) return plain;
+    final prev = _blobCache.remove(a.id);
+    if (prev != null) _blobCacheBytes -= prev.length;
+    _blobCache[a.id] = plain;
+    _blobCacheBytes += plain.length;
+    while (_blobCacheBytes > YapApp._blobCacheLimit && _blobCache.length > 1) {
+      final oldest = _blobCache.keys.first;
+      _blobCacheBytes -= _blobCache.remove(oldest)!.length;
+    }
+    return plain;
+  }
+
+  void _cancelQueuedBlobLoads() {
+    if (_blobQueue.isEmpty) return;
+    final pending = List<_BlobLoadJob>.of(_blobQueue);
+    _blobQueue.clear();
+    _blobQueuedById.clear();
+    for (final job in pending) {
+      if (!job.completer.isCompleted) {
+        job.completer.completeError(
+          AttachmentException(AttachmentFailure.network, 0, 'Cancelled'),
+        );
+      }
+    }
   }
 }

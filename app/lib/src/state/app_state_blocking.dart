@@ -54,7 +54,8 @@ extension YapAppBlocking on YapApp {
             )
             .toList()) {
       _convs.remove(c.id);
-      await store.delete('msgs.$username.${c.id}');
+      final me = username;
+      if (me != null) await _deleteMessagesFor(me, c.id, pages: c.messagePages);
     }
     await _saveConvs();
     await refreshBlocks();

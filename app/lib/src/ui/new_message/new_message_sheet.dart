@@ -20,9 +20,9 @@ import 'new_message_model.dart';
 const double _panelWidth = 560;
 const double _wideBreakpoint = 600;
 
-/// Outline width for the To: field and the composer. Kept the same at rest and on focus so
-/// focusing never shifts the field's content.
-const double _fieldBorderWidth = 2;
+/// Outline widths for the To: field and the composer: 1px at rest, 1.5px focused.
+const double _fieldBorderRestingWidth = 1;
+const double _fieldBorderFocusedWidth = 1.5;
 
 /// Opens the sheet. Completes with the id of the conversation that was sent into, or null when
 /// the sheet was closed without sending. Closing it creates nothing.
@@ -44,7 +44,11 @@ Future<String?> showNewMessageSheet(
         child: SizedBox(
           width: _panelWidth,
           height: size.height * 0.84 > 720 ? 720 : size.height * 0.84,
-          child: _NewMessageSheet(actions: actions, initialUsername: initialUsername),
+          child: _NewMessageSheet(
+            actions: actions,
+            initialUsername: initialUsername,
+            inDialog: true,
+          ),
         ),
       ),
     );
@@ -70,9 +74,14 @@ Future<String?> showNewMessageSheet(
 }
 
 class _NewMessageSheet extends StatefulWidget {
-  const _NewMessageSheet({required this.actions, this.initialUsername});
+  const _NewMessageSheet({
+    required this.actions,
+    this.initialUsername,
+    this.inDialog = false,
+  });
   final String? initialUsername;
   final NewMessageActions actions;
+  final bool inDialog;
 
   @override
   State<_NewMessageSheet> createState() => _NewMessageSheetState();
@@ -292,9 +301,13 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
     final c = context.yap;
     final theme = Theme.of(context);
     final viewBottom = MediaQuery.viewInsetsOf(context).bottom;
+    // Dialog already accounts for MediaQuery.viewInsets; avoid doubling the inset on wide panels.
+    final bottomInset = widget.inDialog ? 0.0 : viewBottom;
+    final keyboardOpen = viewBottom > 0;
     final people = model.people;
     final isGroup = model.isGroup;
     final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.6;
+    final hideEmptyState = largeText || keyboardOpen;
     final locked = model.locked;
     final visible = _visibleTo.trim();
     final suggestions = _suggestions();
@@ -310,7 +323,7 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
             Navigator.of(context).pop(),
       },
       child: Padding(
-        padding: EdgeInsets.only(bottom: viewBottom),
+        padding: EdgeInsets.only(bottom: bottomInset),
         child: Column(
           children: [
             _Header(
@@ -325,7 +338,7 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
               onCancel: () => Navigator.of(context).pop(),
             ),
             Flexible(
-              fit: largeText ? FlexFit.tight : FlexFit.loose,
+              fit: hideEmptyState ? FlexFit.tight : FlexFit.loose,
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(
                   YapSpace.lg,
@@ -336,38 +349,42 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _ToField(
-                      label: NewMessageStrings.toPrefix,
-                      countLabel: isGroup
-                          ? NewMessageStrings.count(
-                              people.length + 1,
-                              maxGroupPeople,
-                            )
-                          : null,
-                      chips: [
-                        for (final p in people)
-                          _ChipData(
-                            name: p.name,
-                            refused: isGroup && p.groupCheck != GroupCheck.ok,
-                          ),
-                      ],
-                      controller: _to,
-                      focusNode: _toFocus,
-                      inputKey: _toInputKey,
-                      enabled: !locked,
-                      onChanged: _onToChanged,
-                      onSubmitted: _onToSubmitted,
-                      onRemove: (name) {
-                        model.remove(name);
-                        _toFocus.requestFocus();
-                      },
+                    TextFieldTapRegion(
+                      child: _ToField(
+                        label: NewMessageStrings.toPrefix,
+                        countLabel: isGroup
+                            ? NewMessageStrings.count(
+                                people.length + 1,
+                                maxGroupPeople,
+                              )
+                            : null,
+                        chips: [
+                          for (final p in people)
+                            _ChipData(
+                              name: p.name,
+                              refused: isGroup && p.groupCheck != GroupCheck.ok,
+                            ),
+                        ],
+                        controller: _to,
+                        focusNode: _toFocus,
+                        inputKey: _toInputKey,
+                        enabled: !locked,
+                        onChanged: _onToChanged,
+                        onSubmitted: _onToSubmitted,
+                        onRemove: (name) {
+                          model.remove(name);
+                          _toFocus.requestFocus();
+                        },
+                      ),
                     ),
                     if (visible.isNotEmpty || model.checkingInput) ...[
                       const SizedBox(height: YapSpace.sm),
-                      _AddRow(
-                        name: visible.isEmpty ? _typingToken : visible,
-                        checking: model.checkingInput,
-                        onTap: () => _commitToken(visible),
+                      TextFieldTapRegion(
+                        child: _AddRow(
+                          name: visible.isEmpty ? _typingToken : visible,
+                          checking: model.checkingInput,
+                          onTap: () => _commitToken(visible),
+                        ),
                       ),
                     ],
                     if (isGroup && people.any((p) => p.groupCheck != GroupCheck.ok)) ...[
@@ -396,10 +413,12 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
                       _RequestNote(onAddMore: () => _toFocus.requestFocus()),
                     ],
                     if (!locked && !suggestions.isEmpty)
-                      _Suggestions(
-                        recent: suggestions.recent,
-                        fromGroups: suggestions.fromGroups,
-                        onPick: _addSuggestion,
+                      TextFieldTapRegion(
+                        child: _Suggestions(
+                          recent: suggestions.recent,
+                          fromGroups: suggestions.fromGroups,
+                          onPick: _addSuggestion,
+                        ),
                       ),
                     if (isGroup && !locked) ...[
                       const SizedBox(height: YapSpace.lg),
@@ -409,7 +428,7 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
                 ),
               ),
             ),
-            if (!largeText)
+            if (!hideEmptyState)
               Expanded(
                 child: Center(
                   child: YapEmptyState(
@@ -419,12 +438,14 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
                   ),
                 ),
               ),
-            _Composer(
-              controller: _body,
-              focusNode: _bodyFocus,
-              label: composerLabel,
-              canSend: model.canSend,
-              onSend: _send,
+            TextFieldTapRegion(
+              child: _Composer(
+                controller: _body,
+                focusNode: _bodyFocus,
+                label: composerLabel,
+                canSend: model.canSend,
+                onSend: _send,
+              ),
             ),
           ],
         ),
@@ -592,6 +613,9 @@ class _ToField extends StatelessWidget {
           listenable: focusNode,
           builder: (context, _) {
             final focused = focusNode.hasFocus;
+            final borderWidth = focused
+                ? _fieldBorderFocusedWidth
+                : _fieldBorderRestingWidth;
             final outline = !enabled
                 ? c.divider
                 : focused
@@ -599,11 +623,13 @@ class _ToField extends StatelessWidget {
                 : c.border.withAlpha(0x66);
             return Container(
               key: const ValueKey('to-field'),
-              padding: const EdgeInsets.all(YapSpace.sm),
+              padding: EdgeInsets.all(
+                YapSpace.sm - (borderWidth - _fieldBorderRestingWidth),
+              ),
               decoration: BoxDecoration(
                 color: c.surfaceRaised,
                 borderRadius: BorderRadius.circular(YapRadius.md),
-                border: Border.all(color: outline, width: _fieldBorderWidth),
+                border: Border.all(color: outline, width: borderWidth),
               ),
               child: LayoutBuilder(
                 builder: (context, constraints) {
@@ -650,6 +676,7 @@ class _ToField extends StatelessWidget {
                         textInputAction: TextInputAction.done,
                         onChanged: onChanged,
                         onSubmitted: onSubmitted,
+                        onTapOutside: (_) {},
                         // Enter adds a person and keeps the cursor here. Without this Flutter
                         // drops focus on "done".
                         onEditingComplete: () {},
@@ -1136,11 +1163,11 @@ class _Composer extends StatelessWidget {
     final enabledBorder = pillBorder.copyWith(
       borderSide: BorderSide(
         color: c.border.withAlpha(0x66),
-        width: _fieldBorderWidth,
+        width: _fieldBorderRestingWidth,
       ),
     );
     final focusedBorder = pillBorder.copyWith(
-      borderSide: BorderSide(color: c.accent, width: _fieldBorderWidth),
+      borderSide: BorderSide(color: c.accent, width: _fieldBorderFocusedWidth),
     );
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -1170,6 +1197,7 @@ class _Composer extends StatelessWidget {
                     textInputAction: TextInputAction.send,
                     textCapitalization: TextCapitalization.sentences,
                     onSubmitted: (_) => onSend(),
+                    onTapOutside: (_) {},
                     style: theme.textTheme.bodyLarge?.copyWith(color: c.text),
                     cursorColor: c.accent,
                     decoration: InputDecoration(

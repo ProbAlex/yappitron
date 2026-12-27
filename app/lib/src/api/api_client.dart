@@ -559,11 +559,20 @@ class ApiClient {
   }
 
   /// [notify]: the server may push to the other people's devices. Only ordinary messages set it.
-  Future<int> postMessage(String id, int kind, Uint8List data, {bool notify = false}) async =>
+  /// [baseSeq]: when set, the server verifies the conversation has not advanced past [baseSeq]
+  /// (or returns 409 "conversation changed" so the sender catches up and re-encrypts under the new epoch).
+  Future<int> postMessage(
+    String id,
+    int kind,
+    Uint8List data, {
+    bool notify = false,
+    int? baseSeq,
+  }) async =>
       (await _send('POST', '/api/v1/conversations/$id/messages', {
         'kind': kind,
         'data': b64e(data),
         if (notify) 'notify': true,
+        'base_seq': ?baseSeq,
       }))['seq'] as int;
 
   Future<List<LogEntryDto>> messages(String id, int after) async {

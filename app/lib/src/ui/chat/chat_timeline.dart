@@ -123,9 +123,11 @@ class TyperEntry extends TimelineEntry {
 
 /// A message that could not be sent, kept on this screen so it can be retried.
 class FailedEntry extends TimelineEntry {
-  const FailedEntry(this.id, this.text);
+  const FailedEntry(this.id, this.text, {this.localId, this.error});
   final int id;
   final String text;
+  final String? localId;
+  final String? error;
 }
 
 /// The entries for a chat, oldest first. [dayLabel] names a day for its chip.
@@ -137,11 +139,24 @@ List<TimelineEntry> buildTimeline({
   required List<TyperEntry> typers,
   required List<FailedEntry> failed,
   required String Function(DateTime day) dayLabel,
+  List<ChatMessage> pending = const [],
 }) {
   final out = <TimelineEntry>[];
-  for (var i = 0; i < visible.length; i++) {
-    final m = visible[i];
-    final prev = i > 0 ? visible[i - 1] : null;
+  final sendingPending = <ChatMessage>[];
+  final failedPending = <FailedEntry>[];
+  for (final p in pending) {
+    if (p.sendStatus == MessageSendStatus.failed) {
+      failedPending.add(
+        FailedEntry(p.seq, p.text, localId: p.localId, error: p.sendError),
+      );
+    } else {
+      sendingPending.add(p);
+    }
+  }
+  final all = sendingPending.isEmpty ? visible : [...visible, ...sendingPending];
+  for (var i = 0; i < all.length; i++) {
+    final m = all[i];
+    final prev = i > 0 ? all[i - 1] : null;
     if (prev == null || !sameDay(prev.time, m.time)) {
       out.add(DayEntry(dayLabel(m.time), m.time));
     }
@@ -152,12 +167,12 @@ List<TimelineEntry> buildTimeline({
       out.add(SystemEntry(m));
       continue;
     }
-    final before = i > 0 && continuesRun(visible[i - 1], m);
-    final after = i + 1 < visible.length && continuesRun(m, visible[i + 1]);
+    final before = i > 0 && continuesRun(all[i - 1], m);
+    final after = i + 1 < all.length && continuesRun(m, all[i + 1]);
     out.add(
       MessageEntry(
         message: m,
-        position: runPosition(visible, i),
+        position: runPosition(all, i),
         showName: isGroup && !m.mine && !before,
         showAvatar: isGroup && !m.mine && !after,
         lastInRun: !after,
@@ -165,6 +180,7 @@ List<TimelineEntry> buildTimeline({
     );
   }
   out.addAll(failed);
+  out.addAll(failedPending);
   out.addAll(typers);
   return out;
 }

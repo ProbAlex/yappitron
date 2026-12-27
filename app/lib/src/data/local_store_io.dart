@@ -337,6 +337,13 @@ class PlatformStore implements LocalStore {
   }
 
   @override
+  Future<void> putBytesBatch(Map<String, Uint8List> entries) async {
+    for (final entry in entries.entries) {
+      await putBytes(entry.key, entry.value);
+    }
+  }
+
+  @override
   Future<void> delete(String key) async {
     final file = _fileFor(key);
     try {

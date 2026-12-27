@@ -28,18 +28,14 @@ extension YapAppArchive on YapApp {
         if (m.previews.isNotEmpty) 'p': [for (final p in m.previews) p.toJson()],
       };
 
-  /// Apply one decrypted archive row for [c]. Returns whether anything changed. Rows are replayed
-  /// in sequence order, but every handler is order-independent, so the result is the same either way.
-  /// Malformed rows are ignored safely so poison-pill data never blocks archive import.
-  bool _applyArchiveRow(Conversation c, int seq, Map<String, dynamic> j) {
-    // Deleted for me on this device (see app_state_message_hide.dart): not brought back.
-    if (c.isHiddenSeq(seq)) return false;
+  ChatMessage? _decodeArchiveMessage(Conversation c, int seq, Map<String, dynamic> j) {
+    if (c.isHiddenSeq(seq)) return null;
     final ts = _parseSafeTimestamp(j['t']);
     final text = j['x'];
-    if (ts == null || text is! String) return false;
+    if (ts == null || text is! String) return null;
     final retracted = j['rt'] == true;
     final edited = !retracted && j['ed'] == true;
-    final m = ChatMessage(
+    return ChatMessage(
       seq: seq,
       mine: j['f'] == 'me',
       time: ts,
@@ -54,6 +50,14 @@ extension YapAppArchive on YapApp {
       edited: edited,
       retracted: retracted,
     );
+  }
+
+  /// Apply one decrypted archive row for [c]. Returns whether anything changed. Rows are replayed
+  /// in sequence order, but every handler is order-independent, so the result is the same either way.
+  /// Malformed rows are ignored safely so poison-pill data never blocks archive import.
+  bool _applyArchiveRow(Conversation c, int seq, Map<String, dynamic> j) {
+    final m = _decodeArchiveMessage(c, seq, j);
+    if (m == null) return false;
     // Past its timer: dropped, as it was dropped on this device or on the others.
     if (_alreadyExpired(m)) return false;
     if (m.ctl == null || m.isSystem) c.addMessage(m);
@@ -143,5 +147,82 @@ extension YapAppArchive on YapApp {
       await _saveMessages(c);
       await _saveConvs();
     }
+  }
+
+  /// Attempts to heal any messages that failed MLS decryption (showing the decrypt-error
+  /// placeholder) by fetching and decrypting their matching rows from the encrypted history archive.
+  Future<void> _healDecryptFailures(Conversation c) async {
+    final histKey = _histKey;
+    if (_disposed || histKey == null || c.decryptFailedSeqs.isEmpty) return;
+    if (!c.messagesLoaded) await ensureMessagesLoaded(c.id);
+    final targets = Set<int>.of(c.decryptFailedSeqs);
+    if (targets.isEmpty) return;
+    final minSeq = targets.reduce((a, b) => a < b ? a : b);
+    final maxSeq = targets.reduce((a, b) => a > b ? a : b);
+    var after = minSeq > 0 ? minSeq - 1 : 0;
+    var healed = false;
+    try {
+      while (!_disposed) {
+        final batch = await api.archive(c.id, after);
+        if (batch.isEmpty) break;
+        for (final e in batch) {
+          if (!targets.contains(e.seq)) continue;
+          try {
+            final opened = await core.vaultOpenAsync(histKey, 'arch:${c.id}:${e.seq}', e.data);
+            final decoded = jsonDecode(utf8.decode(opened));
+            if (decoded is! Map) continue;
+            final j = Map<String, dynamic>.from(decoded);
+            final m = _decodeArchiveMessage(c, e.seq, j);
+            if (m == null) {
+              c.clearDecryptFailure(e.seq);
+              continue;
+            }
+            if (_alreadyExpired(m)) {
+              c.removeMessagesWhere((x) => x.seq == e.seq);
+              c.clearDecryptFailure(e.seq);
+              healed = true;
+              continue;
+            }
+            if (m.ctl == null || m.isSystem) {
+              c.replaceMessage(m);
+            } else {
+              c.removeMessagesWhere((x) => x.seq == e.seq);
+            }
+            if (m.ctl != null) _applyControl(c, m);
+            c.clearDecryptFailure(e.seq);
+            healed = true;
+          } on CoreException {
+            // Cannot open archive entry under our history key.
+          } on FormatException {
+            // Malformed JSON.
+          } on TypeError {
+            // Unexpected field types.
+          } on ArgumentError {
+            // Invalid timestamp range.
+          }
+        }
+        after = batch.last.seq;
+        if (batch.length < 200 || after >= maxSeq || c.decryptFailedSeqs.isEmpty) break;
+      }
+    } on ApiException {
+      // Offline or transient archive fetch error; retried on the next refresh.
+    }
+    if (healed && !_disposed) {
+      await _saveMessages(c);
+      await _saveConvs();
+      _armExpiry();
+      _notifyStateChange(mlsChanged: false);
+    }
+  }
+
+  /// Tests only: set the history key without going through full sign-in.
+  @visibleForTesting
+  void debugSetHistoryKey(Uint8List key) => _histKey = key;
+
+  /// Tests only: run decrypt-failure archive healing directly for [convId].
+  @visibleForTesting
+  Future<void> debugHealDecryptFailures(String convId) async {
+    final c = _convs[convId];
+    if (c != null) await _healDecryptFailures(c);
   }
 }

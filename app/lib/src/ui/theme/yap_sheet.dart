@@ -20,7 +20,12 @@ abstract final class YapSheet {
     BuildContext context, {
     required WidgetBuilder builder,
     bool dismissible = true,
+    bool dismissKeyboard = true,
   }) {
+    if (dismissKeyboard) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
+    final c = context.yap;
     if (isWide(context)) {
       return showDialog<T>(
         context: context,
@@ -28,15 +33,21 @@ abstract final class YapSheet {
         builder: (dialogContext) => Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: panelWidth),
-            child: Material(
-              color: context.yap.surface,
-              shape: RoundedRectangleBorder(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(YapRadius.sheet),
+                boxShadow: YapElevation.layered(c.brightness),
               ),
-              clipBehavior: Clip.antiAlias,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(YapSpace.xl),
-                child: _SpringIn(child: Builder(builder: builder)),
+              child: Material(
+                color: c.surface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(YapRadius.sheet),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(YapSpace.xl),
+                  child: _SpringIn(child: Builder(builder: builder)),
+                ),
               ),
             ),
           ),
@@ -49,7 +60,7 @@ abstract final class YapSheet {
       useSafeArea: true,
       isDismissible: dismissible,
       enableDrag: dismissible,
-      backgroundColor: context.yap.surface,
+      backgroundColor: c.surface,
       builder: (sheetContext) => Padding(
         padding: EdgeInsets.only(
           bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,

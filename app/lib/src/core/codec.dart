@@ -16,6 +16,9 @@ class CoreException implements Exception {
   /// MLS cannot decrypt a sender's own ciphertext; callers skip such echoes.
   bool get isOwnMessage => message == 'own message';
 
+  /// MLS cannot apply a sender's own commit; callers confirm their staged commit instead.
+  bool get isOwnCommit => message == 'own commit';
+
   @override
   String toString() => 'CoreException: $message';
 }

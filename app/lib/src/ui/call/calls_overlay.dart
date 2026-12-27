@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../state/app_state.dart';
 import '../../state/call_session.dart';
+import '../../state/models.dart';
 import '../strings/calls.dart';
 import '../theme/theme.dart';
 import 'call_screen.dart';
@@ -55,6 +56,21 @@ class _CallLayers extends StatelessWidget {
   final YapApp app;
   final Widget child;
 
+  Conversation? _ringingConversation() {
+    for (final id in app.calls.ringTimers.keys) {
+      final c = app.conversation(id);
+      if (c?.incomingCall != null) return c;
+    }
+    for (final id in app.calls.ongoingByChat.keys) {
+      final c = app.conversation(id);
+      if (c?.incomingCall != null) return c;
+    }
+    for (final c in app.conversations) {
+      if (c.incomingCall != null) return c;
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -64,15 +80,11 @@ class _CallLayers extends StatelessWidget {
         final session = app.activeCall;
         final failed = app.calls.failed;
         final ringing = session == null && failed == null
-            ? app.conversations.where((c) => c.incomingCall != null).firstOrNull
+            ? _ringingConversation()
             : null;
-        final title =
-            app
-                .conversation(
-                  session?.conversationId ?? failed?.conversationId ?? '',
-                )
-                ?.title ??
-            '';
+        final title = session != null && session.screenOpen
+            ? (app.conversation(session.conversationId)?.title ?? '')
+            : '';
         return Stack(
           fit: StackFit.expand,
           children: [

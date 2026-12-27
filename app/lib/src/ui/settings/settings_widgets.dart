@@ -50,7 +50,7 @@ class ChoiceOption<T> {
 
 /// A row that shows the current choice and opens a sheet to change it. [subtitle] says what the
 /// setting changes. The value is cut short on narrow screens; the sheet grows to fit.
-class ChoiceTile<T> extends StatelessWidget {
+class ChoiceTile<T> extends StatelessWidget implements SettingsIconRow {
   const ChoiceTile({
     super.key,
     required this.title,
@@ -71,6 +71,9 @@ class ChoiceTile<T> extends StatelessWidget {
   final List<ChoiceOption<T>> options;
   final ValueChanged<T> onChanged;
   final bool enabled;
+
+  @override
+  bool get hasSettingsIcon => icon != null;
 
   String get _currentLabel => options.where((o) => o.value == value).firstOrNull?.label ?? '';
 

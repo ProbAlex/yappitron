@@ -19,6 +19,7 @@ import '../calls/livekit_media.dart';
 import '../core/codec.dart';
 import '../core/yap_core.dart';
 import '../data/local_store.dart';
+import '../data/tab_lock.dart';
 import '../platform/native_call_bridge.dart';
 import '../push/push_registrar.dart';
 import '../ui/strings/calls.dart';
@@ -121,9 +122,15 @@ const _approvalPoll = Duration(seconds: 3);
 const _recoveryAuthLabel = 'yappitron recovery auth v1';
 
 class YapApp extends ChangeNotifier {
-  YapApp({required this.core, required this.store, required String serverUrl, this.deviceLabel = 'This device'})
-      : api = ApiClient(serverUrl),
-        _serverUrl = serverUrl {
+  YapApp({
+    required this.core,
+    required this.store,
+    required String serverUrl,
+    this.deviceLabel = 'This device',
+    TabLock? tabLock,
+  })  : api = ApiClient(serverUrl),
+        _serverUrl = serverUrl,
+        _tabLock = tabLock ?? createPlatformTabLock() {
     _rootKey = _currentRootKey();
     _lockKey = _currentLockKey();
     _callKey = _currentCallKey();
@@ -134,6 +141,13 @@ class YapApp extends ChangeNotifier {
 
   final YapCore core;
   final LocalStore store;
+  final TabLock _tabLock;
+  bool _multiTabConflict = false;
+
+  /// True on Web when another browser tab currently holds the MLS session lock for this account.
+  /// While true, this tab pauses realtime sync to prevent dual-tab MLS generation collisions until
+  /// the user calls [takeOverSession].
+  bool get multiTabConflict => _multiTabConflict;
 
   /// Called with errors raised while processing background events (incoming messages,
   /// welcomes, sync). They never reach the UI, so tests and diagnostics hook in here.
@@ -179,6 +193,12 @@ class YapApp extends ChangeNotifier {
 
   final Map<String, Conversation> _convs = {};
   final Map<String, Future<void>> _loadingMessages = {};
+  final Map<String, Future<void>> _outboxQueues = {};
+  int _localMsgSeq = 0;
+  Timer? _persistTimer;
+  bool _convsDirty = false;
+  final Set<String> _dirtyMsgConvs = {};
+  Future<void> _persistChain = Future.value();
   int? _device;
   DeviceState _deviceState = DeviceState.approved;
   Uint8List? _localKey;
@@ -257,9 +277,26 @@ class YapApp extends ChangeNotifier {
 
   final _blobCache = <String, Uint8List>{};
   final _blobLoading = <String, Future<Uint8List>>{};
+  final List<_BlobLoadJob> _blobQueue = [];
+  final Map<String, _BlobLoadJob> _blobQueuedById = {};
+  int _blobInFlight = 0;
   int _blobCacheBytes = 0;
 
-  static const _blobCacheLimit = 96 * 1024 * 1024;
+  static bool get _isDesktopPlatform =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.linux ||
+          defaultTargetPlatform == TargetPlatform.windows);
+
+  static int get _blobCacheLimit =>
+      _isDesktopPlatform ? 48 * 1024 * 1024 : 20 * 1024 * 1024;
+
+  static const _maxCacheableBlobBytes = 8 * 1024 * 1024;
+
+  static int get _maxConcurrentBlobLoads => _isDesktopPlatform ? 6 : 4;
+
+  /// Synchronously peeks at the in-memory decrypted attachment cache (null on miss).
+  Uint8List? cachedAttachmentBytes(String id) => _blobCache[id];
 
   /// The person's settings (synced across their devices).
   AppSettings settings = AppSettings();
@@ -297,6 +334,7 @@ class YapApp extends ChangeNotifier {
     textScale: settings.textScale,
     reduceMotion: settings.reduceMotion,
     haptics: settings.haptics,
+    multiTabConflict: _multiTabConflict,
   );
 
   _LockKey _currentLockKey() => (
@@ -518,7 +556,15 @@ class YapApp extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_convsDirty || _dirtyMsgConvs.isNotEmpty) {
+      unawaited(flushPendingSaves().catchError((Object _) {}));
+    }
     _disposed = true;
+    _persistTimer?.cancel();
+    _persistTimer = null;
+    _tabLock.dispose();
+    _cancelQueuedBlobLoads();
+    _outboxQueues.clear();
     device.removeListener(_onDeviceChanged);
     _typingNotifyTimer?.cancel();
     _typingNotifyTimer = null;
@@ -583,6 +629,7 @@ typedef _RootKey = ({
   double textScale,
   bool reduceMotion,
   bool haptics,
+  bool multiTabConflict,
 });
 
 typedef _LockKey = ({
@@ -598,4 +645,30 @@ class _OutgoingDraft {
   int seq = 0;
   Timer? timer;
   DateTime? lastFrameAt;
+}
+
+class _BlobLoadJob {
+  _BlobLoadJob({
+    required this.attachment,
+    required this.keep,
+    required this.completer,
+  });
+
+  final Attachment attachment;
+  bool keep;
+  final Completer<Uint8List> completer;
+  final List<bool Function()> stillNeededChecks = [];
+  bool hasUnconditionalCaller = false;
+
+  bool get isStillNeeded {
+    if (hasUnconditionalCaller || stillNeededChecks.isEmpty) return true;
+    for (final check in stillNeededChecks) {
+      try {
+        if (check()) return true;
+      } catch (_) {
+        return true;
+      }
+    }
+    return false;
+  }
 }

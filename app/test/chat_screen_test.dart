@@ -770,8 +770,8 @@ void main() {
         ),
       ),
     );
-    final opacity = tester.widget<Opacity>(find.byType(Opacity).first);
-    expect(opacity.opacity, 1);
+    final fade = tester.widget<FadeTransition>(find.byType(FadeTransition).first);
+    expect(fade.opacity.value, 1);
     sem.dispose();
   });
 }
@@ -781,7 +781,7 @@ class _SendApi implements ApiClient {
   final posts = <String>[];
 
   @override
-  Future<int> postMessage(String id, int kind, Uint8List data, {bool notify = false}) async {
+  Future<int> postMessage(String id, int kind, Uint8List data, {bool notify = false, int? baseSeq}) async {
     posts.add(id);
     return ++_seq;
   }

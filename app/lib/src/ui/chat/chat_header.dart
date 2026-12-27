@@ -14,6 +14,7 @@ import '../strings/groups.dart';
 import '../theme/glass_bar.dart';
 import '../theme/theme.dart';
 import '../theme/widgets.dart';
+import '../web_history.dart';
 import 'timer_chip.dart';
 
 class ChatHeader extends StatelessWidget {
@@ -43,12 +44,11 @@ class ChatHeader extends StatelessWidget {
     ];
   }
 
-  /// The status line: what is being typed (accent), the member count in groups, or nothing.
+  /// The status line: typing indicator (accent), the member count in groups, or nothing.
   String? _status(List<LiveDraft> active) {
     final c = conversation;
     if (active.isNotEmpty) {
       final first = active.first;
-      if (!first.indicator && first.text.isNotEmpty) return first.text;
       return c.isGroup
           ? GroupStrings.indicatorTyping(first.sender)
           : ChatStrings.typingNow;
@@ -109,7 +109,7 @@ class ChatHeader extends StatelessWidget {
           );
           return Row(
             children: [
-              YapAvatar(name: c.title, size: YapAvatar.medium, live: typing),
+              YapAvatar(name: c.title, size: 36, live: typing),
               const SizedBox(width: YapSpace.sm),
               Expanded(child: title),
             ],
@@ -134,7 +134,11 @@ class ChatHeader extends StatelessWidget {
                 IconButton(
                   tooltip: ChatStrings.back,
                   icon: const Icon(Icons.arrow_back),
-                  onPressed: () => Navigator.of(context).maybePop(),
+                  onPressed: () {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                    resetWebViewport();
+                    Navigator.of(context).maybePop();
+                  },
                 ),
               Expanded(
                 child: c.isGroup

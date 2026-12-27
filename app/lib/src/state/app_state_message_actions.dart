@@ -68,6 +68,207 @@ extension YapAppMessageActions on YapApp {
     );
   }
 
+  /// 0ms optimistic instant text send: validates synchronously, immediately appends a pending
+  /// bubble to [c.pendingMessages] and notifies listeners before touching the network, then
+  /// delivers in FIFO order per conversation in the background.
+  ({ChatMessage pending, Future<ChatMessage?> done}) sendMessageOptimistic(
+    Conversation c,
+    String text, {
+    int? replyToSeq,
+  }) {
+    final body = text.trim();
+    if (body.isEmpty) {
+      throw MessageActionException(
+        MessageActionFailure.emptyText,
+        ChatStrings.emptyEdit,
+      );
+    }
+    if (body.length > maxMessageChars) {
+      throw MessageActionException(
+        MessageActionFailure.tooLong,
+        ChatStrings.tooLong,
+      );
+    }
+    if (replyToSeq != null && replyToSeq <= 0) {
+      throw ArgumentError.value(
+        replyToSeq,
+        'replyToSeq',
+        'must be a positive sequence number',
+      );
+    }
+    _checkCanSend(c);
+    if (_device == null) {
+      throw StateError('Device is not initialized');
+    }
+    final id = ++_localMsgSeq;
+    final pending = ChatMessage(
+      seq: -id,
+      localId: 'loc-$id',
+      mine: true,
+      time: DateTime.now(),
+      text: body,
+      sender: username ?? '',
+      rp: replyToSeq,
+      sendStatus: MessageSendStatus.sending,
+    );
+    c.pendingMessages.add(pending);
+    c.touch();
+    clearDraft(c);
+    _notifyStateChange(mlsChanged: false);
+    final done = _enqueueOutbox(c.id, () => _dispatchOptimistic(c, pending));
+    return (pending: pending, done: done);
+  }
+
+  Future<ChatMessage?> _enqueueOutbox(
+    String convId,
+    Future<ChatMessage?> Function() job,
+  ) {
+    final prev = _outboxQueues[convId] ?? Future<void>.value();
+    final completer = Completer<ChatMessage?>();
+    final next = prev.catchError((Object _) {}).then((_) async {
+      try {
+        completer.complete(await job());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    _outboxQueues[convId] = next;
+    unawaited(
+      next.whenComplete(() {
+        if (identical(_outboxQueues[convId], next)) {
+          _outboxQueues.remove(convId);
+        }
+      }),
+    );
+    return completer.future;
+  }
+
+  Future<ChatMessage?> _dispatchOptimistic(
+    Conversation c,
+    ChatMessage pending,
+  ) async {
+    if (_disposed || pending.cancelRequested || !c.pendingMessages.contains(pending)) {
+      if (c.pendingMessages.remove(pending)) {
+        c.touch();
+        _notifyStateChange(mlsChanged: false);
+      }
+      return null;
+    }
+    try {
+      final previews = await _previewsFor(
+        c,
+        pending.text,
+        timeout: const Duration(milliseconds: 2500),
+        showPending: false,
+      );
+      if (_disposed || pending.cancelRequested || !c.pendingMessages.contains(pending)) {
+        if (c.pendingMessages.remove(pending)) {
+          c.touch();
+          _notifyStateChange(mlsChanged: false);
+        }
+        return null;
+      }
+      final sent = await _send(
+        c,
+        body: pending.text,
+        previews: previews,
+        replyToSeq: pending.rp,
+        localId: pending.localId,
+        pendingToReplace: pending,
+        deferPersistence: true,
+      );
+      if (pending.cancelRequested && !_disposed) {
+        try {
+          await retractMessage(c.id, sent.seq);
+        } on ApiException {
+          // Best-effort auto-retract if the user cancelled while the POST was in flight.
+        } on MessageActionException {
+          // Already retracted or removed.
+        }
+      }
+      return sent;
+    } on ApiException catch (e) {
+      if (!_disposed && c.pendingMessages.contains(pending)) {
+        pending
+          ..sendStatus = MessageSendStatus.failed
+          ..sendError = e.message;
+        c.touch();
+        _notifyStateChange(mlsChanged: false);
+      }
+      return null;
+    } catch (e) {
+      if (!_disposed && c.pendingMessages.contains(pending)) {
+        pending
+          ..sendStatus = MessageSendStatus.failed
+          ..sendError = '$e';
+        c.touch();
+        _notifyStateChange(mlsChanged: false);
+      }
+      return null;
+    }
+  }
+
+  /// Retry a failed optimistic message by [localId].
+  Future<void> retryPendingMessage(String convId, String localId) async {
+    final c = _convs[convId];
+    if (c == null) return;
+    final idx = c.pendingMessages.indexWhere((m) => m.localId == localId);
+    if (idx < 0) return;
+    final pending = c.pendingMessages[idx];
+    if (pending.sendStatus != MessageSendStatus.failed) return;
+    pending
+      ..sendStatus = MessageSendStatus.sending
+      ..sendError = null
+      ..cancelRequested = false;
+    c.touch();
+    _notifyStateChange(mlsChanged: false);
+    await _enqueueOutbox(c.id, () => _dispatchOptimistic(c, pending));
+  }
+
+  /// Discard an optimistic pending or failed message locally.
+  void discardPendingMessage(String convId, String localId) {
+    final c = _convs[convId];
+    if (c == null) return;
+    final idx = c.pendingMessages.indexWhere((m) => m.localId == localId);
+    if (idx < 0) return;
+    final pending = c.pendingMessages.removeAt(idx);
+    pending.cancelRequested = true;
+    c.touch();
+    _notifyStateChange(mlsChanged: false);
+  }
+
+  /// Cancel an optimistic send (if still queued or in flight) or undo/retract it if it has already
+  /// been confirmed by the server.
+  Future<void> cancelPendingOrUndo(
+    String convId, {
+    String? localId,
+    int? seq,
+  }) async {
+    final c = _convs[convId];
+    if (c == null) return;
+    if (localId != null) {
+      final idx = c.pendingMessages.indexWhere((m) => m.localId == localId);
+      if (idx >= 0) {
+        final pending = c.pendingMessages.removeAt(idx);
+        pending.cancelRequested = true;
+        c.touch();
+        _notifyStateChange(mlsChanged: false);
+        return;
+      }
+      // Already graduated to confirmed messages: undo by its confirmed sequence number.
+      for (var i = c.messages.length - 1; i >= 0; i--) {
+        final m = c.messages[i];
+        if (m.localId == localId) {
+          await undoSend(convId, m.seq);
+          return;
+        }
+      }
+    }
+    if (seq != null) {
+      await undoSend(convId, seq);
+    }
+  }
+
   /// Delete one of my messages for everyone in the chat. Its text, files and previews are removed
   /// here and on every other device; the files are also deleted on the server, and the message's
   /// archive copy is removed. Deleting a message that is already deleted does nothing.

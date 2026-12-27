@@ -10,3 +10,19 @@ abstract interface class CoreBackend {
   Uint8List call(Uint8List request);
   Future<Uint8List> callAsync(Uint8List request);
 }
+
+/// Optional lifecycle contract for [CoreBackend] implementations that own background workers
+/// (such as [NativeBackend]'s persistent FFI Isolate).
+abstract interface class DisposableCoreBackend implements CoreBackend {
+  void dispose();
+}
+
+extension CoreBackendLifecycle on CoreBackend {
+  /// Shut down any background worker resources owned by this backend.
+  void dispose() {
+    final self = this;
+    if (self is DisposableCoreBackend) {
+      self.dispose();
+    }
+  }
+}

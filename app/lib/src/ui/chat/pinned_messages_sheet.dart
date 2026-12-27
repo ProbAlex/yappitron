@@ -68,40 +68,62 @@ class PinnedMessagesBar extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           onTap: jump,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: YapSpace.sm,
-              vertical: YapSpace.xs,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: count > 1 ? YapSpace.tapTarget : kPinnedBarHeight,
             ),
-            child: Row(
-              children: [
-                Icon(Icons.push_pin_rounded, size: 16, color: c.accent),
-                const SizedBox(width: YapSpace.xs),
-                Flexible(
-                  flex: 2,
-                  child: Text(
-                    sender,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: c.text,
-                      fontWeight: FontWeight.w600,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                YapSpace.lg,
+                YapSpace.xs + 2,
+                count > 1 ? YapSpace.xs : YapSpace.lg,
+                YapSpace.xs + 2,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: c.accentSoft,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      Icons.push_pin_rounded,
+                      size: 15,
+                      color: c.accent,
                     ),
                   ),
-                ),
-                const SizedBox(width: YapSpace.xs),
-                Expanded(
-                  flex: 5,
-                  child: Text(
-                    preview,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: c.textMuted,
+                  const SizedBox(width: YapSpace.sm + 2),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          sender,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: c.accent,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          preview,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: c.text,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -112,53 +134,53 @@ class PinnedMessagesBar extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: kPinnedBarHeight),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: c.surfaceRaised,
-          border: Border(bottom: BorderSide(color: c.divider)),
+          color: c.surface,
+          border: Border(bottom: BorderSide(color: c.divider, width: 0.5)),
         ),
-        child: IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: main),
-              if (count > 1)
-                Padding(
-                  padding: const EdgeInsets.only(right: YapSpace.xs),
-                  child: Semantics(
-                    container: true,
-                    button: true,
-                    label: PinStrings.count(count),
-                    hint: PinStrings.openPinned(count),
-                    onTap: () => _openSheet(context),
-                    excludeSemantics: true,
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        customBorder: const StadiumBorder(),
-                        onTap: () => _openSheet(context),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                            minWidth: YapSpace.tapTarget,
-                            minHeight: YapSpace.tapTarget,
-                          ),
-                          child: Center(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: YapSpace.sm,
-                                vertical: YapSpace.xxs,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(child: main),
+            if (count > 1)
+              Padding(
+                padding: const EdgeInsets.only(right: YapSpace.xs),
+                child: Semantics(
+                  container: true,
+                  button: true,
+                  label: PinStrings.count(count),
+                  hint: PinStrings.openPinned(count),
+                  onTap: () => _openSheet(context),
+                  excludeSemantics: true,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      customBorder: const StadiumBorder(),
+                      onTap: () => _openSheet(context),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          minWidth: YapSpace.tapTarget,
+                          minHeight: YapSpace.tapTarget,
+                        ),
+                        child: Center(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: YapSpace.sm,
+                              vertical: YapSpace.xxs,
+                            ),
+                            decoration: BoxDecoration(
+                              color: c.accentSoft,
+                              borderRadius: BorderRadius.circular(
+                                YapRadius.pill,
                               ),
-                              decoration: BoxDecoration(
-                                color: c.accentSoft,
-                                borderRadius: BorderRadius.circular(YapRadius.pill),
-                                border: Border.all(
-                                  color: c.accent.withValues(alpha: 0.4),
-                                ),
-                              ),
-                              child: Text(
-                                PinStrings.count(count),
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: c.onAccentSoft,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                            ),
+                            child: Text(
+                              PinStrings.count(count),
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: c.onAccentSoft,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
                               ),
                             ),
                           ),
@@ -167,8 +189,8 @@ class PinnedMessagesBar extends StatelessWidget {
                     ),
                   ),
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
       ),
     );
@@ -244,9 +266,15 @@ class _PinnedMessagesSheetState extends State<_PinnedMessagesSheet> {
     final app = widget.app;
     final conversation = widget.conversation;
     final theme = Theme.of(context);
-    final height = MediaQuery.sizeOf(context).height;
+    final viewportHeight = MediaQuery.sizeOf(context).height;
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final topInset = MediaQuery.paddingOf(context).top;
+    final maxSheet = (viewportHeight - keyboard - topInset - 48)
+        .clamp(160.0, 560.0)
+        .toDouble();
+    final sheetHeight = (viewportHeight * 0.6).clamp(160.0, maxSheet).toDouble();
     return SizedBox(
-      height: (height * 0.6).clamp(200, 560).toDouble(),
+      height: sheetHeight,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

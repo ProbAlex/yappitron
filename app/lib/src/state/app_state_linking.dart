@@ -188,35 +188,47 @@ extension YapAppLinking on YapApp {
     var keyPackage = firstKeyPackage;
     for (var attempt = 0; attempt < 5; attempt++) {
       await _fetchMissing(c);
+      if (c.pendingCommitHash != null && _device != null) {
+        try {
+          core.convCommitDiscard(_device!, gid);
+        } on CoreException {
+          // Already discarded or confirmed.
+        }
+        c.pendingCommitHash = null;
+        await _saveDeviceAndConvs();
+      }
       keyPackage ??= await api.takeDeviceKeyPackage(p.link.id);
       if (!listEquals(core.keyPackageSigner(keyPackage), p.signer)) {
         throw ApiException(0, "The new device's keys changed while approving it. Nothing was approved; start again.");
       }
       final staged = core.convAddMembersStaged(_device!, gid, [keyPackage]);
-      var confirmed = false;
+      c.pendingCommitHash = _commitHash(staged.commit);
+      await _saveDeviceAndConvs();
       try {
         final seq = await api.addDevices(c.id,
             commit: staged.commit, welcome: staged.welcome, recipients: [p.link.id], baseSeq: c.lastSeq);
         core.convCommitConfirm(_device!, gid);
-        confirmed = true;
+        c.pendingCommitHash = null;
         c.sentSeqs.add(seq); // our own commit: never decrypted again
         _advanceOwn(c);
-        await _saveDevice();
-        await _saveConvs();
+        await _saveDeviceAndConvs();
         if (calls.session != null) callsOnStateChanged();
         return;
       } on ApiException catch (e) {
+        if (e.status >= 400 && e.status < 500) {
+          if (_device != null) {
+            try {
+              core.convCommitDiscard(_device!, gid);
+            } on CoreException {
+              // Already discarded or group no longer present.
+            }
+          }
+          c.pendingCommitHash = null;
+          await _saveDeviceAndConvs();
+        }
         if (e.status == 409 && e.message.contains('already')) return;
         if (e.status == 409 && e.message.contains('changed')) continue;
         rethrow;
-      } finally {
-        if (!confirmed && _device != null) {
-          try {
-            core.convCommitDiscard(_device!, gid);
-          } on CoreException {
-            // Already discarded or group no longer present.
-          }
-        }
       }
     }
     throw ApiException(409, 'The chat with ${c.peer} kept changing. Try approving again.');

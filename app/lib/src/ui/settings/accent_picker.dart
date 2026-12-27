@@ -38,7 +38,7 @@ class AccentPicker extends StatelessWidget {
   }
 }
 
-class _Swatch extends StatelessWidget {
+class _Swatch extends StatefulWidget {
   const _Swatch({
     super.key,
     required this.palette,
@@ -53,41 +53,62 @@ class _Swatch extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_Swatch> createState() => _SwatchState();
+}
+
+class _SwatchState extends State<_Swatch> {
+  bool _pressed = false;
+
+  void _setPressed(bool value) {
+    if (_pressed != value && mounted) setState(() => _pressed = value);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final c = context.yap;
-    final set = palette.of(brightness);
+    final set = widget.palette.of(widget.brightness);
     return Semantics(
       button: true,
-      selected: selected,
-      label: '${palette.name}${selected ? ', ${SettingsStrings.accentSelected}' : ''}',
+      selected: widget.selected,
+      label: '${widget.palette.name}${widget.selected ? ', ${SettingsStrings.accentSelected}' : ''}',
       child: ExcludeSemantics(
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onTap,
-          child: SizedBox(
-            width: 44,
-            height: 44,
-            child: Center(
-              child: AnimatedContainer(
-                duration: YapMotion.duration(context, YapMotion.fast),
-                width: 38,
-                height: 38,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [set.bubbleStart, set.bubbleEnd],
-                  ),
-                  border: Border.all(
-                    color: selected ? c.text : Colors.transparent,
-                    width: 2,
+        child: Tooltip(
+          message: widget.palette.name,
+          excludeFromSemantics: true,
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: widget.onTap,
+            onHighlightChanged: _setPressed,
+            child: SizedBox(
+              width: 44,
+              height: 44,
+              child: Center(
+                child: AnimatedScale(
+                  scale: _pressed ? 0.94 : 1,
+                  duration: YapMotion.duration(context, YapMotion.fast),
+                  curve: YapMotion.enter,
+                  child: AnimatedContainer(
+                    duration: YapMotion.duration(context, YapMotion.fast),
+                    width: 38,
+                    height: 38,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [set.bubbleStart, set.bubbleEnd],
+                      ),
+                      border: Border.all(
+                        color: widget.selected ? c.text : Colors.transparent,
+                        width: 2,
+                      ),
+                    ),
+                    child: widget.selected
+                        ? Icon(Icons.check, size: 20, color: set.onBubble)
+                        : null,
                   ),
                 ),
-                child: selected
-                    ? Icon(Icons.check, size: 20, color: set.onBubble)
-                    : null,
               ),
             ),
           ),

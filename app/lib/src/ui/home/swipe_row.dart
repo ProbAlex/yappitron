@@ -52,6 +52,26 @@ class _SwipeRowState extends State<SwipeRow> with SingleTickerProviderStateMixin
   bool _open = false;
   bool _ticked = false;
   bool _closingFromLayout = false;
+  bool _reduced = false;
+  bool _deactivated = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduced = YapMotion.reduced(context);
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _deactivated = false;
+  }
+
+  @override
+  void deactivate() {
+    _deactivated = true;
+    super.deactivate();
+  }
 
   double get _startWidth => widget.startActions.length * SwipeRow.actionWidth;
   double get _endWidth => widget.endActions.length * SwipeRow.actionWidth;
@@ -92,8 +112,9 @@ class _SwipeRowState extends State<SwipeRow> with SingleTickerProviderStateMixin
   }
 
   void _animateTo(double target) {
+    if (!mounted || _deactivated) return;
     _slide.stop();
-    if (YapMotion.reduced(context)) {
+    if (_reduced) {
       _slide.value = target;
       _finish(target);
       return;

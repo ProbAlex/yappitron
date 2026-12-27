@@ -44,7 +44,7 @@ class _FakeApi implements ApiClient {
   }
 
   @override
-  Future<int> postMessage(String id, int kind, Uint8List data, {bool notify = false}) async {
+  Future<int> postMessage(String id, int kind, Uint8List data, {bool notify = false, int? baseSeq}) async {
     postCalls++;
     if (failPosts) throw ApiException(500, 'Send failed');
     final started = postStarted;

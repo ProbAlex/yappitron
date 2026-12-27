@@ -20,7 +20,7 @@
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="Yappitron: end-to-end encrypted messenger with live typing">
 
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
 
   <!-- Preload scripts in parallel so Flutter and the Rust WASM loader start on the first round trip.
        Do not preload yap_wasm_bg.wasm with `crossorigin`: WebKit misses the preload cache on
@@ -46,7 +46,17 @@
        yap_splash.js when Flutter draws its first frame. Matches the app's booting screen. -->
   <style>
     :root { color-scheme: light dark; }
-    html, body { background: #F7F6F2; margin: 0; }
+    html, body {
+      background: #F7F6F2;
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      overscroll-behavior: none;
+      position: fixed;
+      inset: 0;
+    }
     #yap-splash {
       position: fixed;
       inset: 0;
@@ -164,5 +174,7 @@
   <script type="module" src="yap_boot.js"></script>
   <!-- Removes the splash above once Flutter has drawn its first frame. External, not inline. -->
   <script src="yap_splash.js" defer></script>
+  <!-- Keeps the mobile web viewport pinned to (0, 0) and resets viewInsets when the keyboard closes. External, not inline. -->
+  <script src="yap_viewport.js" defer></script>
 </body>
 </html>

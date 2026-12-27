@@ -4,6 +4,9 @@
 // go to the 15 minute window, and a sent message can be taken back for a few seconds (the Sent /
 // Undo pill is the screen's).
 
+import 'dart:async' show unawaited;
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -18,8 +21,9 @@ import '../strings/media.dart';
 import '../theme/glow_send_button.dart';
 import '../theme/theme.dart';
 import 'chat_timeline.dart';
-import 'voice_composer.dart';
 import 'paste_images.dart';
+import 'paste_naming.dart';
+import 'voice_composer.dart';
 
 /// The mic slot on the right of an empty field, filled by the voice composer.
 typedef MicSlotBuilder = Widget Function(BuildContext context);
@@ -43,6 +47,7 @@ class ChatComposer extends StatefulWidget {
     required this.onChanged,
     required this.onFailed,
     required this.onSentUndoable,
+    this.onSentPending,
     this.micSlotBuilder,
     this.pickFiles = pickOutgoingFiles,
   });
@@ -70,6 +75,10 @@ class ChatComposer extends StatefulWidget {
 
   /// A text message was sent and can be taken back: its sequence number.
   final ValueChanged<int> onSentUndoable;
+
+  /// When set, plain text sends use the 0ms optimistic outbox and notify with the pending
+  /// message's `localId` immediately (so the host can render pending bubbles and arm Undo).
+  final ValueChanged<String>? onSentPending;
   final MicSlotBuilder? micSlotBuilder;
 
   /// How files are chosen for the attach menu. Tests replace it with a stub.
@@ -119,6 +128,60 @@ class _ChatComposerState extends State<ChatComposer> {
     return null;
   }
 
+  static final _safeImageFilename = RegExp(
+    r'^[A-Za-z0-9._-]+\.(?:gif|png|jpe?g|webp)$',
+    caseSensitive: false,
+  );
+
+  static String _sanitizeKeyboardUriName(String uri) {
+    if (uri.isEmpty) return '';
+    final parsed = Uri.tryParse(uri);
+    final segment = parsed != null && parsed.pathSegments.isNotEmpty
+        ? parsed.pathSegments.last
+        : uri.split('/').last.split('\\').last;
+    final clean = segment.trim();
+    if (clean.isEmpty || clean.contains('..') || clean.length > 120) return '';
+    return _safeImageFilename.hasMatch(clean) ? clean : '';
+  }
+
+  Future<void> _onKeyboardContentInserted(
+    KeyboardInsertedContent content,
+  ) async {
+    if (!mounted ||
+        !widget.enabled ||
+        widget.editing != null ||
+        _attaching ||
+        _sending) {
+      return;
+    }
+    final bytes = content.data;
+    if (bytes == null || bytes.isEmpty) return;
+    if (bytes.length > maxAttachmentBytes) {
+      setState(() => _error = ChatStrings.fileTooLarge);
+      return;
+    }
+    final cleanName = _sanitizeKeyboardUriName(content.uri);
+    final info = pastedFileInfo(
+      rawType: content.mimeType,
+      rawName: cleanName,
+      bytes: bytes,
+    );
+    try {
+      final file = await prepareOutgoingFile(info.name, bytes, mime: info.mime);
+      if (!mounted ||
+          !widget.enabled ||
+          widget.editing != null ||
+          _sending) {
+        return;
+      }
+      _stageFiles([file]);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = ChatStrings.couldNotAttach);
+    }
+  }
+
   Future<void> _send() async {
     if (_sending) return;
     final c = widget.conversation;
@@ -127,7 +190,7 @@ class _ChatComposerState extends State<ChatComposer> {
     final editing = widget.editing;
     final staged = List<OutgoingFile>.of(_staged);
     // Take focus inside the tap before anything clears or rebuilds, so the keyboard stays up.
-    widget.focus.requestFocus();
+    if (!widget.focus.hasFocus) widget.focus.requestFocus();
     if (editing != null) {
       setState(() {
         _sending = true;
@@ -153,13 +216,44 @@ class _ChatComposerState extends State<ChatComposer> {
       } finally {
         if (mounted) {
           setState(() => _sending = false);
-          widget.focus.requestFocus();
+          if (!widget.focus.hasFocus) widget.focus.requestFocus();
         }
       }
       return;
     }
     if (body.isEmpty && staged.isEmpty) return;
     final reply = widget.replyTo;
+    if (staged.isEmpty && widget.onSentPending != null) {
+      try {
+        final result = app.sendMessageOptimistic(
+          c,
+          body,
+          replyToSeq: reply?.seq,
+        );
+        _consumeSentText(text);
+        if (reply != null) widget.onCancelReply();
+        if (_error != null) setState(() => _error = null);
+        final localId = result.pending.localId;
+        if (localId != null) widget.onSentPending!(localId);
+        unawaited(
+          result.done.then(
+            (sent) {
+              if (mounted && sent != null && app.canUndo(sent)) {
+                widget.onSentUndoable(sent.seq);
+              }
+            },
+            onError: (Object _) {},
+          ),
+        );
+      } on MessageActionException catch (e) {
+        if (mounted) setState(() => _error = e.message);
+      } on ApiException catch (e) {
+        if (mounted) setState(() => _error = e.message);
+      } catch (_) {
+        if (mounted) setState(() => _error = ChatStrings.couldNotSend);
+      }
+      return;
+    }
     setState(() {
       _sending = true;
       _error = null;
@@ -203,7 +297,7 @@ class _ChatComposerState extends State<ChatComposer> {
     } finally {
       if (mounted) {
         setState(() => _sending = false);
-        widget.focus.requestFocus();
+        if (!widget.focus.hasFocus) widget.focus.requestFocus();
       }
     }
   }
@@ -353,114 +447,119 @@ class _ChatComposerState extends State<ChatComposer> {
     final c = context.yap;
     final enabled = widget.enabled;
     final theme = Theme.of(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: c.surface,
-        border: Border(top: BorderSide(color: c.divider)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-            YapSpace.md,
-            YapSpace.xs,
-            YapSpace.md,
-            YapSpace.md,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (widget.editing != null)
-                _Bar(
-                  key: const ValueKey('editing-bar'),
-                  label: ChatStrings.editingMessage,
-                  line: quoteLine(widget.editing!),
-                  closeTooltip: ChatStrings.cancelEdit,
-                  onClose: () {
-                    widget.onCancelEdit();
+    return TextFieldTapRegion(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: c.surface,
+          border: Border(top: BorderSide(color: c.divider)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              YapSpace.md,
+              YapSpace.xs,
+              YapSpace.md,
+              YapSpace.md,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (widget.editing != null)
+                  _Bar(
+                    key: const ValueKey('editing-bar'),
+                    icon: Icons.edit_outlined,
+                    label: ChatStrings.editingMessage,
+                    line: quoteLine(widget.editing!),
+                    closeTooltip: ChatStrings.cancelEdit,
+                    onClose: () {
+                      widget.onCancelEdit();
+                    },
+                  ),
+                if (widget.replyTo != null)
+                  _Bar(
+                    key: const ValueKey('reply-bar'),
+                    icon: Icons.reply_rounded,
+                    label: widget.replyTo!.mine
+                        ? ChatStrings.replyingToYou
+                        : ChatStrings.replyingTo(widget.replyTo!.sender),
+                    line: quoteLine(widget.replyTo!),
+                    closeTooltip: ChatStrings.cancelReply,
+                    onClose: widget.onCancelReply,
+                  ),
+                if (_staged.isNotEmpty)
+                  _StagedTray(
+                    key: const ValueKey('staged-tray'),
+                    files: _staged,
+                    sending: _sending,
+                    onRemove: _removeStaged,
+                  ),
+                VoiceComposer(
+                  key: const ValueKey('voice-composer'),
+                  enabled: enabled,
+                  onSend: (clip) async {
+                    await app.sendVoice(widget.conversation, clip);
+                    final messages = widget.conversation.messages;
+                    if (mounted && messages.isNotEmpty && app.canUndo(messages.last)) widget.onSentUndoable(messages.last.seq);
                   },
-                ),
-              if (widget.replyTo != null)
-                _Bar(
-                  key: const ValueKey('reply-bar'),
-                  label: widget.replyTo!.mine
-                      ? ChatStrings.replyingToYou
-                      : ChatStrings.replyingTo(widget.replyTo!.sender),
-                  line: quoteLine(widget.replyTo!),
-                  closeTooltip: ChatStrings.cancelReply,
-                  onClose: widget.onCancelReply,
-                ),
-              if (_staged.isNotEmpty)
-                _StagedTray(
-                  key: const ValueKey('staged-tray'),
-                  files: _staged,
-                  sending: _sending,
-                  onRemove: _removeStaged,
-                ),
-              VoiceComposer(
-                key: const ValueKey('voice-composer'),
-                enabled: enabled,
-                onSend: (clip) async {
-                  await app.sendVoice(widget.conversation, clip);
-                  final messages = widget.conversation.messages;
-                  if (mounted && messages.isNotEmpty && app.canUndo(messages.last)) widget.onSentUndoable(messages.last.seq);
-                },
-                builder: (context, microphone) => Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    _PlusButton(enabled: enabled && !_sending, onSelected: _attach),
-                    const SizedBox(width: YapSpace.xs),
-                    Expanded(
-                      child: _Field(
-                        controller: widget.controller,
-                        focus: widget.focus,
-                        enabled: enabled,
-                        hint: widget.hint,
-                        onChanged: (v) {
-                          if (widget.editing == null) widget.onChanged(v);
-                        },
+                  builder: (context, microphone) => Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      _PlusButton(enabled: enabled && !_sending, onSelected: _attach),
+                      const SizedBox(width: YapSpace.xs),
+                      Expanded(
+                        child: _Field(
+                          controller: widget.controller,
+                          focus: widget.focus,
+                          enabled: enabled,
+                          hint: widget.hint,
+                          onContentInserted: _onKeyboardContentInserted,
+                          onChanged: (v) {
+                            if (widget.editing == null) widget.onChanged(v);
+                          },
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: YapSpace.xs),
-                    SizedBox(
-                      width: YapSpace.tapTarget,
-                      height: YapSpace.tapTarget,
-                      child: ValueListenableBuilder<bool>(
-                        valueListenable: _hasContent,
-                        builder: (context, hasContent, _) {
-                          if (!hasContent) {
-                            // Reserved for the mic, so the row does not jump when the first letter lands.
-                            return Center(child: widget.micSlotBuilder?.call(context) ?? microphone);
-                          }
-                          return GlowSendButton(
-                            icon: Icons.arrow_upward,
-                            active: enabled && !_sending,
-                            tooltip: ChatStrings.sendTooltip,
-                            onPressed: enabled && !_sending ? _send : null,
-                          );
-                        },
+                      const SizedBox(width: YapSpace.xs),
+                      SizedBox(
+                        width: YapSpace.tapTarget,
+                        height: YapSpace.tapTarget,
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: _hasContent,
+                          builder: (context, hasContent, _) {
+                            if (!hasContent) {
+                              // Reserved for the mic, so the row does not jump when the first letter lands.
+                              return Center(child: widget.micSlotBuilder?.call(context) ?? microphone);
+                            }
+                            return GlowSendButton(
+                              icon: Icons.arrow_upward,
+                              active: enabled && !_sending,
+                              tooltip: ChatStrings.sendTooltip,
+                              onPressed: enabled && !_sending ? _send : null,
+                            );
+                          },
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(
-                    top: YapSpace.xs,
-                    left: YapSpace.xs,
-                    right: YapSpace.xs,
-                  ),
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      _error!,
-                      style: theme.textTheme.bodySmall?.copyWith(color: c.danger),
-                    ),
+                    ],
                   ),
                 ),
-            ],
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(
+                      top: YapSpace.xs,
+                      left: YapSpace.xs,
+                      right: YapSpace.xs,
+                    ),
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        _error!,
+                        style: theme.textTheme.bodySmall?.copyWith(color: c.danger),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -483,10 +582,19 @@ class _StagedTray extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final maxHeight = math
+        .min(
+          240.0,
+          (MediaQuery.sizeOf(context).height -
+                  MediaQuery.viewInsetsOf(context).bottom) *
+              0.25,
+        )
+        .clamp(76.0, 240.0)
+        .toDouble();
     return Padding(
       padding: const EdgeInsets.only(bottom: YapSpace.sm),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 240),
+        constraints: BoxConstraints(maxHeight: maxHeight),
         child: SingleChildScrollView(
           child: LayoutBuilder(
             builder: (context, constraints) {
@@ -524,19 +632,21 @@ class _Field extends StatelessWidget {
     required this.enabled,
     required this.hint,
     required this.onChanged,
+    required this.onContentInserted,
   });
   final TextEditingController controller;
   final FocusNode focus;
   final bool enabled;
   final String hint;
   final ValueChanged<String> onChanged;
+  final ValueChanged<KeyboardInsertedContent> onContentInserted;
 
   @override
   Widget build(BuildContext context) {
     final c = context.yap;
     final text = Theme.of(context).textTheme;
-    final pill = BorderRadius.circular(YapRadius.pill);
-    final quiet = BorderSide(color: c.border.withValues(alpha: 0.4), width: 1);
+    final radius = BorderRadius.circular(22);
+    final quiet = BorderSide(color: c.divider, width: 1);
     return Semantics(
       label: hint,
       child: TextField(
@@ -549,12 +659,22 @@ class _Field extends StatelessWidget {
         textCapitalization: TextCapitalization.sentences,
         style: text.bodyLarge,
         onChanged: onChanged,
+        onTapOutside: (_) {},
+        contentInsertionConfiguration: ContentInsertionConfiguration(
+          allowedMimeTypes: const <String>[
+            'image/gif',
+            'image/png',
+            'image/jpeg',
+            'image/webp',
+          ],
+          onContentInserted: onContentInserted,
+        ),
         decoration: InputDecoration(
           filled: true,
           fillColor: c.surfaceRaised,
           contentPadding: const EdgeInsets.symmetric(
-            horizontal: YapSpace.lg,
-            vertical: YapSpace.md,
+            horizontal: 16,
+            vertical: 11,
           ),
           hint: ExcludeSemantics(
             child: Text(
@@ -564,12 +684,18 @@ class _Field extends StatelessWidget {
               style: text.bodyLarge?.copyWith(color: c.textMuted),
             ),
           ),
-          border: OutlineInputBorder(borderRadius: pill, borderSide: quiet),
-          enabledBorder: OutlineInputBorder(borderRadius: pill, borderSide: quiet),
-          disabledBorder: OutlineInputBorder(borderRadius: pill, borderSide: quiet),
+          border: OutlineInputBorder(borderRadius: radius, borderSide: quiet),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: radius,
+            borderSide: quiet,
+          ),
+          disabledBorder: OutlineInputBorder(
+            borderRadius: radius,
+            borderSide: quiet,
+          ),
           focusedBorder: OutlineInputBorder(
-            borderRadius: pill,
-            borderSide: BorderSide(color: c.accent, width: 1),
+            borderRadius: radius,
+            borderSide: BorderSide(color: c.accent, width: 1.5),
           ),
         ),
       ),
@@ -601,15 +727,25 @@ class _PlusButton extends StatelessWidget {
           child: Text(MediaStrings.attachFile),
         ),
       ],
-      child: Container(
+      child: SizedBox(
         width: YapSpace.tapTarget,
         height: YapSpace.tapTarget,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: c.surfaceRaised,
+        child: Center(
+          child: Container(
+            width: YapSpace.tapTarget - 8,
+            height: YapSpace.tapTarget - 8,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: c.surfaceRaised,
+            ),
+            child: Icon(
+              Icons.add_rounded,
+              size: 22,
+              color: enabled ? c.accent : c.textMuted,
+            ),
+          ),
         ),
-        child: Icon(Icons.add, color: enabled ? c.accent : c.textMuted),
       ),
     );
   }
@@ -618,11 +754,13 @@ class _PlusButton extends StatelessWidget {
 class _Bar extends StatelessWidget {
   const _Bar({
     super.key,
+    required this.icon,
     required this.label,
     required this.line,
     required this.closeTooltip,
     required this.onClose,
   });
+  final IconData icon;
   final String label;
   final String line;
   final String closeTooltip;
@@ -642,12 +780,23 @@ class _Bar extends StatelessWidget {
           YapSpace.xs,
         ),
         decoration: BoxDecoration(
-          color: c.surface,
+          color: c.surfaceRaised,
           borderRadius: BorderRadius.circular(YapRadius.md),
-          border: Border(left: BorderSide(color: c.accent, width: 3)),
+          border: Border.all(color: c.divider, width: 0.75),
         ),
         child: Row(
           children: [
+            Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: c.accentSoft,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              alignment: Alignment.center,
+              child: Icon(icon, size: 15, color: c.accent),
+            ),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -666,14 +815,14 @@ class _Bar extends StatelessWidget {
                     line,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall,
+                    style: theme.textTheme.bodySmall?.copyWith(color: c.text),
                   ),
                 ],
               ),
             ),
             IconButton(
               tooltip: closeTooltip,
-              icon: const Icon(Icons.close),
+              icon: const Icon(Icons.close, size: 18),
               onPressed: onClose,
             ),
           ],
@@ -703,7 +852,7 @@ class UndoPill extends StatelessWidget {
           decoration: BoxDecoration(
             color: c.surface,
             borderRadius: BorderRadius.circular(YapRadius.pill),
-            border: Border.all(color: c.divider),
+            boxShadow: YapElevation.layered(c.brightness),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -714,7 +863,13 @@ class UndoPill extends StatelessWidget {
               ),
               TextButton(
                 onPressed: onUndo,
-                child: const Text(ChatStrings.undo),
+                child: Text(
+                  ChatStrings.undo,
+                  style: TextStyle(
+                    color: c.accent,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
             ],
           ),

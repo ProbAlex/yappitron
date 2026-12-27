@@ -196,7 +196,7 @@ class SettingsProfileCard extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: c.surface,
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(YapRadius.md),
           border: Border.all(color: c.divider, width: 0.6),
         ),
         child: Padding(

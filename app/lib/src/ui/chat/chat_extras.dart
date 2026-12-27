@@ -1,13 +1,16 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/app_state.dart';
 import '../../state/models.dart';
 import '../../state/mime.dart';
-import '../attachments.dart';
+import '../attachments.dart' hide mediaHostFor;
 import '../format.dart';
 import '../media/classify.dart';
 import '../media/image_tile.dart';
 import '../media/image_viewer.dart';
+import '../media/media_host.dart';
 import '../strings/chat.dart';
 import '../theme/theme.dart';
 import '../theme/widgets.dart';
@@ -45,8 +48,12 @@ class _SearchSheetState extends State<_SearchSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final availableHeight = (MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom) * 0.67;
-    return SizedBox(height: availableHeight.clamp(180, 560).toDouble(), child: Column(
+    final usable = MediaQuery.sizeOf(context).height -
+        MediaQuery.viewInsetsOf(context).bottom -
+        MediaQuery.paddingOf(context).top;
+    final maxHeight = math.max(0.0, usable - YapSpace.xxl);
+    final height = math.min(maxHeight, (usable * 0.67).clamp(180.0, 560.0));
+    return SizedBox(height: height, child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(padding: const EdgeInsets.symmetric(horizontal: YapSpace.lg, vertical: YapSpace.sm), child: TextField(
@@ -126,8 +133,12 @@ class _GallerySheetState extends State<_GallerySheet> {
     final app = widget.app;
     final conversation = widget.conversation;
     final host = mediaHostFor(app);
-    final height = MediaQuery.sizeOf(context).height * 0.72;
-    return SizedBox(height: height.clamp(240, 640).toDouble(), child: Column(
+    final usable = MediaQuery.sizeOf(context).height -
+        MediaQuery.viewInsetsOf(context).bottom -
+        MediaQuery.paddingOf(context).top;
+    final maxHeight = math.max(0.0, usable - YapSpace.xxl);
+    final height = math.min(maxHeight, (usable * 0.72).clamp(240.0, 640.0));
+    return SizedBox(height: height, child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(padding: const EdgeInsets.fromLTRB(YapSpace.lg, YapSpace.sm, YapSpace.lg, YapSpace.xs), child: Text(ChatStrings.sharedMedia, style: Theme.of(context).textTheme.titleLarge)),

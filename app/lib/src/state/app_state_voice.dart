@@ -64,12 +64,8 @@ extension YapAppVoice on YapApp {
   bool isPlayed(String conversationId, int seq) {
     final c = conversation(conversationId);
     if (c == null) return false;
-    for (final m in c.messages) {
-      if (m.seq == seq) {
-        if (m.mine) return true;
-        break;
-      }
-    }
+    final m = c.messageAt(seq);
+    if (m != null && m.mine) return true;
     return c.playedVoice.contains(seq);
   }
 

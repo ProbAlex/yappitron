@@ -62,6 +62,7 @@ class _PinApi implements ApiClient {
     int kind,
     Uint8List data, {
     bool notify = false,
+    int? baseSeq,
   }) async {
     if (fail) throw ApiException(503, 'Server down');
     posts.add((data: data, notify: notify));

@@ -241,21 +241,28 @@ void main() {
 
   testWidgets('a file card keeps the extension when its name is cut in the middle', (tester) async {
     await phone(tester, size: const Size(390, 844));
+    const name = 'quarterly-financial-report-final-version-2.pdf';
+    expect(splitFileNameForDisplay(name), ('quarterly-financial-report-final-version-2', '.pdf'));
     await tester.pumpWidget(
       page(
         FileCard(
           host: hostWith((_) async => Uint8List(0)),
-          attachment: att('quarterly-financial-report-final-version-2.pdf', 'application/pdf', 2048),
+          attachment: att(name, 'application/pdf', 2048),
           width: 260,
         ),
       ),
     );
     await tester.pump();
-    final shown = tester
-        .widgetList<Text>(find.byType(Text))
-        .map((t) => t.data ?? '')
-        .firstWhere((t) => t.contains('…'), orElse: () => '');
-    expect(shown, isNotEmpty);
-    expect(shown, endsWith('.pdf'));
+    final stemFinder = find.text('quarterly-financial-report-final-version-2');
+    final extFinder = find.text('.pdf');
+    expect(stemFinder, findsOneWidget);
+    expect(extFinder, findsOneWidget);
+    final stem = tester.widget<Text>(stemFinder);
+    expect(stem.maxLines, 1);
+    expect(stem.overflow, TextOverflow.ellipsis);
+    final cardRect = tester.getRect(find.byType(FileCard));
+    final extRect = tester.getRect(extFinder);
+    expect(extRect.width, greaterThan(0));
+    expect(extRect.right, lessThanOrEqualTo(cardRect.right));
   });
 }

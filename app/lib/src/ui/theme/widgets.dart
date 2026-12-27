@@ -69,7 +69,7 @@ class _YapPressableState extends State<YapPressable> {
     Widget result = AnimatedScale(
       scale: enabled && _pressed ? 0.97 : 1,
       duration: YapMotion.duration(context, YapMotion.fast),
-      curve: YapMotion.standard,
+      curve: YapMotion.enter,
       child: tappable,
     );
     if (widget.semanticLabel != null) {
@@ -589,6 +589,7 @@ class PillBadge extends StatelessWidget {
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
           color: foreground ?? colors.onAccent,
           fontWeight: FontWeight.w600,
+          fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
     );

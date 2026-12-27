@@ -263,13 +263,38 @@ ThemeData yapTheme(Brightness brightness, {String? accent}) {
       unselectedLabelTextStyle: text.labelMedium,
     ),
     dividerTheme: DividerThemeData(color: c.divider, thickness: 1, space: 1),
+    textSelectionTheme: TextSelectionThemeData(
+      cursorColor: c.accent,
+      selectionColor: c.accentSoft,
+      selectionHandleColor: c.accent,
+    ),
+    scrollbarTheme: ScrollbarThemeData(
+      thumbColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.dragged)) return c.border;
+        if (states.contains(WidgetState.hovered)) {
+          return c.border.withValues(alpha: 0.75);
+        }
+        return c.border.withValues(alpha: 0.45);
+      }),
+      radius: const Radius.circular(YapRadius.pill),
+      thickness: const WidgetStatePropertyAll(6),
+    ),
     chipTheme: ChipThemeData(
       brightness: brightness,
       backgroundColor: c.surfaceRaised,
       selectedColor: c.accentSoft,
       disabledColor: c.surfaceRaised,
-      labelStyle: text.labelMedium?.copyWith(color: c.text),
-      secondaryLabelStyle: text.labelMedium?.copyWith(color: c.onAccentSoft),
+      labelStyle: WidgetStateTextStyle.resolveWith((states) {
+        final selected = states.contains(WidgetState.selected);
+        return (text.labelMedium ?? const TextStyle()).copyWith(
+          color: selected ? c.onAccentSoft : c.text,
+          fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+        );
+      }),
+      secondaryLabelStyle: text.labelMedium?.copyWith(
+        color: c.onAccentSoft,
+        fontWeight: FontWeight.w600,
+      ),
       side: BorderSide.none,
       shape: pill,
       padding: const EdgeInsets.symmetric(horizontal: YapSpace.sm),

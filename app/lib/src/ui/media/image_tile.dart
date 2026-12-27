@@ -1,20 +1,24 @@
-// One photo: its reserved frame, lazy loading and decoding at the size it is shown. The frame is
-// a skeleton until the picture is decoded, then it fades in. When a photo cannot be downloaded,
-// opened or shown, the frame says which, and offers Try again.
+// One photo: its reserved frame, lazy loading and decoding at the size it is shown. Uses
+// AttachmentImageProvider so Flutter's ImageCache serves scrolled-back photos synchronously on
+// frame 1 with zero skeleton flash and zero re-decode. When a photo cannot be downloaded, opened
+// or shown, the frame says which, and offers Try again.
 
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/diagnostics.dart';
-import '../../state/models.dart';
 import '../../state/mime.dart';
+import '../../state/models.dart';
 import '../../state/settings_device.dart';
 import '../strings/media.dart';
 import '../theme/skeleton.dart';
 import '../theme/theme.dart';
+import 'attachment_image_provider.dart';
 import 'chrome.dart';
 import 'image_viewer.dart';
 import 'layout.dart';
@@ -22,8 +26,12 @@ import 'media_host.dart';
 import 'photo_errors.dart';
 import 'photo_html.dart';
 
+/// Maximum decode edge for inline chat photos, preventing huge GPU textures on tall screenshots.
+const int _kMaxTileDecodePx = 1600;
+
 /// A photo in a frame of [size]. The frame exists before the bytes arrive, so nothing moves when
-/// they do. Decoded at the frame's size (times the screen density), never at full resolution.
+/// they do. Static images are decoded bounded by both width and height; animated images keep all
+/// frames intact.
 class ImageTile extends StatefulWidget {
   const ImageTile({
     super.key,
@@ -54,59 +62,139 @@ class ImageTile extends StatefulWidget {
   State<ImageTile> createState() => _ImageTileState();
 }
 
-class _ImageTileState extends State<ImageTile> {
-  Future<Uint8List>? _bytes;
+class _ImageTileState extends State<ImageTile> with SingleTickerProviderStateMixin {
+  static const int _lastStep = 3;
 
-  /// Changing it restarts the decoding of the photo (see [_PhotoView]).
+  late final AnimationController _fade = AnimationController(vsync: this, value: 0);
+  late final CurvedAnimation _fadeCurve = CurvedAnimation(parent: _fade, curve: YapMotion.enter);
+
+  /// Changing it restarts decoding/fetching on explicit retry.
   int _generation = 0;
 
-  /// Guards against stale error logging after the tile switches to another attachment.
+  /// Guards against stale callbacks after the tile switches to another attachment or retries.
   int _loadGen = 0;
+
+  /// Fallback ladder for decode errors:
+  ///   0: bounded decode via AttachmentImageProvider
+  ///   1: full-resolution decode via AttachmentImageProvider
+  ///   2: browser <img> fallback on web (HEIC/AVIF)
+  ///   3: calm decode failure tile with Try again
+  int _step = 0;
+
+  bool _userRequestedLoad = false;
+  Object? _loadError;
+  Uint8List? _lastBytes;
+  bool _hasFrame = false;
+  bool _syncLoaded = false;
+
+  ValueListenable<bool>? _scrollingNotifier;
+  AttachmentImageKey? _lastCacheKey;
 
   Attachment get a => widget.attachment;
 
   /// Photos load by themselves when the device rule says so, and when they are not too large.
   bool get _autoLoads => widget.host.autoLoad.images && a.size <= kAutoLoadImageBytes;
 
-  @override
-  void initState() {
-    super.initState();
-    if (widget.autoLoad && _autoLoads) _load();
-  }
+  bool get _shouldLoad => (widget.autoLoad && _autoLoads) || _userRequestedLoad;
 
   @override
   void didUpdateWidget(ImageTile oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.attachment.id != widget.attachment.id) {
+      _detachScrollListener();
       _loadGen++;
-      _generation++;
-      _bytes = null;
-      if (widget.autoLoad && _autoLoads) _load();
+      _generation = 0;
+      _step = 0;
+      _userRequestedLoad = false;
+      _loadError = null;
+      _lastBytes = null;
+      _hasFrame = false;
+      _syncLoaded = false;
+      _lastCacheKey = null;
+      _fade.value = 0;
     }
   }
 
-  void _load() {
-    final gen = ++_loadGen;
-    final f = widget.host.load(a);
-    _bytes = f;
-    // Only records the failure; the frame shows it.
-    f.then((_) {}, onError: (Object e) {
-      if (mounted && gen == _loadGen) _logLoadFailure(e);
+  @override
+  void dispose() {
+    _detachScrollListener();
+    _fadeCurve.dispose();
+    _fade.dispose();
+    super.dispose();
+  }
+
+  void _attachScrollListener(BuildContext context) {
+    final notifier = Scrollable.maybeOf(context)?.position.isScrollingNotifier;
+    if (notifier == null || identical(notifier, _scrollingNotifier)) return;
+    _detachScrollListener();
+    _scrollingNotifier = notifier;
+    notifier.addListener(_onScrollChanged);
+  }
+
+  void _detachScrollListener() {
+    final notifier = _scrollingNotifier;
+    if (notifier != null) {
+      notifier.removeListener(_onScrollChanged);
+      _scrollingNotifier = null;
+    }
+  }
+
+  void _onScrollChanged() {
+    final notifier = _scrollingNotifier;
+    if (notifier != null && !notifier.value) {
+      _detachScrollListener();
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _retry() {
+    final key = _lastCacheKey;
+    if (key != null) {
+      PaintingBinding.instance.imageCache.evict(key);
+    }
+    _detachScrollListener();
+    setState(() {
+      _loadGen++;
+      _generation++;
+      _step = 0;
+      _userRequestedLoad = true;
+      _loadError = null;
+      _lastBytes = null;
+      _hasFrame = false;
+      _syncLoaded = false;
+      _fade.value = 0;
     });
   }
 
-  void _retry() => setState(_load);
-
   void _logLoadFailure(Object e) => diagnostics.record('photo', photoLoadCode(e), 'A photo could not be loaded');
+
+  /// Moves on from decode [step] (once). Runs after the current build, never during it.
+  void _failedAt(int step, int gen) {
+    scheduleMicrotask(() {
+      if (!mounted || _loadGen != gen || _step != step) return;
+      setState(() {
+        _step = step + 1;
+        _hasFrame = false;
+        _syncLoaded = false;
+        _fade.value = 0;
+      });
+      if (_step == _lastStep) {
+        diagnostics.record('photo', 'photo.decode.failed', 'A photo format could not be shown here');
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final decodeWidth = math.max(1, (widget.size.width * dpr).ceil());
-    final bytes = _bytes;
+    final decodeWidth = math.max(1, math.min(_kMaxTileDecodePx, (widget.size.width * dpr).ceil()));
+    final decodeHeight = math.max(1, math.min(_kMaxTileDecodePx, (widget.size.height * dpr).ceil()));
+    final isAnimatedHint = a.mime.toLowerCase() == 'image/gif' || a.name.toLowerCase().endsWith('.gif');
+    final reduced = YapMotion.reduced(context);
 
     Widget content;
-    if (bytes == null) {
+    if (!_shouldLoad) {
+      _detachScrollListener();
       content = MediaFrame(
         radius: 0,
         child: Center(
@@ -123,40 +211,138 @@ class _ImageTileState extends State<ImageTile> {
           ),
         ),
       );
+    } else if (_loadError != null) {
+      _detachScrollListener();
+      content = _failure(context, photoLoadMessage(_loadError!), _retry);
+    } else if (_step == 2) {
+      _detachScrollListener();
+      final bytes = _lastBytes ?? widget.host.peekBytes(a);
+      final gen = _loadGen;
+      final html = bytes == null
+          ? null
+          : htmlPhotoFallback(
+              bytes: bytes,
+              cover: widget.fit == BoxFit.cover,
+              onFailed: () => _failedAt(2, gen),
+            );
+      if (html == null) {
+        _failedAt(2, gen);
+        content = _loading(widget.size);
+      } else {
+        content = html;
+      }
+    } else if (_step >= _lastStep) {
+      _detachScrollListener();
+      content = _failure(context, MediaStrings.photoFormatNotShown, _retry);
     } else {
-      content = FutureBuilder<Uint8List>(
-        future: bytes,
-        builder: (context, snap) {
-          if (snap.hasError) {
-            return _failure(context, photoLoadMessage(snap.error!), _retry);
+      final gen = _loadGen;
+      final provider = AttachmentImageProvider(
+        host: widget.host,
+        attachment: a,
+        decodeWidth: _step == 0 && !isAnimatedHint ? decodeWidth : null,
+        decodeHeight: _step == 0 && !isAnimatedHint ? decodeHeight : null,
+        isAnimatedHint: isAnimatedHint,
+        generation: _generation,
+        isStillNeeded: () => mounted && _loadGen == gen,
+        onBytesLoaded: (bytes) {
+          if (_loadGen == gen) _lastBytes = bytes;
+        },
+        onLoadError: (e) {
+          if (mounted && _loadGen == gen) {
+            _logLoadFailure(e);
+            setState(() => _loadError = e);
           }
-          final data = snap.data;
-          if (data == null) return _loading(widget.size);
-          return _PhotoView(
-            key: ValueKey(_generation),
-            bytes: data,
-            size: widget.size,
-            fit: widget.fit,
-            decodeWidth: decodeWidth,
-            onRetry: () => setState(() => _generation++),
-          );
         },
       );
+      _lastCacheKey = provider.cacheKey;
+
+      final cacheStatus = PaintingBinding.instance.imageCache.statusForKey(provider.cacheKey);
+      final cachedInImageCache = (cacheStatus.keepAlive || cacheStatus.live) && !cacheStatus.pending;
+      final cachedInMemory = cachedInImageCache || widget.host.peekBytes(a) != null;
+
+      if (!cachedInMemory && !_userRequestedLoad && Scrollable.recommendDeferredLoadingForContext(context)) {
+        _attachScrollListener(context);
+        content = _loading(widget.size);
+      } else {
+        _detachScrollListener();
+        if (cachedInImageCache) {
+          _syncLoaded = true;
+        }
+        content = Image(
+          image: provider,
+          fit: widget.fit,
+          width: widget.size.width,
+          height: widget.size.height,
+          gaplessPlayback: true,
+          opacity: (_syncLoaded || reduced) ? null : _fadeCurve,
+          frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+            if (frame == null) return _loading(widget.size);
+            if (!_hasFrame) {
+              _hasFrame = true;
+              if (wasSynchronouslyLoaded || YapMotion.reduced(context)) {
+                _syncLoaded = true;
+                if (_fade.value != 1.0) {
+                  SchedulerBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) _fade.value = 1.0;
+                  });
+                }
+              } else {
+                _fade.duration = YapMotion.duration(context, YapMotion.medium);
+                SchedulerBinding.instance.addPostFrameCallback((_) {
+                  if (mounted && _hasFrame && !_syncLoaded) {
+                    _fade.forward(from: 0);
+                  }
+                });
+              }
+            }
+            return child;
+          },
+          errorBuilder: (context, error, _) {
+            if (error is AttachmentLoadException) {
+              if (_loadError == null) {
+                scheduleMicrotask(() {
+                  if (mounted && _loadGen == gen && _loadError == null) {
+                    _logLoadFailure(error.cause);
+                    setState(() => _loadError = error.cause);
+                  }
+                });
+              }
+              return _failure(context, photoLoadMessage(error.cause), _retry);
+            }
+            _failedAt(_step, gen);
+            return _loading(widget.size);
+          },
+        );
+      }
     }
 
+    final tap = widget.onTap;
+    final showTapRipple = tap != null && _shouldLoad && _loadError == null && _step < _lastStep;
     final framed = SizedBox(
       width: widget.size.width,
       height: widget.size.height,
-      child: Stack(fit: StackFit.expand, children: [content, if (widget.overlay != null) widget.overlay!]),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          content,
+          if (widget.overlay != null) widget.overlay!,
+          if (showTapRipple)
+            Positioned.fill(
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(onTap: tap),
+              ),
+            ),
+        ],
+      ),
     );
-    final tap = widget.onTap;
     return Semantics(
       button: tap != null,
       image: true,
       label: MediaStrings.photoLabel(a.name),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(widget.radius),
-        child: tap == null ? framed : InkWell(onTap: tap, child: framed),
+        child: framed,
       ),
     );
   }
@@ -195,105 +381,6 @@ Widget _failure(BuildContext context, String message, VoidCallback onRetry) {
       ),
     ),
   );
-}
-
-/// Shows decoded bytes. Each step that fails moves to the next, so a photo the Flutter renderer
-/// cannot decode still has a chance:
-///   0. decoded at the frame's size (cheap, the usual case);
-///   1. decoded at full size (some decoders refuse the reduced size);
-///   2. the browser's own image element (web only: HEIC, AVIF and other formats it knows);
-///   3. nothing works: the frame says so, with Try again.
-class _PhotoView extends StatefulWidget {
-  const _PhotoView({
-    super.key,
-    required this.bytes,
-    required this.size,
-    required this.fit,
-    required this.decodeWidth,
-    required this.onRetry,
-  });
-
-  final Uint8List bytes;
-  final Size size;
-  final BoxFit fit;
-  final int decodeWidth;
-  final VoidCallback onRetry;
-
-  @override
-  State<_PhotoView> createState() => _PhotoViewState();
-}
-
-class _PhotoViewState extends State<_PhotoView> {
-  static const _lastStep = 3;
-  int _step = 0;
-
-  /// Moves on from [step] (once). Runs after the current build, never during it.
-  void _failedAt(int step) {
-    scheduleMicrotask(() {
-      if (!mounted || _step != step) return;
-      setState(() => _step = step + 1);
-      if (_step == _lastStep) {
-        diagnostics.record('photo', 'photo.decode.failed', 'A photo format could not be shown here');
-      }
-    });
-  }
-
-  /// The skeleton until the first frame is decoded, then the picture fades in (at once with
-  /// reduced motion, or when the frame was ready synchronously).
-  Widget _fadeIn(BuildContext context, Widget child, int? frame, bool wasSynchronouslyLoaded) {
-    if (frame == null) return _loading(widget.size);
-    if (wasSynchronouslyLoaded) return child;
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: YapMotion.duration(context, YapMotion.medium),
-      curve: YapMotion.enter,
-      builder: (context, v, child) => Opacity(opacity: v, child: child),
-      child: child,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final bytes = widget.bytes;
-    switch (_step) {
-      case 0:
-        return Image.memory(
-          bytes,
-          fit: widget.fit,
-          width: widget.size.width,
-          height: widget.size.height,
-          cacheWidth: widget.decodeWidth,
-          gaplessPlayback: true,
-          frameBuilder: _fadeIn,
-          errorBuilder: (context, _, _) {
-            _failedAt(0);
-            return _loading(widget.size);
-          },
-        );
-      case 1:
-        return Image.memory(
-          bytes,
-          fit: widget.fit,
-          width: widget.size.width,
-          height: widget.size.height,
-          gaplessPlayback: true,
-          frameBuilder: _fadeIn,
-          errorBuilder: (context, _, _) {
-            _failedAt(1);
-            return _loading(widget.size);
-          },
-        );
-      case 2:
-        final html = htmlPhotoFallback(bytes: bytes, cover: widget.fit == BoxFit.cover, onFailed: () => _failedAt(2));
-        if (html == null) {
-          _failedAt(2);
-          return _loading(widget.size);
-        }
-        return html;
-      default:
-        return _failure(context, MediaStrings.photoFormatNotShown, widget.onRetry);
-    }
-  }
 }
 
 /// All photos of one message, laid out as one or a grid. [maxWidth] is the width media may take.

@@ -15,6 +15,7 @@ import 'settings/profile_link.dart';
 import 'shell_nav.dart';
 import 'strings/home.dart';
 import 'theme/theme.dart';
+import 'web_history.dart';
 import 'web_url.dart';
 
 /// The home screen: the chat list. On phones it is one screen and a chat opens over it. From 840 dp
@@ -29,6 +30,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   String? _selected;
+  String? _visibleSelected;
   bool _recoveryDialogOpen = false;
   String? _invite;
   late Listenable _listenable;
@@ -40,6 +42,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _listenable = Listenable.merge([app.chatListChanges, app.rootChanges]);
+    _listenable.addListener(_onAppChanged);
     registerWideChatOpener(app, _openInWideShell);
     _invite = kIsWeb ? inviteUsername(Uri.base) : null;
     if (!kIsWeb) _initNativeLinks();
@@ -49,20 +52,76 @@ class _HomeScreenState extends State<HomeScreen> {
   void didUpdateWidget(HomeScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.app != widget.app) {
+      _listenable.removeListener(_onAppChanged);
       unregisterWideChatOpener(oldWidget.app, _openInWideShell);
       registerWideChatOpener(widget.app, _openInWideShell);
       _listenable = Listenable.merge([
         widget.app.chatListChanges,
         widget.app.rootChanges,
       ]);
+      _listenable.addListener(_onAppChanged);
+      _visibleSelected = _resolveSelectedId(_selected);
     }
   }
 
   @override
   void dispose() {
+    _listenable.removeListener(_onAppChanged);
     unregisterWideChatOpener(app, _openInWideShell);
     _linkSub?.cancel();
     super.dispose();
+  }
+
+  String? _resolveSelectedId(String? id) {
+    if (id == null) return null;
+    // A chat waiting out its undo window is hidden from the list, so its pane is cleared too.
+    if (id == app.pendingDelete?.conversationId) return null;
+    final candidate = app.conversation(id);
+    if (candidate == null ||
+        isChatDeleted(
+          candidate,
+          app.settings.prefOf(candidate.id),
+          blocked: app.blockedUsernames,
+        )) {
+      return null;
+    }
+    return candidate.id;
+  }
+
+  void _onAppChanged() {
+    if (!mounted) return;
+    _maybePromptOverlays();
+    final nextVisible = _resolveSelectedId(_selected);
+    if (nextVisible != _visibleSelected) {
+      setState(() => _visibleSelected = nextVisible);
+    }
+  }
+
+  void _maybePromptOverlays() {
+    // The recovery key is shown exactly once, right after it is created.
+    final key = app.recoveryKeyToShow;
+    if (key != null && !_recoveryDialogOpen) {
+      _recoveryDialogOpen = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (mounted) await showRecoveryKeyDialog(context, app, key);
+        _recoveryDialogOpen = false;
+      });
+    }
+    final invite = _invite;
+    if (key == null && invite != null) {
+      _invite = null;
+      if (kIsWeb) clearWebInvitePath();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          startNewMessage(
+            context,
+            app,
+            initialUsername: invite,
+            onOpened: (c) => _open(c, _isWide(context)),
+          );
+        }
+      });
+    }
   }
 
   void _initNativeLinks() {
@@ -105,85 +164,70 @@ class _HomeScreenState extends State<HomeScreen> {
 
   bool _openInWideShell(String id) {
     if (!mounted || !_isWide(context)) return false;
+    FocusManager.instance.primaryFocus?.unfocus();
     Navigator.of(context).popUntil((r) => r.isFirst);
-    setState(() => _selected = id);
+    setState(() {
+      _selected = id;
+      _visibleSelected = _resolveSelectedId(id);
+    });
     return true;
   }
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
+    _maybePromptOverlays();
+    final wide = _isWide(context);
+    final selectedId = _resolveSelectedId(_selected);
+    _visibleSelected = selectedId;
+
+    final list = ListenableBuilder(
       listenable: _listenable,
-      builder: (context, _) {
-        // The recovery key is shown exactly once, right after it is created.
-        final key = app.recoveryKeyToShow;
-        if (key != null && !_recoveryDialogOpen) {
-          _recoveryDialogOpen = true;
-          WidgetsBinding.instance.addPostFrameCallback((_) async {
-            if (mounted) await showRecoveryKeyDialog(context, app, key);
-            _recoveryDialogOpen = false;
-          });
-        }
-        final invite = _invite;
-        if (key == null && invite != null) {
-          _invite = null;
-          if (kIsWeb) clearWebInvitePath();
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) {
-              startNewMessage(
-                context,
-                app,
-                initialUsername: invite,
-                onOpened: (c) => _open(c, _isWide(context)),
-              );
-            }
-          });
-        }
-        final wide = _isWide(context);
-        final list = ChatList(
-          app: app,
-          selectedId: wide ? _selected : null,
-          onOpen: (c) => _open(c, wide),
-          onDeleted: () {
-            final deleted = app.pendingDelete?.conversationId;
-            if (mounted && deleted != null && _selected == deleted) {
-              setState(() => _selected = null);
-            }
-          },
-        );
-        if (!wide) return list;
-        // A chat waiting out its undo window is hidden from the list, so its pane is cleared too.
-        final pending = app.pendingDelete?.conversationId;
-        final selectedId = _selected == pending ? null : _selected;
-        final candidate = selectedId == null ? null : app.conversation(selectedId);
-        final selected = candidate == null || isChatDeleted(candidate, app.settings.prefOf(candidate.id), blocked: app.blockedUsernames)
-            ? null : candidate;
-        return Scaffold(
-          body: Row(
-            children: [
-              SizedBox(width: YapLayout.listPaneWidth, child: list),
-              const VerticalDivider(width: 1),
-              Expanded(
-                child: selected == null
-                    ? const _SelectChatPane()
-                    : ChatScreen(
-                        key: ValueKey(selected.id),
-                        app: app,
-                        conversationId: selected.id,
-                        embedded: true,
-                      ),
-              ),
-            ],
+      builder: (context, _) => ChatList(
+        app: app,
+        selectedId: wide ? _selected : null,
+        backgroundColor: wide ? context.yap.surface : null,
+        onOpen: (c) => _open(c, wide),
+        onDeleted: () {
+          final deleted = app.pendingDelete?.conversationId;
+          if (mounted && deleted != null && _selected == deleted) {
+            setState(() {
+              _selected = null;
+              _visibleSelected = null;
+            });
+          }
+        },
+      ),
+    );
+    if (!wide) return list;
+    return Scaffold(
+      body: Row(
+        children: [
+          SizedBox(width: YapLayout.listPaneWidth, child: list),
+          const VerticalDivider(width: 1),
+          Expanded(
+            child: selectedId == null
+                ? const _SelectChatPane()
+                : ChatScreen(
+                    key: ValueKey(selectedId),
+                    app: app,
+                    conversationId: selectedId,
+                    embedded: true,
+                  ),
           ),
-        );
-      },
+        ],
+      ),
     );
   }
 
   void _open(Conversation c, bool wide) {
+    FocusManager.instance.primaryFocus?.unfocus();
     if (wide) {
-      setState(() => _selected = c.id);
+      setState(() {
+        _selected = c.id;
+        _visibleSelected = _resolveSelectedId(c.id);
+      });
     } else {
+      pushWebRouteState();
       Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => ChatScreen(app: app, conversationId: c.id),

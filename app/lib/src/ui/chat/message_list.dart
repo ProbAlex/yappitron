@@ -9,7 +9,6 @@ import '../../state/app_state.dart';
 import '../../state/models.dart';
 import '../groups/group_messages.dart';
 import '../strings/chat.dart';
-import '../theme/glass_bar.dart';
 import '../theme/theme.dart';
 import 'chat_timeline.dart';
 import 'message_bubble.dart';
@@ -31,6 +30,7 @@ class ChatMessageList extends StatefulWidget {
     required this.crossfadeSeqs,
     required this.replyTarget,
     required this.onRetry,
+    this.onDismissFailed,
     this.bottomPadding = 0,
   });
 
@@ -52,6 +52,7 @@ class ChatMessageList extends StatefulWidget {
   final Set<int> crossfadeSeqs;
   final ChatMessage? Function(int seq) replyTarget;
   final void Function(FailedEntry entry) onRetry;
+  final void Function(FailedEntry entry)? onDismissFailed;
 
   /// Extra room under the newest row, for an overlay such as the Sent / Undo pill.
   final double bottomPadding;
@@ -69,57 +70,34 @@ class ChatMessageListState extends State<ChatMessageList> {
   String? _lastFirstKey;
   String? _lastLastKey;
   Map<String, int> _indexByKey = const {};
+  int _seekGen = 0;
 
   static String keyOf(TimelineEntry e) => switch (e) {
-    MessageEntry(:final message) => 'm${message.seq}',
+    MessageEntry(:final message) => message.localId ?? 'm${message.seq}',
     UnreadEntry() => 'unread',
     DayEntry(:final day) => 'd${day.year}-${day.month}-${day.day}',
     SystemEntry(:final message) => 's${message.seq}',
     TyperEntry(:final name) => 't$name',
-    FailedEntry(:final id) => 'f$id',
+    FailedEntry(:final id, :final localId) =>
+      localId != null ? 'f$localId' : 'f$id',
   };
 
   /// Scroll so that the row keyed [k] is visible, [alignment] 0 at the top and 1 at the bottom.
-  void reveal(String k, {double alignment = 0.5}) => _seek(k, 0, alignment);
+  void reveal(String k, {double alignment = 0.5}) =>
+      _seek(k, 0, alignment, ++_seekGen);
 
   /// Scroll to the message [seq] and keep it in view.
-  void scrollToSeq(int seq) => reveal('m$seq');
-
-  void _seek(String k, int tries, double alignment) {
-    if (!mounted) return;
-    final ctx = _rowContexts[k];
-    if (ctx != null && ctx.mounted) {
-      Scrollable.ensureVisible(
-        ctx,
-        alignment: alignment,
-        duration: YapMotion.duration(context, YapMotion.medium),
-      );
-      return;
+  void scrollToSeq(int seq) {
+    for (final e in widget.entries) {
+      if (e is MessageEntry && e.message.seq == seq) {
+        reveal(keyOf(e));
+        return;
+      }
     }
-    final scroll = widget.controller;
-    final index = widget.entries.indexWhere((e) => keyOf(e) == k);
-    if (tries > 80 || index < 0 || !scroll.hasClients) return;
-    // The list is reversed: the newest row is index 0 and offsets grow towards the past.
-    final fromBottom =
-        (widget.entries.length - 1 - index) * _estimatedRowHeight;
-    final max = scroll.position.maxScrollExtent;
-    final viewport = scroll.position.viewportDimension;
-    final double target = tries == 0
-        ? fromBottom.clamp(0.0, max)
-        : (scroll.offset +
-                  (fromBottom > scroll.offset ? 1 : -1) * viewport * 0.8)
-              .clamp(0.0, max);
-    if (target != scroll.offset) scroll.jumpTo(target);
-    SchedulerBinding.instance.addPostFrameCallback(
-      (_) => _seek(k, tries + 1, alignment),
-    );
+    reveal('m$seq');
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final entries = widget.entries;
-    // Keys map to their index in the reversed list, so inserting a message keeps existing rows
-    // (and their state) instead of rebuilding every visible row.
+  void _syncIndexByKey(List<TimelineEntry> entries) {
     final firstKey = entries.isEmpty ? null : keyOf(entries.first);
     final lastKey = entries.isEmpty ? null : keyOf(entries.last);
     if (!identical(entries, _lastEntries) ||
@@ -135,11 +113,70 @@ class ChatMessageListState extends State<ChatMessageList> {
           keyOf(entries[i]): entries.length - 1 - i,
       };
     }
+  }
+
+  void _seek(String k, int tries, double alignment, int gen) {
+    if (!mounted || gen != _seekGen) return;
+    final ctx = _rowContexts[k];
+    if (ctx != null && ctx.mounted) {
+      Scrollable.ensureVisible(
+        ctx,
+        alignment: alignment,
+        duration: YapMotion.duration(context, YapMotion.medium),
+      );
+      return;
+    }
+    final scroll = widget.controller;
+    _syncIndexByKey(widget.entries);
+    final targetRevIdx = _indexByKey[k];
+    if (tries > 80 || targetRevIdx == null || !scroll.hasClients) return;
+    // The list is reversed: the newest row is reversed index 0 and offsets grow towards the past.
+    final max = scroll.position.maxScrollExtent;
+    final viewport = scroll.position.viewportDimension;
+    final double target;
+    if (tries == 0) {
+      target = (targetRevIdx * _estimatedRowHeight).clamp(0.0, max);
+    } else {
+      int? minMounted;
+      int? maxMounted;
+      for (final entry in _rowContexts.entries) {
+        if (!entry.value.mounted) continue;
+        final revIdx = _indexByKey[entry.key];
+        if (revIdx == null) continue;
+        if (minMounted == null || revIdx < minMounted) minMounted = revIdx;
+        if (maxMounted == null || revIdx > maxMounted) maxMounted = revIdx;
+      }
+      final int dir;
+      if (maxMounted != null && targetRevIdx > maxMounted) {
+        dir = 1;
+      } else if (minMounted != null && targetRevIdx < minMounted) {
+        dir = -1;
+      } else {
+        dir = targetRevIdx * _estimatedRowHeight > scroll.offset ? 1 : -1;
+      }
+      target = (scroll.offset + dir * viewport * 0.8).clamp(0.0, max);
+      if ((target - scroll.offset).abs() < 0.5) return;
+    }
+    if ((target - scroll.offset).abs() >= 0.5) {
+      scroll.jumpTo(target);
+    }
+    SchedulerBinding.instance.addPostFrameCallback(
+      (_) => _seek(k, tries + 1, alignment, gen),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = widget.entries;
+    // Keys map to their index in the reversed list, so inserting a message keeps existing rows
+    // (and their state) instead of rebuilding every visible row.
+    _syncIndexByKey(entries);
     final indexByKey = _indexByKey;
     return LayoutBuilder(
       builder: (context, constraints) => ListView.builder(
         controller: widget.controller,
         reverse: true,
+        addRepaintBoundaries: false,
         padding: EdgeInsets.fromLTRB(
           YapSpace.md,
           widget.topPadding + YapSpace.sm,
@@ -161,7 +198,11 @@ class ChatMessageListState extends State<ChatMessageList> {
             TyperEntry t => TyperRow(entry: t),
             FailedEntry f => FailedRow(
                 text: f.text,
+                error: f.error,
                 onRetry: () => widget.onRetry(f),
+                onDismiss: widget.onDismissFailed == null
+                    ? null
+                    : () => widget.onDismissFailed!(f),
               ),
             MessageEntry row => MessageRow(
                 app: widget.app,
@@ -249,20 +290,18 @@ class _DayChip extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: YapSpace.md),
       child: Center(
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(YapRadius.pill),
-          child: Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: YapSpace.md,
-              vertical: YapSpace.xxs + 2,
-            ),
-            color: GlassBar.blurAllowed(context)
-                ? c.surface.withValues(alpha: 0.78)
-                : c.surface,
-            child: Text(
-              label,
-              style: Theme.of(context).textTheme.labelMedium
-                  ?.copyWith(color: c.textMuted),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          decoration: BoxDecoration(
+            color: c.surface,
+            borderRadius: BorderRadius.circular(YapRadius.pill),
+            border: Border.all(color: c.divider, width: 0.5),
+          ),
+          child: Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: c.textMuted,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ),
@@ -278,21 +317,34 @@ class _UnreadDivider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.yap;
-    final style = Theme.of(context).textTheme.labelMedium
-        ?.copyWith(color: c.accent, fontWeight: FontWeight.w600);
+    final style = Theme.of(context).textTheme.labelSmall?.copyWith(
+      color: c.onAccentSoft,
+      fontWeight: FontWeight.w600,
+    );
+    final hairline = c.accent.withValues(alpha: 0.3);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: YapSpace.sm),
       child: Row(
         children: [
-          Expanded(child: Divider(color: c.accent.withValues(alpha: 0.4))),
+          Expanded(child: Divider(color: hairline, thickness: 0.5)),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: YapSpace.sm),
             child: Semantics(
               liveRegion: false,
-              child: Text(ChatStrings.newMessages(count), style: style),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: c.accentSoft,
+                  borderRadius: BorderRadius.circular(YapRadius.pill),
+                ),
+                child: Text(ChatStrings.newMessages(count), style: style),
+              ),
             ),
           ),
-          Expanded(child: Divider(color: c.accent.withValues(alpha: 0.4))),
+          Expanded(child: Divider(color: hairline, thickness: 0.5)),
         ],
       ),
     );

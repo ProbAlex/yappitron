@@ -30,22 +30,92 @@ class _EntryOutcome {
   bool callChanged = false;
   bool typingChanged = false;
   bool advanced = false;
+  bool decryptFailed = false;
 }
 
 extension YapAppSync on YapApp {
   // --------------------------------------------------- local persistence
 
+  String _commitHash(Uint8List commit) =>
+      base64.encode(core.deriveKey(commit, 'pending-commit'));
+
   Future<void> _saveDevice() async {
     await store.putBytes('device.$username', core.deviceExport(_device!, _localKey!));
+  }
+
+  Future<Uint8List> _sealConvsBlob(String name, Uint8List key) {
+    final meta = jsonEncode([for (final c in _convs.values) c.metaJson()]);
+    return core.vaultSealAsync(key, 'convs:$name', Uint8List.fromList(utf8.encode(meta)));
+  }
+
+  /// Atomically persists MLS device state and conversation metadata in a single batch.
+  Future<void> _saveDeviceAndConvs() async {
+    final name = username;
+    final key = _localKey;
+    final dev = _device;
+    if (name == null || key == null || dev == null) return;
+    final devBlob = core.deviceExport(dev, key);
+    final convsBlob = await _sealConvsBlob(name, key);
+    await store.putBytesBatch({
+      'device.$name': devBlob,
+      'convs.$name': convsBlob,
+    });
   }
 
   Future<void> _saveConvs() async {
     final name = username;
     final key = _localKey;
     if (name == null || key == null) return;
-    final meta = jsonEncode([for (final c in _convs.values) c.metaJson()]);
-    final sealed = await core.vaultSealAsync(key, 'convs:$name', Uint8List.fromList(utf8.encode(meta)));
+    final sealed = await _sealConvsBlob(name, key);
     await store.putBytes('convs.$name', sealed);
+  }
+
+  Future<({Map<String, Uint8List> puts, List<String> deletes, Set<int> savedPages, bool clearedLegacy})>
+      _prepareDirtyMessagePages(Conversation c, String name, Uint8List key) async {
+    if (!c.messagesLoaded) {
+      return (puts: const <String, Uint8List>{}, deletes: const <String>[], savedPages: const <int>{}, clearedLegacy: false);
+    }
+    final dirty = <int>{...c.dirtyPages};
+    if (dirty.isEmpty && c.messagePages.isEmpty && c.messages.isNotEmpty) {
+      for (final m in c.messages) {
+        dirty.add(messagePageOfSeq(m.seq));
+      }
+    }
+    if (dirty.isEmpty && !c.hasLegacyMessagesBlob) {
+      return (puts: const <String, Uint8List>{}, deletes: const <String>[], savedPages: const <int>{}, clearedLegacy: false);
+    }
+    final byPage = <int, List<ChatMessage>>{};
+    for (final m in c.messages) {
+      final p = messagePageOfSeq(m.seq);
+      if (dirty.contains(p)) {
+        byPage.putIfAbsent(p, () => []).add(m);
+      }
+    }
+    final puts = <String, Uint8List>{};
+    final deletes = <String>[];
+    for (final p in dirty) {
+      final list = byPage[p];
+      final keyName = 'msgs.$name.${c.id}.p$p';
+      if (list == null || list.isEmpty) {
+        deletes.add(keyName);
+        c.messagePages.remove(p);
+      } else {
+        final json = jsonEncode([for (final m in list) m.toJson()]);
+        puts[keyName] = await core.vaultSealAsync(key, 'msgs:$name:${c.id}:p$p', Uint8List.fromList(utf8.encode(json)));
+        c.messagePages.add(p);
+      }
+    }
+    var clearedLegacy = false;
+    if (c.hasLegacyMessagesBlob) {
+      deletes.add('msgs.$name.${c.id}');
+      clearedLegacy = true;
+    }
+    return (puts: puts, deletes: deletes, savedPages: dirty, clearedLegacy: clearedLegacy);
+  }
+
+  void _commitDirtyPagesMemory(Conversation c, Set<int> savedPages, bool clearedLegacy) {
+    c.dirtyPages.removeAll(savedPages);
+    if (clearedLegacy) c.hasLegacyMessagesBlob = false;
   }
 
   Future<void> _saveMessages(Conversation c) async {
@@ -53,9 +123,109 @@ extension YapAppSync on YapApp {
     final key = _localKey;
     if (name == null || key == null) return;
     if (!c.messagesLoaded) await ensureMessagesLoaded(c.id);
-    final json = jsonEncode([for (final m in c.messages) m.toJson()]);
-    final sealed = await core.vaultSealAsync(key, 'msgs:$name:${c.id}', Uint8List.fromList(utf8.encode(json)));
-    await store.putBytes('msgs.$name.${c.id}', sealed);
+    final prep = await _prepareDirtyMessagePages(c, name, key);
+    if (prep.puts.isNotEmpty || prep.deletes.isNotEmpty) {
+      final batch = <String, Uint8List>{
+        ...prep.puts,
+        'convs.$name': await _sealConvsBlob(name, key),
+      };
+      await store.putBytesBatch(batch);
+    }
+    _commitDirtyPagesMemory(c, prep.savedPages, prep.clearedLegacy);
+    for (final k in prep.deletes) {
+      await store.delete(k);
+    }
+  }
+
+  /// Atomically commits device state, dirty message pages for [c], and conversation metadata.
+  Future<void> _saveReceiveBatch(Conversation c, {required bool messagesChanged}) async {
+    final name = username;
+    final key = _localKey;
+    final dev = _device;
+    if (name == null || key == null || dev == null) return;
+    final batch = <String, Uint8List>{
+      'device.$name': core.deviceExport(dev, key),
+    };
+    var deletes = const <String>[];
+    var savedPages = const <int>{};
+    var clearedLegacy = false;
+    if (messagesChanged && c.messagesLoaded) {
+      final prep = await _prepareDirtyMessagePages(c, name, key);
+      batch.addAll(prep.puts);
+      deletes = prep.deletes;
+      savedPages = prep.savedPages;
+      clearedLegacy = prep.clearedLegacy;
+    }
+    batch['convs.$name'] = await _sealConvsBlob(name, key);
+    await store.putBytesBatch(batch);
+    _commitDirtyPagesMemory(c, savedPages, clearedLegacy);
+    for (final k in deletes) {
+      await store.delete(k);
+    }
+  }
+
+  /// Deletes both the legacy single-blob key and all sharded message pages for [convId].
+  Future<void> _deleteMessagesFor(String name, String convId, {Iterable<int>? pages}) async {
+    await store.delete('msgs.$name.$convId');
+    final pageSet = <int>{...?pages, ...?_convs[convId]?.messagePages};
+    for (final p in pageSet) {
+      await store.delete('msgs.$name.$convId.p$p');
+    }
+  }
+
+  /// Coalesces non-MLS local vault writes (`convs` and dirty message pages) over a short window so
+  /// rapid UI actions (markRead, optimistic sends, reactions) batch into one atomic store write.
+  void _scheduleSave({Conversation? conv, bool convs = true}) {
+    if (_disposed || username == null || _localKey == null) return;
+    if (convs) _convsDirty = true;
+    if (conv != null) _dirtyMsgConvs.add(conv.id);
+    _persistTimer ??= Timer(const Duration(milliseconds: 50), () {
+      _persistTimer = null;
+      unawaited(flushPendingSaves().catchError((Object e, StackTrace st) {
+        onBackgroundError?.call(e, st);
+      }));
+    });
+  }
+
+  /// Immediately flushes all coalesced non-MLS local saves and waits for any in-flight save to finish.
+  Future<void> flushPendingSaves() {
+    _persistTimer?.cancel();
+    _persistTimer = null;
+    _persistChain = _persistChain.then((_) => _flushPendingSavesNow());
+    return _persistChain;
+  }
+
+  Future<void> _flushPendingSavesNow() async {
+    final name = username;
+    final key = _localKey;
+    final saveConvs = _convsDirty;
+    final dirtyConvIds = Set<String>.of(_dirtyMsgConvs);
+    _convsDirty = false;
+    _dirtyMsgConvs.clear();
+    if (name == null || key == null || (!saveConvs && dirtyConvIds.isEmpty)) return;
+    final batch = <String, Uint8List>{};
+    final deletes = <String>[];
+    final committed = <(Conversation, Set<int>, bool)>[];
+    for (final id in dirtyConvIds) {
+      final c = _convs[id];
+      if (c == null || !c.messagesLoaded) continue;
+      final prep = await _prepareDirtyMessagePages(c, name, key);
+      batch.addAll(prep.puts);
+      deletes.addAll(prep.deletes);
+      committed.add((c, prep.savedPages, prep.clearedLegacy));
+    }
+    if (saveConvs || committed.isNotEmpty) {
+      batch['convs.$name'] = await _sealConvsBlob(name, key);
+    }
+    if (batch.isNotEmpty) {
+      await store.putBytesBatch(batch);
+    }
+    for (final (c, pages, legacy) in committed) {
+      _commitDirtyPagesMemory(c, pages, legacy);
+    }
+    for (final k in deletes) {
+      await store.delete(k);
+    }
   }
 
   /// Ensures the local encrypted message list for [convId] has been loaded from the vault.
@@ -81,28 +251,55 @@ extension YapAppSync on YapApp {
     });
   }
 
+  void _ingestStoredMessageList(Conversation c, String name, List<dynamic> msgs) {
+    for (final m in msgs) {
+      if (m is! Map) continue;
+      try {
+        final cm = ChatMessage.fromJson(Map<String, dynamic>.from(m));
+        // Stored before messages carried their author: our own are ours.
+        if (cm.sender.isEmpty && cm.mine) cm.sender = name;
+        c.addMessage(cm);
+      } catch (_) {
+        // Skip any corrupted row without losing the rest of the chat.
+      }
+    }
+  }
+
   Future<void> _loadMessagesFor(Conversation c, String name, Uint8List key) async {
     if (c.messagesLoaded) return;
-    final raw = await store.getBytes('msgs.$name.${c.id}');
-    if (raw != null) {
-      try {
-        final opened = await core.vaultOpenAsync(key, 'msgs:$name:${c.id}', raw);
-        final msgs = jsonDecode(utf8.decode(opened)) as List;
-        for (final m in msgs) {
-          if (m is! Map) continue;
-          try {
-            final cm = ChatMessage.fromJson(Map<String, dynamic>.from(m));
-            // Stored before messages carried their author: our own are ours.
-            if (cm.sender.isEmpty && cm.mine) cm.sender = name;
-            c.addMessage(cm);
-          } catch (_) {
-            // Skip any corrupted row without losing the rest of the chat.
-          }
+    if (c.messagePages.isNotEmpty) {
+      final pages = c.messagePages.toList()..sort();
+      for (final p in pages) {
+        final raw = await store.getBytes('msgs.$name.${c.id}.p$p');
+        if (raw == null) continue;
+        try {
+          final opened = await core.vaultOpenAsync(key, 'msgs:$name:${c.id}:p$p', raw);
+          final msgs = jsonDecode(utf8.decode(opened)) as List;
+          _ingestStoredMessageList(c, name, msgs);
+        } on CoreException {
+          // Unreadable shard: leave gap so server/archive can refill.
+        } on FormatException {
+          // Malformed JSON: skip shard.
         }
-      } on CoreException {
-        // Unreadable messages blob: leave empty so server/archive can refill.
-      } on FormatException {
-        // Malformed JSON: leave empty.
+      }
+      c.dirtyPages.clear();
+    } else {
+      final raw = await store.getBytes('msgs.$name.${c.id}');
+      if (raw != null) {
+        c.hasLegacyMessagesBlob = true;
+        try {
+          final opened = await core.vaultOpenAsync(key, 'msgs:$name:${c.id}', raw);
+          final msgs = jsonDecode(utf8.decode(opened)) as List;
+          _ingestStoredMessageList(c, name, msgs);
+        } on CoreException {
+          // Unreadable messages blob: leave empty so server/archive can refill.
+        } on FormatException {
+          // Malformed JSON: leave empty.
+        }
+        // Keep legacy pages marked dirty so the first sharded write migrates all pages before
+        // removing the legacy single-blob key.
+      } else {
+        c.dirtyPages.clear();
       }
     }
     c.messagesLoaded = true;
@@ -142,14 +339,33 @@ extension YapAppSync on YapApp {
   }
 
   Future<void> _prefetchMessages(List<String> convIds, String sessionUser) async {
+    var sinceNotify = 0;
     for (final id in convIds) {
       if (_disposed || username != sessionUser) return;
       await Future<void>.delayed(Duration.zero);
       if (_disposed || username != sessionUser) return;
       final c = _convs[id];
-      if (c != null && !c.messagesLoaded) {
-        await ensureMessagesLoaded(id);
+      final key = _localKey;
+      if (c == null || c.messagesLoaded || key == null) continue;
+      final existing = _loadingMessages[id];
+      if (existing != null) {
+        await existing;
+        continue;
       }
+      final fut = _loadMessagesFor(c, sessionUser, key).whenComplete(() {
+        _loadingMessages.remove(id);
+      });
+      _loadingMessages[id] = fut;
+      await fut;
+      if (_disposed || username != sessionUser) return;
+      sinceNotify++;
+      if (id == openConversationId || sinceNotify >= 8) {
+        sinceNotify = 0;
+        _notifyStateChange(mlsChanged: false);
+      }
+    }
+    if (sinceNotify > 0 && !_disposed && username == sessionUser) {
+      _notifyStateChange(mlsChanged: false);
     }
   }
 
@@ -284,6 +500,7 @@ extension YapAppSync on YapApp {
         final d = server[c.id];
         if (!c.stale && d != null && d.lastSeq > c.lastSeq) await _fetchMissing(c);
         if (c.archiveSeq < c.archiveUntil) await _importArchive(c);
+        if (c.decryptFailedSeqs.isNotEmpty) unawaited(_healDecryptFailures(c));
       }
       // Members who left or declined: finish their removal (MLS), now that the log is caught up.
       for (final c in _convs.values.toList()) {
@@ -306,36 +523,41 @@ extension YapAppSync on YapApp {
 
   Future<void> _handleWelcome(int welcomeId, String convId, Uint8List welcome, int joinSeq) async {
     final existing = _convs[convId];
-    if (existing == null || existing.stale) {
+    final shouldJoin = existing == null ||
+        existing.stale ||
+        joinSeq > existing.lastSeq ||
+        !_stillInGroup(existing);
+    if (shouldJoin) {
       // Ask the server about the conversation first: joining spends a one-time key package, so
       // nothing that can fail on the network may come after it.
       final dto = (await api.conversations()).where((d) => d.id == convId).firstOrNull;
+      final expectedGid = uuidBytes(convId);
       final Uint8List joinedGroupId;
       try {
-        joinedGroupId = core.convJoin(_device!, welcome);
+        joinedGroupId = core.convJoin(_device!, welcome, expectedGroupId: expectedGid);
       } on CoreException catch (e, st) {
-        // Not for this device's keys; leave it for the server to age out. Reported so that a
-        // genuine failure (as opposed to a stray welcome) is visible to diagnostics.
+        // Not for this device's keys, mismatched group id, or stale epoch downgrade; leave it
+        // for the server to age out. Reported so genuine failures are visible to diagnostics.
         onBackgroundError?.call(e, st);
         return;
       }
       // Verify the MLS group id inside the Welcome matches the server's conversation id before
       // persisting the device state or adding the conversation.
-      if (!listEquals(joinedGroupId, uuidBytes(convId))) {
+      if (!listEquals(joinedGroupId, expectedGid)) {
         onBackgroundError?.call(
           StateError('Welcome group_id mismatch for conversation $convId'),
           StackTrace.current,
         );
         return;
       }
-      await _saveDevice();
       final state = dto?.state == 'joined' ? ConversationState.joined : ConversationState.invited;
       if (existing != null) {
         existing
           ..stale = false
+          ..pendingCommitHash = null
           ..state = state
           ..lastSeq = joinSeq
-          ..archiveUntil = joinSeq;
+          ..archiveUntil = joinSeq > existing.archiveUntil ? joinSeq : existing.archiveUntil;
         if (dto != null) _applyDto(existing, dto);
         existing.touch();
       } else {
@@ -343,7 +565,7 @@ extension YapAppSync on YapApp {
         if (dto != null) _applyDto(c, dto);
         _convs[convId] = c;
       }
-      await _saveConvs();
+      await _saveDeviceAndConvs();
     }
     await api.deleteWelcome(welcomeId);
     // Messages from before this device joined cannot be decrypted; the archive has them.
@@ -391,15 +613,14 @@ extension YapAppSync on YapApp {
       }
       if (_disposed || _device == null) return;
       if (summary.advanced) {
-        // Persist the advanced MLS state once per batch before telling the server we have it.
-        await _saveDevice();
-        if (summary.messagesChanged) await _saveMessages(c);
-        await _saveConvs();
+        // Persist the advanced MLS state, dirty message pages, and convs atomically before acking.
+        await _saveReceiveBatch(c, messagesChanged: summary.messagesChanged);
         _rt?.sendAck(c.id, c.lastSeq);
         _armExpiry();
         if (summary.typingChanged) _typingDirtyConvs.add(c.id);
         _notifyStateChange(mlsChanged: summary.mlsChanged, forceCall: summary.callChanged);
         unawaited(_flushArchive());
+        if (summary.decryptFailed) unawaited(_healDecryptFailures(c));
       }
       if (c.stale || batch.length < 200) break;
     }
@@ -410,15 +631,14 @@ extension YapAppSync on YapApp {
     final outcome = _EntryOutcome();
     _applyEntryCore(c, e, outcome, live: live, liveRecentCalls: false);
     if (!outcome.advanced) return;
-    // Persist the advanced MLS state before telling the server we have it.
-    await _saveDevice();
-    if (outcome.messagesChanged) await _saveMessages(c);
-    await _saveConvs();
+    // Persist the advanced MLS state, dirty message pages, and convs atomically before acking.
+    await _saveReceiveBatch(c, messagesChanged: outcome.messagesChanged);
     _rt?.sendAck(c.id, c.lastSeq);
     _armExpiry();
     if (outcome.typingChanged) _typingDirtyConvs.add(c.id);
     _notifyStateChange(mlsChanged: outcome.mlsChanged, forceCall: outcome.callChanged);
     unawaited(_flushArchive());
+    if (outcome.decryptFailed) unawaited(_healDecryptFailures(c));
   }
 
   /// Pure in-memory application of one log entry (no storage writes or notifications).
@@ -430,7 +650,9 @@ extension YapAppSync on YapApp {
     required bool liveRecentCalls,
   }) {
     if (e.seq <= c.lastSeq || c.sentSeqs.contains(e.seq)) {
+      final before = c.lastSeq;
       _advanceOwn(c);
+      if (c.lastSeq > before) out.advanced = true;
       return;
     }
     if (c.stale) {
@@ -510,11 +732,15 @@ extension YapAppSync on YapApp {
         if (!mine && ctl == null && c.typers.remove(who) != null) {
           out.typingChanged = true;
         }
-      } on CoreException catch (ex) {
+      } on CoreException catch (ex, st) {
         if (!ex.isOwnMessage && !hidden) {
+          diagnostics.record('mls', 'decrypt.failed', ex.message);
+          onBackgroundError?.call(ex, st);
+          c.recordDecryptFailure(e.seq);
           c.addMessage(ChatMessage(
               seq: e.seq, mine: false, time: DateTime.now(), text: 'This message could not be decrypted.'));
           out.messagesChanged = true;
+          out.decryptFailed = true;
         }
       } on FormatException {
         if (!hidden) {
@@ -534,10 +760,21 @@ extension YapAppSync on YapApp {
       }
     } else {
       out.mlsChanged = true;
-      try {
-        core.convApplyCommit(_device!, gid, e.data);
-      } on CoreException {
-        // Already reflected, or not for us.
+      final matchedPending = c.pendingCommitHash != null && _commitHash(e.data) == c.pendingCommitHash;
+      if (matchedPending) {
+        try {
+          core.convCommitConfirm(_device!, gid);
+        } on CoreException catch (ex) {
+          diagnostics.record('mls', 'commit.apply_failed', ex.message);
+        }
+        c.pendingCommitHash = null;
+      } else {
+        try {
+          core.convApplyCommit(_device!, gid, e.data);
+          c.pendingCommitHash = null;
+        } on CoreException catch (ex) {
+          diagnostics.record('mls', 'commit.apply_failed', ex.message);
+        }
       }
       // A Remove commit naming this device: the group is read-only from here on.
       if (c.isGroup && !_stillInGroup(c)) {

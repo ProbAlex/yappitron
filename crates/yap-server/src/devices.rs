@@ -467,7 +467,10 @@ pub async fn add_devices(
         return Err(ApiError::Conflict("conversation changed; sync and retry"));
     }
     let seq: i64 = sqlx::query_scalar(
-        "UPDATE conversations SET last_seq = last_seq + 1 WHERE id = $1 RETURNING last_seq",
+        "UPDATE conversations
+         SET last_seq = last_seq + 1, last_commit_seq = last_seq + 1
+         WHERE id = $1
+         RETURNING last_seq",
     )
     .bind(conv)
     .fetch_one(&mut *tx)

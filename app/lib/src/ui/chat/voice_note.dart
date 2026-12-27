@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -34,6 +35,8 @@ class VoiceNote extends StatefulWidget {
 }
 
 class _VoiceNoteState extends State<VoiceNote> {
+  static final List<double> _defaultLevels = List<double>.filled(64, 0.18);
+
   bool _downloaded = false;
   bool _loading = false;
   bool _failed = false;
@@ -42,10 +45,23 @@ class _VoiceNoteState extends State<VoiceNote> {
   bool _wasActive = false;
   double _lastRate = 1;
   bool _lastPlayed = false;
+  List<double> _levels = _defaultLevels;
+
+  void _syncLevels() {
+    final peaks = widget.attachment.peaks;
+    _levels = (peaks == null || peaks.isEmpty)
+        ? _defaultLevels
+        : List<double>.generate(
+            peaks.length,
+            (i) => peaks[i] / 255.0,
+            growable: false,
+          );
+  }
 
   @override
   void initState() {
     super.initState();
+    _syncLevels();
     if (widget.app.device.autoDownloadVoice) unawaited(_download());
   }
 
@@ -58,6 +74,10 @@ class _VoiceNoteState extends State<VoiceNote> {
   @override
   void didUpdateWidget(VoiceNote oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.attachment.id != widget.attachment.id ||
+        !listEquals(oldWidget.attachment.peaks, widget.attachment.peaks)) {
+      _syncLevels();
+    }
     if (oldWidget.attachment.id != widget.attachment.id) {
       _downloaded = false;
       _loading = false;
@@ -83,7 +103,9 @@ class _VoiceNoteState extends State<VoiceNote> {
   void _syncSnapshot(VoicePlayback playback) {
     _wasActive = playback.active(widget.message, widget.attachment);
     _lastRate = playback.rate;
-    _lastPlayed = widget.app.isPlayed(widget.conversationId, widget.message.seq);
+    _lastPlayed =
+        widget.message.mine ||
+        widget.app.isPlayed(widget.conversationId, widget.message.seq);
   }
 
   void _onPlaybackChanged() {
@@ -91,10 +113,9 @@ class _VoiceNoteState extends State<VoiceNote> {
     if (!mounted || playback == null) return;
     final nowActive = playback.active(widget.message, widget.attachment);
     final nowRate = playback.rate;
-    final nowPlayed = widget.app.isPlayed(
-      widget.conversationId,
-      widget.message.seq,
-    );
+    final nowPlayed =
+        widget.message.mine ||
+        widget.app.isPlayed(widget.conversationId, widget.message.seq);
     // Inactive notes ignore position/state ticks from other notes and only rebuild when their own
     // active status, playback speed label, or played indicator changes.
     final needsRebuild =
@@ -168,7 +189,7 @@ class _VoiceNoteState extends State<VoiceNote> {
     final progress = duration == Duration.zero
         ? 0.0
         : (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0);
-    final unplayed = !widget.app.isPlayed(widget.conversationId, m.seq);
+    final unplayed = !(m.mine || widget.app.isPlayed(widget.conversationId, m.seq));
     final ink = m.mine ? c.onBubbleMine : c.text;
     final muted = ink.withValues(alpha: 0.65);
     final canScrub = !unsupported && !downloading && duration > Duration.zero;
@@ -252,9 +273,7 @@ class _VoiceNoteState extends State<VoiceNote> {
                           alignment: Alignment.center,
                           children: [
                             VoiceWaveform(
-                              levels: (a.peaks ?? const <int>[]).isEmpty
-                                  ? List<double>.filled(64, 0.18)
-                                  : a.peaks!.map((p) => p / 255).toList(),
+                              levels: _levels,
                               color: muted,
                               playedColor: ink,
                               progress: progress,

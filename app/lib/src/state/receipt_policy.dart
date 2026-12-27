@@ -84,6 +84,9 @@ class Debouncer {
 enum MessageReceipt { sent, delivered, read }
 
 MessageReceipt receiptOf(Conversation c, ChatMessage m) {
+  if (m.seq <= 0 || m.sendStatus != MessageSendStatus.sent) {
+    return MessageReceipt.sent;
+  }
   final r = c.receipts[c.peer];
   if (r == null) return MessageReceipt.sent;
   if (r.read >= m.seq) return MessageReceipt.read;
@@ -114,8 +117,13 @@ class GroupReceipts {
 /// The group's other active members (joined or invited, not the author), each in one list.
 GroupReceipts groupReceiptsFor(Conversation c, ChatMessage m) {
   final read = <String>[], delivered = <String>[], pending = <String>[];
+  final isConfirmed = m.seq > 0 && m.sendStatus == MessageSendStatus.sent;
   for (final member in c.members) {
     if (!member.active || member.username == m.sender) continue;
+    if (!isConfirmed) {
+      pending.add(member.username);
+      continue;
+    }
     final r = c.receipts[member.username];
     if (r != null && r.read >= m.seq) {
       read.add(member.username);
@@ -130,9 +138,6 @@ GroupReceipts groupReceiptsFor(Conversation c, ChatMessage m) {
 
 /// True for my newest ordinary message in [c], the one the group summary hangs under.
 bool isLatestOwnMessage(Conversation c, ChatMessage m) {
-  for (var i = c.messages.length - 1; i >= 0; i--) {
-    final x = c.messages[i];
-    if (x.mine && x.ctl == null) return x.seq == m.seq;
-  }
-  return false;
+  final latest = c.latestOwnSeq;
+  return latest > 0 && m.mine && m.ctl == null && m.seq == latest;
 }

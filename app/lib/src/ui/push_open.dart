@@ -10,6 +10,7 @@ import '../state/app_state.dart';
 import 'call/call_picker.dart' show yapNavigatorKey;
 import 'chat_screen.dart';
 import 'shell_nav.dart';
+import 'web_history.dart';
 
 class PushOpenHandler extends StatefulWidget {
   const PushOpenHandler({super.key, required this.app, required this.child});
@@ -85,11 +86,15 @@ class _PushOpenHandlerState extends State<PushOpenHandler> {
       }
       if (app.openConversationId == id) return;
       if (openConversationInShell(app, id)) return;
-      yapNavigatorKey.currentState?.push(
-        MaterialPageRoute<void>(
-          builder: (_) => ChatScreen(app: app, conversationId: id),
-        ),
-      );
+      final nav = yapNavigatorKey.currentState;
+      if (nav != null) {
+        pushWebRouteState();
+        nav.push(
+          MaterialPageRoute<void>(
+            builder: (_) => ChatScreen(app: app, conversationId: id),
+          ),
+        );
+      }
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }

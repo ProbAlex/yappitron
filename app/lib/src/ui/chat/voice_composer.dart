@@ -10,6 +10,7 @@ import '../../audio/voice_player_factory.dart';
 import '../../audio/voice_recorder.dart';
 import '../../audio/voice_recorder_factory.dart';
 import '../strings/voice.dart';
+import '../theme/glow_send_button.dart';
 import '../theme/haptics.dart';
 import '../theme/live_glow.dart';
 import '../theme/theme.dart';
@@ -88,7 +89,8 @@ class _VoiceComposerState extends State<VoiceComposer> {
     if (!widget.enabled ||
         _state != _Recording.idle ||
         _pointer != null ||
-        event.buttons != kPrimaryButton) {
+        (event.kind == PointerDeviceKind.mouse &&
+            event.buttons != kPrimaryButton)) {
       return;
     }
     _pointer = event.pointer;
@@ -179,6 +181,7 @@ class _VoiceComposerState extends State<VoiceComposer> {
     _levels.value = const <double>[];
     _elapsed.value = Duration.zero;
     setState(() => _state = _Recording.starting);
+    final startedAt = DateTime.now();
     try {
       await recorder.start();
       if (!mounted) {
@@ -187,6 +190,12 @@ class _VoiceComposerState extends State<VoiceComposer> {
         return;
       }
       if (_cancelAfterStart || !widget.enabled) {
+        await _finish(cancel: true);
+        return;
+      }
+      if (_stopAfterStart &&
+          DateTime.now().difference(startedAt) >
+              const Duration(milliseconds: 500)) {
         await _finish(cancel: true);
         return;
       }
@@ -575,6 +584,9 @@ class _VoiceComposerState extends State<VoiceComposer> {
                 if (clip != null)
                   Text(
                     voiceTime(Duration(milliseconds: clip.durationMs)),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                     semanticsLabel: VoiceStrings.elapsed(
                       voiceTime(Duration(milliseconds: clip.durationMs)),
                     ),
@@ -586,6 +598,9 @@ class _VoiceComposerState extends State<VoiceComposer> {
                       final formatted = voiceTime(elapsed);
                       return Text(
                         formatted,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                         semanticsLabel: VoiceStrings.elapsed(formatted),
                       );
                     },
@@ -643,14 +658,17 @@ class _VoiceComposerState extends State<VoiceComposer> {
                       icon: const Icon(Icons.stop_circle_outlined),
                       onPressed: () => _finish(),
                     ),
-                  IconButton(
-                    tooltip: VoiceStrings.send,
-                    icon: Icon(Icons.send, color: colors.accent),
-                    onPressed: !widget.enabled
-                        ? null
-                        : review
-                        ? _send
-                        : () => _finish(send: true),
+                  Tooltip(
+                    message: VoiceStrings.send,
+                    child: GlowSendButton(
+                      icon: Icons.arrow_upward,
+                      active: widget.enabled,
+                      onPressed: !widget.enabled
+                          ? null
+                          : review
+                          ? _send
+                          : () => _finish(send: true),
+                    ),
                   ),
                 ],
               ),

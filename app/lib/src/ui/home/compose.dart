@@ -10,6 +10,7 @@ import '../chat_screen.dart';
 import '../new_message/new_message_actions.dart';
 import '../new_message/new_message_sheet.dart';
 import '../strings/home.dart';
+import '../theme/theme.dart';
 
 /// Opens the "New message" sheet. When a chat or group is sent to, it is opened: [onOpened] shows
 /// it in the right pane on wide layouts; without it the chat opens as a new screen.
@@ -42,7 +43,7 @@ void _showChat(
   );
 }
 
-/// The compose button: a pencil-square icon that opens the "New message" sheet.
+/// The compose button: a circular accent-soft icon button that opens the "New message" sheet.
 class ComposeButton extends StatelessWidget {
   const ComposeButton({super.key, required this.app, this.onOpened});
   final YapApp app;
@@ -50,9 +51,28 @@ class ComposeButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.yap;
     return IconButton(
       tooltip: HomeStrings.composeTooltip,
-      icon: const Icon(Icons.edit_square),
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(
+        width: YapSpace.tapTarget,
+        height: YapSpace.tapTarget,
+      ),
+      icon: Container(
+        width: 36,
+        height: 36,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: c.accentSoft,
+          shape: BoxShape.circle,
+        ),
+        child: Icon(
+          Icons.edit_outlined,
+          size: 20,
+          color: c.onAccentSoft,
+        ),
+      ),
       onPressed: () => startNewMessage(context, app, onOpened: onOpened),
     );
   }

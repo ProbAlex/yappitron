@@ -27,6 +27,7 @@ import 'strings/groups.dart';
 import 'theme/glass_bar.dart';
 import 'theme/theme.dart';
 import 'theme/widgets.dart';
+import 'web_history.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -57,7 +58,7 @@ class _MetaSignal extends ChangeNotifier {
 
 class _ChatScreenState extends State<ChatScreen> implements ChatActions {
   final _text = TextEditingController();
-  final _scroll = ScrollController();
+  final _scroll = ScrollController(keepScrollOffset: false);
   final _focus = FocusNode();
   final _listKey = GlobalKey<ChatMessageListState>();
   final _headerKey = GlobalKey();
@@ -75,9 +76,10 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
   int? _firstUnread;
   int _unreadAtOpen = 0;
 
-  // Animation: rows that arrive after the chat opened, each shown once.
+  // Animation: rows that arrive after the chat opened, each shown once (keyed by localId or seq).
   int _openMaxSeq = 0;
-  final Set<int> _seenSeqs = {};
+  bool _historyHydrated = false;
+  final Set<String> _seenKeys = {};
   final Map<String, DateTime> _recentTypers = {};
 
   // Memoized timeline and pinned-message projections.
@@ -104,6 +106,7 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
 
   // The Sent / Undo pill.
   int? _undoSeq;
+  String? _undoLocalId;
   Timer? _undoTimer;
 
   // Jump to latest.
@@ -114,6 +117,10 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
   bool _measuringHeader = false;
   double _pinsBarHeight = 0;
   bool _measuringPinsBar = false;
+  double? _lastMeasureWidth;
+  double? _lastMeasureTextScale;
+  bool _lastShowPins = false;
+  int _lastPinsCount = 0;
 
   Object? _convMetaKey(Conversation? c) {
     if (c == null) return null;
@@ -189,15 +196,28 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
     _timelineCacheKey = null;
     _pinsCacheKey = null;
     _pinsBarHeight = 0;
-    _seenSeqs.clear();
+    _lastShowPins = false;
+    _lastPinsCount = 0;
+    _seenKeys.clear();
     _recentTypers.clear();
     final c = app.conversation(widget.conversationId);
+    _historyHydrated = c != null && c.messagesLoaded;
     if (c != null) {
-      final visible = visibleMessages(c.messages, app.isHiddenFromBlocked);
       _unreadAtOpen = c.unread;
-      _firstUnread = firstUnreadSeq(visible, c.unread);
-      _openMaxSeq = c.messages.isEmpty ? 0 : c.messages.last.seq;
-      _seenSeqs.addAll(c.messages.map((m) => m.seq));
+      if (c.messagesLoaded) {
+        final visible = visibleMessages(c.messages, app.isHiddenFromBlocked);
+        _firstUnread = firstUnreadSeq(visible, c.unread);
+        _openMaxSeq = c.messages.isEmpty ? 0 : c.messages.last.seq;
+        for (final m in c.messages) {
+          _seenKeys.add(m.localId ?? 'm${m.seq}');
+        }
+        for (final p in c.pendingMessages) {
+          _seenKeys.add(p.localId ?? 'm${p.seq}');
+        }
+      } else {
+        _firstUnread = null;
+        _openMaxSeq = 0;
+      }
       _onTypingSignal();
       // Marking read notifies the app. On the wide two-pane layout this screen is built inside
       // the home screen's build, so wait for the frame instead of notifying mid-build.
@@ -215,10 +235,6 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
     _initConversation();
     _attachListeners();
     _scroll.addListener(_onScroll);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _firstUnread == null) return;
-      _listKey.currentState?.reveal('unread', alignment: 0.15);
-    });
   }
 
   @override
@@ -232,8 +248,31 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
       }
       _voicePlayback.dispose();
       _voicePlayback = VoicePlayback(app, widget.conversationId);
+      _showJump.value = false;
+      _seqWhenLeft = 0;
+      _replyTo = null;
+      _editing = null;
+      _draftBeforeEdit = null;
+      _highlightTimer?.cancel();
+      _highlightTimer = null;
+      _highlightSeq = null;
+      _undoTimer?.cancel();
+      _undoTimer = null;
+      _undoSeq = null;
+      _undoLocalId = null;
+      _failed.clear();
+      _failedReply.clear();
+      _failedRevision++;
       _initConversation();
       _attachListeners();
+      if (_scroll.hasClients && _scroll.offset != 0) {
+        _scroll.jumpTo(0);
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scroll.hasClients && _scroll.offset != 0) {
+          _scroll.jumpTo(0);
+        }
+      });
     }
   }
 
@@ -250,6 +289,7 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
     _showJump.dispose();
     _text.dispose();
     _scroll.dispose();
+    _focus.unfocus();
     _focus.dispose();
     _voicePlayback.dispose();
     super.dispose();
@@ -350,6 +390,10 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
   }
 
   Future<void> _retry(Conversation c, FailedEntry f) async {
+    if (f.localId != null) {
+      await app.retryPendingMessage(c.id, f.localId!);
+      return;
+    }
     final reply = _failedReply[f.id];
     setState(() {
       _failed.removeWhere((e) => e.id == f.id);
@@ -367,21 +411,76 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
     }
   }
 
-  void _onSentUndoable(int seq) {
+  void _dismissFailed(Conversation c, FailedEntry f) {
+    if (f.localId != null) {
+      if (_undoLocalId == f.localId) {
+        _undoTimer?.cancel();
+        setState(() {
+          _undoLocalId = null;
+          _undoSeq = null;
+        });
+      }
+      app.discardPendingMessage(c.id, f.localId!);
+      return;
+    }
+    setState(() {
+      _failed.removeWhere((e) => e.id == f.id);
+      _failedReply.remove(f.id);
+      _failedRevision++;
+    });
+  }
+
+  void _onSentPending(String localId) {
     _undoTimer?.cancel();
-    setState(() => _undoSeq = seq);
+    setState(() {
+      _undoLocalId = localId;
+      _undoSeq = null;
+    });
     _undoTimer = Timer(_undoFor, () {
-      if (mounted) setState(() => _undoSeq = null);
+      if (mounted) {
+        setState(() {
+          _undoLocalId = null;
+          _undoSeq = null;
+        });
+      }
+    });
+  }
+
+  void _onSentUndoable(int seq) {
+    final c = app.conversation(widget.conversationId);
+    final confirmed = c?.messageAt(seq);
+    if (confirmed?.localId != null) {
+      if (confirmed!.localId == _undoLocalId) {
+        setState(() => _undoSeq = seq);
+      }
+      return;
+    }
+    _undoTimer?.cancel();
+    setState(() {
+      _undoLocalId = null;
+      _undoSeq = seq;
+    });
+    _undoTimer = Timer(_undoFor, () {
+      if (mounted) {
+        setState(() {
+          _undoLocalId = null;
+          _undoSeq = null;
+        });
+      }
     });
   }
 
   Future<void> _undo(Conversation c) async {
+    final localId = _undoLocalId;
     final seq = _undoSeq;
-    if (seq == null) return;
+    if (localId == null && seq == null) return;
     _undoTimer?.cancel();
-    setState(() => _undoSeq = null);
+    setState(() {
+      _undoLocalId = null;
+      _undoSeq = null;
+    });
     try {
-      await app.undoSend(c.id, seq);
+      await app.cancelPendingOrUndo(c.id, localId: localId, seq: seq);
     } on MessageActionException catch (e) {
       _toast(e.message);
     }
@@ -413,40 +512,80 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: _listenable,
-      builder: (context, _) {
-        final c = app.conversation(widget.conversationId);
-        if (c == null) {
-          return Scaffold(
-            appBar: widget.embedded ? null : AppBar(),
-            body: const YapEmptyState(
-              icon: Icons.chat_bubble_outline,
-              title: ChatStrings.gone,
-              message: '',
-            ),
-          );
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) {
+          FocusManager.instance.primaryFocus?.unfocus();
+          resetWebViewport();
+          if (!widget.embedded) {
+            popWebRouteState();
+          }
         }
-        if (app.openConversationId == c.id &&
-            (c.unread > 0 ||
-                app.settings.prefOf(c.id).markedUnread ||
-                c.recvSeq > c.sentRead)) {
-          _scheduleMarkRead();
-        }
-        final body = _body(context, c);
-        return Scaffold(body: body);
       },
+      child: ListenableBuilder(
+        listenable: _listenable,
+        builder: (context, _) {
+          final c = app.conversation(widget.conversationId);
+          if (c == null) {
+            return Scaffold(
+              appBar: widget.embedded ? null : AppBar(),
+              body: const YapEmptyState(
+                icon: Icons.chat_bubble_outline,
+                title: ChatStrings.gone,
+                message: '',
+              ),
+            );
+          }
+          if (app.openConversationId == c.id &&
+              (c.unread > 0 ||
+                  app.settings.prefOf(c.id).markedUnread ||
+                  c.recvSeq > c.sentRead)) {
+            _scheduleMarkRead();
+          }
+          final body = _body(context, c);
+          return Scaffold(body: body);
+        },
+      ),
     );
   }
 
   Widget _body(BuildContext context, Conversation c) {
+    if (!_historyHydrated && c.messagesLoaded) {
+      _historyHydrated = true;
+      final loadedVisible = visibleMessages(
+        c.messages,
+        app.isHiddenFromBlocked,
+      );
+      _openMaxSeq = c.messages.isEmpty ? 0 : c.messages.last.seq;
+      for (final m in c.messages) {
+        _seenKeys.add(m.localId ?? 'm${m.seq}');
+      }
+      for (final p in c.pendingMessages) {
+        _seenKeys.add(p.localId ?? 'm${p.seq}');
+      }
+      _firstUnread ??= firstUnreadSeq(loadedVisible, _unreadAtOpen);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scroll.hasClients && _scroll.offset != 0) {
+          _scroll.jumpTo(0);
+        }
+      });
+    }
+
     final now = DateTime.now();
     final dayKey = (now.year, now.month, now.day);
     final blockedKey = (app.blockedUsernames.toList()..sort()).join(',');
+    final pendingKey = c.pendingMessages.isEmpty
+        ? ''
+        : [
+            for (final p in c.pendingMessages)
+              '${p.localId ?? p.seq}:${p.sendStatus.index}:${p.sendError ?? ""}',
+          ].join('|');
     final timelineKey = (
       c.id,
       c.revision,
       c.messages.length,
+      c.pendingMessages.length,
+      pendingKey,
       c.isGroup,
       blockedKey,
       _firstUnread,
@@ -465,6 +604,7 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
         unread: _unreadAtOpen,
         typers: const [],
         failed: _failed,
+        pending: c.pendingMessages,
         dayLabel: (day) => dayLabelFor(day, now),
       );
     }
@@ -478,7 +618,8 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
       for (var i = visible.length - 1; i >= 0; i--) {
         final m = visible[i];
         if (m.seq <= _openMaxSeq) break;
-        if (_seenSeqs.contains(m.seq)) continue;
+        final rowKey = m.localId ?? 'm${m.seq}';
+        if (_seenKeys.contains(rowKey)) continue;
         final typedAt = _recentTypers[m.sender];
         final wasTyping = !m.mine &&
             (c.typers.containsKey(m.sender) ||
@@ -490,13 +631,23 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
         } else {
           enter.add(m.seq);
         }
+        _seenKeys.add(rowKey);
       }
-      _seenSeqs.addAll(enter);
-      _seenSeqs.addAll(solidified);
+      for (final p in c.pendingMessages) {
+        if (p.sendStatus == MessageSendStatus.failed) continue;
+        final rowKey = p.localId ?? 'm${p.seq}';
+        if (_seenKeys.add(rowKey)) {
+          enter.add(p.seq);
+        }
+      }
     }
 
     final blocked = !c.isGroup && app.isBlocked(c.peer);
-    final enabled = c.state == ConversationState.joined && !c.stale && !blocked;
+    final enabled =
+        c.state == ConversationState.joined &&
+        !c.stale &&
+        !blocked &&
+        !app.multiTabConflict;
     final hasRows = entries.isNotEmpty;
     // The server says there are messages but none are held here yet: the history is loading.
     final loading = !hasRows && (c.lastSeq > 0 || !c.messagesLoaded);
@@ -509,16 +660,39 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
     // Wait for the measured header before drawing the bar, so it is never placed at an
     // unmeasured top for a frame, and the list padding includes the bar exactly when it shows.
     final showPins = pins.isNotEmpty && _headerHeight > 0;
-    _measureHeader();
-    if (showPins) _measurePinsBar();
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final textScale = MediaQuery.textScalerOf(context).scale(14.0);
+    final layoutMetricsChanged =
+        viewportWidth != _lastMeasureWidth || textScale != _lastMeasureTextScale;
+    if (_headerHeight == 0 || layoutMetricsChanged) {
+      _lastMeasureWidth = viewportWidth;
+      _lastMeasureTextScale = textScale;
+      _measureHeader();
+    }
+    if (showPins &&
+        (_pinsBarHeight == 0 ||
+            layoutMetricsChanged ||
+            !_lastShowPins ||
+            pins.length != _lastPinsCount)) {
+      _measurePinsBar();
+    }
+    _lastShowPins = showPins;
+    _lastPinsCount = pins.length;
     final pinsClearance = showPins
         ? (_pinsBarHeight > 0 ? _pinsBarHeight : kPinnedBarHeight)
         : 0.0;
+    final hasUndo = _undoSeq != null || _undoLocalId != null;
 
     final messages = loading
-        ? const ChatSkeleton()
+        ? Padding(
+            padding: EdgeInsets.only(top: _headerHeight + pinsClearance),
+            child: const ChatSkeleton(),
+          )
         : !hasRows
-        ? EmptyChat(group: c.isGroup)
+        ? Padding(
+            padding: EdgeInsets.only(top: _headerHeight + pinsClearance),
+            child: EmptyChat(group: c.isGroup),
+          )
         : ChatMessageList(
             key: _listKey,
             app: app,
@@ -531,8 +705,9 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
             crossfadeSeqs: solidified,
             replyTarget: (seq) => c.messageAt(seq),
             onRetry: (f) => _retry(c, f),
+            onDismissFailed: (f) => _dismissFailed(c, f),
             // Keep the newest bubble clear of the Sent / Undo pill while it is up.
-            bottomPadding: _undoSeq != null ? YapSpace.tapTarget + YapSpace.sm : 0,
+            bottomPadding: hasUndo ? 64 : 0,
           );
 
     // Count of messages that came in below the view since the person scrolled up.
@@ -594,11 +769,11 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
                     bottom: YapSpace.md,
                     child: _JumpButton(visible: _showJump, unread: away, onPressed: _jumpToLatest),
                   ),
-                  if (_undoSeq != null)
+                  if (hasUndo)
                     Positioned(
                       left: YapSpace.md,
                       right: YapSpace.md,
-                      bottom: 0,
+                      bottom: YapSpace.sm,
                       child: UndoPill(onUndo: () => _undo(c)),
                     ),
                 ],
@@ -610,6 +785,10 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
                 conversationId: c.id,
               ),
             ),
+            if (app.multiTabConflict)
+              _MultiTabBanner(
+                onTakeOver: () => unawaited(app.takeOverSession()),
+              ),
             if (blocked)
               Row(
                 children: [
@@ -646,7 +825,7 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
               controller: _text,
               focus: _focus,
               enabled: enabled,
-              hint: c.stale || blocked
+              hint: c.stale || blocked || app.multiTabConflict
                   ? ChatStrings.readOnlyHint
                   : c.state == ConversationState.invited
                   ? ChatStrings.acceptToReply
@@ -659,12 +838,62 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
               onCancelEdit: _cancelEdit,
               onChanged: (v) => app.onDraftChanged(c, v),
               onFailed: _onFailed,
+              onSentPending: _onSentPending,
               onSentUndoable: _onSentUndoable,
             ),
           ],
         ),
       ),
       ),
+      ),
+    );
+  }
+}
+
+/// Calm banner shown above the composer when another browser tab holds the active MLS lock.
+class _MultiTabBanner extends StatelessWidget {
+  const _MultiTabBanner({required this.onTakeOver});
+  final VoidCallback onTakeOver;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.yap;
+    final theme = Theme.of(context);
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(
+        YapSpace.md,
+        YapSpace.xs,
+        YapSpace.md,
+        0,
+      ),
+      padding: const EdgeInsets.fromLTRB(
+        YapSpace.md,
+        YapSpace.xs,
+        YapSpace.xs,
+        YapSpace.xs,
+      ),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(YapRadius.md),
+        border: Border.all(color: c.divider),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                'Yappitron is open in another tab.',
+                style: theme.textTheme.bodySmall?.copyWith(color: c.text),
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: onTakeOver,
+            child: const Text('Use here'),
+          ),
+        ],
       ),
     );
   }
@@ -736,74 +965,94 @@ class _JumpButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.yap;
-    return ValueListenableBuilder<bool>(
-      valueListenable: visible,
-      builder: (context, show, child) => ExcludeSemantics(
-        excluding: !show,
-        child: ExcludeFocus(
+    return RepaintBoundary(
+      child: ValueListenableBuilder<bool>(
+        valueListenable: visible,
+        builder: (context, show, child) => ExcludeSemantics(
           excluding: !show,
-          child: IgnorePointer(
-            ignoring: !show,
-            child: AnimatedOpacity(
-              opacity: show ? 1 : 0,
-              duration: YapMotion.duration(context, YapMotion.fast),
-              child: AnimatedScale(
-                scale: show ? 1 : 0.8,
+          child: ExcludeFocus(
+            excluding: !show,
+            child: IgnorePointer(
+              ignoring: !show,
+              child: AnimatedOpacity(
+                opacity: show ? 1 : 0,
                 duration: YapMotion.duration(context, YapMotion.fast),
-                child: child,
+                curve: YapMotion.enter,
+                child: AnimatedScale(
+                  scale: show ? 1 : 0.92,
+                  duration: YapMotion.duration(context, YapMotion.fast),
+                  curve: YapMotion.enter,
+                  child: child,
+                ),
               ),
             ),
           ),
         ),
-      ),
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Semantics(
-            button: true,
-            label: ChatStrings.jumpToLatest,
-            child: Tooltip(
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Tooltip(
               message: ChatStrings.jumpToLatest,
+              excludeFromSemantics: true,
               child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  customBorder: const CircleBorder(),
+                type: MaterialType.transparency,
+                child: YapPressable(
                   onTap: onPressed,
-                  child: ClipOval(
-                    child: Container(
-                      width: YapSpace.tapTarget,
-                      height: YapSpace.tapTarget,
-                      decoration: BoxDecoration(
-                        color: GlassBar.blurAllowed(context) ? c.surface.withValues(alpha: 0.86) : c.surface,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: c.divider),
-                        boxShadow: [BoxShadow(color: c.text.withValues(alpha: 0.12), blurRadius: 12, offset: const Offset(0, 4))],
+                  borderRadius: BorderRadius.circular(YapRadius.pill),
+                  minHeight: YapSpace.tapTarget,
+                  semanticLabel: ChatStrings.jumpToLatest,
+                  child: SizedBox(
+                    width: YapSpace.tapTarget,
+                    height: YapSpace.tapTarget,
+                    child: Center(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: GlassBar.blurAllowed(context)
+                              ? c.surface.withValues(alpha: 0.92)
+                              : c.surface,
+                          shape: BoxShape.circle,
+                          boxShadow: YapElevation.layered(c.brightness),
+                        ),
+                        child: SizedBox(
+                          width: 44,
+                          height: 44,
+                          child: Icon(
+                            Icons.keyboard_arrow_down,
+                            color: c.accent,
+                          ),
+                        ),
                       ),
-                      child: Icon(Icons.keyboard_arrow_down, color: c.accent),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-          if (unread > 0)
-            Positioned(
-              right: -2,
-              top: -2,
-              child: ExcludeSemantics(
-                child: Container(
-                  constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(color: c.accent, borderRadius: BorderRadius.circular(YapRadius.pill)),
-                  child: Text(
-                    '$unread',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(color: c.onAccent, fontWeight: FontWeight.w700),
+            if (unread > 0)
+              Positioned(
+                right: -2,
+                top: -2,
+                child: ExcludeSemantics(
+                  child: Container(
+                    constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: c.accent,
+                      borderRadius: BorderRadius.circular(YapRadius.pill),
+                    ),
+                    child: Text(
+                      '$unread',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: c.onAccent,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
