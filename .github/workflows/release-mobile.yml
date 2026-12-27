@@ -183,15 +183,21 @@ jobs:
   ios:
     name: iOS Release (.ipa)
     if: ${{ inputs.build_ios }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+
+      - name: Print Xcode & iOS SDK versions
+        run: |
+          xcodebuild -version
+          xcrun --show-sdk-version --sdk iphoneos
 
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_VERSION }}
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
+          components: llvm-tools
 
       - uses: Swatinem/rust-cache@v2
         with:
