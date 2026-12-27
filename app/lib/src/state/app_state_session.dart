@@ -50,6 +50,15 @@ extension YapAppSession on YapApp {
           }
         }
       }
+    } on StorageTransientException catch (e, st) {
+      // Transient IndexedDB/storage hiccup: recover cleanly without wiping local keys or state.
+      onBackgroundError?.call(e, st);
+      try {
+        await _teardownSession();
+      } catch (_) {}
+      api.token = null;
+      username = null;
+      notice ??= 'Local storage is temporarily busy. Please reload or sign in again.';
     } catch (e, st) {
       // Never leave the app stranded on the booting spinner if storage or crypto threw unexpectedly.
       onBackgroundError?.call(e, st);
@@ -99,18 +108,22 @@ extension YapAppSession on YapApp {
     await _loadSettingsLocal(name);
     await migrateLegacyMutes();
     unawaited(_enforceDeleted());
+    final acquired = await _tabLock.acquire(name, onLost: _onTabLockLost);
+    _multiTabConflict = !acquired;
     phase = Phase.signedIn;
     linkFingerprint = null;
     link = RealtimeStatus.offline;
     _notifyStateChange();
     _armExpiry();
-    if (_rt == null) _startRealtime();
-    unawaited(loadCallsConfig());
-    unawaited(
-      _consumePendingNativeCall().catchError((Object e, StackTrace st) {
-        onBackgroundError?.call(e, st);
-      }),
-    );
+    if (!_multiTabConflict) {
+      if (_rt == null) _startRealtime();
+      unawaited(loadCallsConfig());
+      unawaited(
+        _consumePendingNativeCall().catchError((Object e, StackTrace st) {
+          onBackgroundError?.call(e, st);
+        }),
+      );
+    }
     return true;
   }
 
@@ -185,6 +198,7 @@ extension YapAppSession on YapApp {
   }
 
   Future<void> logout() async {
+    await flushPendingSaves();
     await pushOnSignOut();
     try {
       if (api.token != null) await api.logout();
@@ -203,11 +217,68 @@ extension YapAppSession on YapApp {
 
   // -------------------------------------------------------------- session
 
+  void _onTabLockLost() {
+    if (_disposed) return;
+    _multiTabConflict = true;
+    final rt = _rt;
+    _rt = null;
+    if (rt != null) unawaited(rt.close());
+    link = RealtimeStatus.offline;
+    _notifyStateChange(mlsChanged: false);
+  }
+
+  /// Takes over the active browser tab lock for the signed-in account, reloads the latest MLS
+  /// state from local storage (in case the previous tab advanced epochs), and resumes syncing.
+  Future<void> takeOverSession() async {
+    final name = username;
+    if (_disposed || name == null) return;
+    final acquired = await _tabLock.takeOver(name, onLost: _onTabLockLost);
+    if (!acquired || _disposed || username != name) return;
+    _multiTabConflict = false;
+    final key = _localKey;
+    if (_device == null) {
+      await _attachDevice(name);
+      await _loadLocal(name);
+      await _loadSettingsLocal(name);
+      await migrateLegacyMutes();
+      unawaited(_enforceDeleted());
+    } else if (key != null) {
+      final blob = await store.getBytes('device.$name');
+      if (blob != null) {
+        try {
+          final nextDevice = core.deviceImport(blob, key);
+          if (_device != null) core.deviceFree(_device!);
+          _device = nextDevice;
+        } on CoreException {
+          // Keep existing in-memory device if reload failed.
+        }
+      }
+      await _loadLocal(name);
+    }
+    if (_deviceState == DeviceState.pending || _histKey == null) {
+      await _beginAwaitingApproval();
+    } else {
+      await _becomeActive();
+    }
+  }
+
   Future<void> _enterSession(String name) async {
     username = name;
     notice = null;
     _localKey = await store.secretKey('local.$name');
     await device.setActiveUser(name);
+    final acquired = await _tabLock.acquire(name, onLost: _onTabLockLost);
+    _multiTabConflict = !acquired;
+    if (_multiTabConflict) {
+      // Another tab currently owns MLS state for this account. Load local cache read-only and
+      // pause realtime/sync until the user explicitly calls takeOverSession().
+      await _loadLocal(name);
+      await _loadSettingsLocal(name);
+      phase = Phase.signedIn;
+      link = RealtimeStatus.offline;
+      _notifyStateChange(mlsChanged: false);
+      return;
+    }
     await _attachDevice(name);
     await _loadLocal(name);
     await _loadSettingsLocal(name);
@@ -262,6 +333,14 @@ extension YapAppSession on YapApp {
   }
 
   Future<void> _teardownSession() async {
+    _persistTimer?.cancel();
+    _persistTimer = null;
+    _convsDirty = false;
+    _dirtyMsgConvs.clear();
+    _cancelQueuedBlobLoads();
+    _outboxQueues.clear();
+    await _tabLock.release();
+    _multiTabConflict = false;
     unawaited(_messageSounds.stop());
     _approvalTimer?.cancel();
     _approvalTimer = null;
@@ -415,7 +494,13 @@ extension YapAppSession on YapApp {
       try {
         final list = jsonDecode(utf8.decode(await core.vaultOpenAsync(_localKey!, 'convs:$name', sealed))) as List;
         for (final j in list.cast<Map<String, dynamic>>()) {
-          await store.delete('msgs.$name.${j['id']}');
+          final id = j['id'];
+          if (id is String) {
+            await store.delete('msgs.$name.$id');
+            for (final p in (j['mp'] as List?) ?? const []) {
+              if (p is int) await store.delete('msgs.$name.$id.p$p');
+            }
+          }
         }
       } on CoreException {
         // Unreadable already; nothing more to find.

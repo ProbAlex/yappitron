@@ -331,19 +331,35 @@ extension YapAppSettings on YapApp {
   /// Remove the messages of [c] from this device. Other devices and the encrypted history
   /// backup keep their copies.
   Future<void> clearLocalHistory(Conversation c) async {
-    _clearOne(c);
-    await _saveMessages(c);
+    await _clearOneAndWipe(c);
     await _saveConvs();
     notifyListeners();
   }
 
   Future<void> clearAllLocalHistory() async {
     for (final c in _convs.values.toList()) {
-      _clearOne(c);
-      await _saveMessages(c);
+      await _clearOneAndWipe(c);
     }
     await _saveConvs();
     notifyListeners();
+  }
+
+  Future<void> _clearOneAndWipe(Conversation c) async {
+    final inflight = _loadingMessages[c.id];
+    if (inflight != null) {
+      await inflight;
+    }
+    _clearOne(c);
+    c.messagesLoaded = true;
+    final pagesToDelete = Set<int>.of(c.messagePages);
+    c.messagePages.clear();
+    c.dirtyPages.clear();
+    c.hasLegacyMessagesBlob = false;
+    _dirtyMsgConvs.remove(c.id);
+    final name = username;
+    if (name != null) {
+      await _deleteMessagesFor(name, c.id, pages: pagesToDelete);
+    }
   }
 
   void _clearOne(Conversation c) {

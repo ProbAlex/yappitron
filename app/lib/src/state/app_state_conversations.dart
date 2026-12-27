@@ -11,7 +11,7 @@ extension YapAppConversations on YapApp {
     if (settings.prefOf(c.id).markedUnread) unawaited(clearMarkedUnread(c.id));
     if (c.unread == 0) return;
     c.unread = 0;
-    _saveConvs();
+    _scheduleSave(convs: true);
     _notifyStateChange(mlsChanged: false);
   }
 
@@ -78,7 +78,8 @@ extension YapAppConversations on YapApp {
   Future<void> decline(Conversation c) async {
     await api.decline(c.id);
     _convs.remove(c.id);
-    await store.delete('msgs.$username.${c.id}');
+    final name = username;
+    if (name != null) await _deleteMessagesFor(name, c.id, pages: c.messagePages);
     await _saveConvs();
     _notifyStateChange(mlsChanged: false);
   }

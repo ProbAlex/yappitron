@@ -2,21 +2,25 @@
 // to, reactions, the time and receipt at the bottom right, and the lines for deleted and unsent
 // messages. Photos, files and link cards come from ui/media and attachments.dart.
 
+import 'dart:async';
 import 'dart:collection';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/app_state.dart';
 import '../../state/models.dart';
-import '../attachments.dart';
+import '../attachments.dart' hide mediaHostFor;
 import '../format.dart';
 import '../media/layout.dart';
 import '../media/links.dart';
+import '../media/media_host.dart';
 import '../receipts/receipt_ticks.dart';
 import '../receipts/seen_by.dart';
 import '../strings/chat.dart';
 import '../strings/groups.dart';
+import '../strings/menu.dart';
 import '../strings/pins.dart';
 import '../theme/bubble_cluster.dart';
 import '../theme/theme.dart';
@@ -66,7 +70,10 @@ class MessageRow extends StatelessWidget {
     final group = conversation.isGroup;
     final gap = BubbleCluster.gapBefore(entry.position);
     final body = YapMenuTarget(
-      entriesBuilder: () => messageMenu(context, app, conversation, m),
+      entriesBuilder: () => (m.sendStatus == MessageSendStatus.sending || m.seq <= 0)
+          ? _pendingMessageMenu(context, app, conversation, m)
+          : messageMenu(context, app, conversation, m),
+      transparentLift: true,
       showMoreButton: ScreenClass.of(context) == ScreenClass.expanded,
       child: _body(context),
     );
@@ -212,34 +219,12 @@ class MessageRow extends StatelessWidget {
                 child: _Bubble(
                   mine: mine,
                   position: entry.position,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (m.rp != null)
-                        _Quote(
-                          original: replyTo,
-                          mine: mine,
-                          onBubble: true,
-                          onTap: replyTo == null
-                              ? null
-                              : () =>
-                                    ChatActionsScope.maybeOf(context)
-                                        ?.scrollToSeq(replyTo!.seq),
-                        ),
-                      LinkText(
-                        m.text,
-                        confirmLinks: host.confirmLinks,
-                        onAccent: mine,
-                        selectable: false,
-                      ),
-                      if (meta)
-                        _Meta(
-                          message: m,
-                          conversation: conversation,
-                          onBubble: true,
-                        ),
-                    ],
+                  child: _bubbleContent(
+                    context,
+                    m: m,
+                    mine: mine,
+                    meta: meta,
+                    confirmLinks: host.confirmLinks,
                   ),
                 ),
               ),
@@ -287,23 +272,121 @@ class MessageRow extends StatelessWidget {
               ),
             ),
           ),
-        SeenBySummary(conversation: conversation, message: m),
+        if (m.seq > 0) SeenBySummary(conversation: conversation, message: m),
+      ],
+    );
+  }
+
+  Widget _bubbleContent(
+    BuildContext context, {
+    required ChatMessage m,
+    required bool mine,
+    required bool meta,
+    required bool confirmLinks,
+  }) {
+    final textAndMeta = Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.end,
+      spacing: 8,
+      runSpacing: 2,
+      children: [
+        LinkText(
+          m.text,
+          confirmLinks: confirmLinks,
+          onAccent: mine,
+          selectable: false,
+        ),
+        if (meta)
+          _Meta(
+            message: m,
+            conversation: conversation,
+            onBubble: true,
+          ),
+      ],
+    );
+    if (m.rp == null) return textAndMeta;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _Quote(
+          original: replyTo,
+          mine: mine,
+          onBubble: true,
+          onTap: replyTo == null
+              ? null
+              : () => ChatActionsScope.maybeOf(context)?.scrollToSeq(replyTo!.seq),
+        ),
+        textAndMeta,
       ],
     );
   }
 }
 
-/// A bubble that has not been sent yet, with Retry. It stays on this screen only.
+/// Safe local actions while an optimistic message is still sending (or has no confirmed seq yet).
+List<YapMenuEntry> _pendingMessageMenu(
+  BuildContext context,
+  YapApp app,
+  Conversation conversation,
+  ChatMessage message,
+) {
+  final text = app.copyableText(message);
+  return [
+    if (text != null)
+      YapMenuAction(
+        label: MenuStrings.copyText,
+        icon: Icons.copy,
+        onTap: () {
+          final messenger = context.mounted ? ScaffoldMessenger.maybeOf(context) : null;
+          unawaited(
+            Clipboard.setData(ClipboardData(text: text)).then((_) {
+              final target = context.mounted
+                  ? (ScaffoldMessenger.maybeOf(context) ?? messenger)
+                  : messenger;
+              if (target != null && target.mounted) {
+                target.showSnackBar(const SnackBar(content: Text(ChatStrings.copied)));
+              }
+            }).catchError((Object _) {}),
+          );
+        },
+      ),
+    YapMenuAction(
+      label: 'Cancel send',
+      icon: Icons.close_rounded,
+      destructive: true,
+      onTap: () {
+        unawaited(
+          app
+              .cancelPendingOrUndo(conversation.id, localId: message.localId)
+              .catchError((Object _) {}),
+        );
+      },
+    ),
+  ];
+}
+
+/// A bubble that has not been sent yet, with Retry and optional Dismiss.
 class FailedRow extends StatelessWidget {
-  const FailedRow({super.key, required this.text, required this.onRetry});
+  const FailedRow({
+    super.key,
+    required this.text,
+    required this.onRetry,
+    this.error,
+    this.onDismiss,
+  });
 
   final String text;
   final VoidCallback onRetry;
+  final String? error;
+  final VoidCallback? onDismiss;
 
   @override
   Widget build(BuildContext context) {
     final c = context.yap;
     final theme = Theme.of(context);
+    final reason = (error != null && error!.trim().isNotEmpty)
+        ? error!.trim()
+        : ChatStrings.notSent;
     return Padding(
       padding: const EdgeInsets.only(top: YapSpace.md),
       child: Align(
@@ -332,13 +415,20 @@ class FailedRow extends StatelessWidget {
                 Icon(Icons.error_outline, size: 16, color: c.danger),
                 const SizedBox(width: YapSpace.xs),
                 Text(
-                  ChatStrings.notSent,
+                  reason,
                   style: theme.textTheme.labelMedium?.copyWith(color: c.danger),
                 ),
                 TextButton(
                   onPressed: onRetry,
                   child: const Text(ChatStrings.retry),
                 ),
+                if (onDismiss != null)
+                  IconButton(
+                    onPressed: onDismiss,
+                    tooltip: 'Dismiss',
+                    icon: Icon(Icons.close, size: 18, color: c.textMuted),
+                    visualDensity: VisualDensity.compact,
+                  ),
               ],
             ),
           ],
@@ -364,54 +454,58 @@ class _Enter extends StatefulWidget {
 /// Plays once, when the row is first built. Rebuilding the row does not play it again.
 class _EnterState extends State<_Enter> with SingleTickerProviderStateMixin {
   AnimationController? _c;
+  CurvedAnimation? _curved;
   bool _started = false;
-  bool _wrapOpacity = false;
+  bool _wrapFade = false;
+  bool _spring = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
-    _wrapOpacity = widget.motion != EnterMotion.none;
+    _wrapFade = widget.motion != EnterMotion.none;
     final reduced = YapMotion.reduced(context);
-    if (!_wrapOpacity || reduced) return;
-    final spring = widget.motion == EnterMotion.spring;
-    _c = AnimationController(
+    if (!_wrapFade || reduced) return;
+    _spring = widget.motion == EnterMotion.spring;
+    final c = AnimationController(
       vsync: this,
-      duration: spring ? YapMotion.letter : const Duration(milliseconds: 140),
-    )..forward(from: 0);
+      duration: _spring
+          ? const Duration(milliseconds: 160)
+          : const Duration(milliseconds: 140),
+    );
+    _c = c;
+    _curved = CurvedAnimation(
+      parent: c,
+      curve: _spring ? YapMotion.enter : Curves.easeOut,
+    );
+    c.forward(from: 0);
   }
 
   @override
   void dispose() {
+    _curved?.dispose();
     _c?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final c = _c;
-    if (c == null) {
-      return _wrapOpacity
-          ? Opacity(opacity: 1, child: widget.child)
+    final curved = _curved;
+    if (curved == null) {
+      return _wrapFade
+          ? FadeTransition(opacity: kAlwaysCompleteAnimation, child: widget.child)
           : widget.child;
     }
-    final spring = widget.motion == EnterMotion.spring;
+    final fade = FadeTransition(opacity: curved, child: widget.child);
+    if (!_spring) return fade;
     return AnimatedBuilder(
-      animation: c,
-      child: widget.child,
-      builder: (context, child) {
-        final t = spring
-            ? Curves.easeOutBack.transform(c.value)
-            : Curves.easeOut.transform(c.value);
-        return Opacity(
-          opacity: t.clamp(0.0, 1.0),
-          child: Transform.translate(
-            offset: Offset(0, spring ? (1 - t) * 8 : 0),
-            child: child,
-          ),
-        );
-      },
+      animation: curved,
+      child: fade,
+      builder: (context, child) => Transform.translate(
+        offset: Offset(0, (1 - curved.value) * 6),
+        child: child,
+      ),
     );
   }
 }
@@ -532,14 +626,16 @@ class _Bubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.yap;
+    final lightTheirs = !mine && c.brightness == Brightness.light;
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: mine ? c.bubbleGradient : null,
         color: mine ? null : c.bubbleTheirs,
+        border: lightTheirs ? Border.all(color: c.divider, width: 1) : null,
         borderRadius: BubbleCluster.radii(mine: mine, position: position),
       ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
+        padding: const EdgeInsets.fromLTRB(13, 8, 13, 8),
         child: child,
       ),
     );
@@ -547,7 +643,7 @@ class _Bubble extends StatelessWidget {
 }
 
 /// The message this one replies to, shown inside the bubble (or above media-only replies):
-/// sender, one line, an accent bar. Tap jumps to the original.
+/// soft tinted rounded card with a reply icon, sender, and one line. Tap jumps to the original.
 class _Quote extends StatelessWidget {
   const _Quote({
     required this.original,
@@ -566,27 +662,60 @@ class _Quote extends StatelessWidget {
     final theme = Theme.of(context);
     final onAccent = onBubble && mine;
     final ink = onAccent ? c.onBubbleMine : c.text;
+    final fill = onAccent
+        ? c.onBubbleMine.withValues(alpha: 0.14)
+        : c.surfaceRaised;
+    final borderColor = onAccent
+        ? c.onBubbleMine.withValues(alpha: 0.22)
+        : c.divider;
+    final radius = BorderRadius.circular(YapRadius.sm);
     final o = original;
     if (o == null) {
-      return Container(
-        margin: const EdgeInsets.only(bottom: YapSpace.xs),
-        padding: const EdgeInsets.only(left: YapSpace.sm),
-        decoration: BoxDecoration(
-          border: Border(
-            left: BorderSide(color: ink.withValues(alpha: 0.5), width: 3),
+      return Padding(
+        padding: const EdgeInsets.only(bottom: YapSpace.xs),
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: YapSpace.sm,
+            vertical: YapSpace.xs,
           ),
-        ),
-        child: Text(
-          ChatStrings.originalGone,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: onAccent ? c.onBubbleMine.withValues(alpha: 0.8) : c.textMuted,
-            fontStyle: FontStyle.italic,
+          decoration: BoxDecoration(
+            color: fill,
+            borderRadius: radius,
+            border: Border.all(color: borderColor, width: 0.75),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.reply_rounded,
+                size: 13,
+                color: onAccent
+                    ? c.onBubbleMine.withValues(alpha: 0.8)
+                    : c.textMuted,
+              ),
+              const SizedBox(width: YapSpace.xs),
+              Flexible(
+                child: Text(
+                  ChatStrings.originalGone,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: onAccent
+                        ? c.onBubbleMine.withValues(alpha: 0.8)
+                        : c.textMuted,
+                    fontStyle: FontStyle.italic,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       );
     }
     final who = o.mine ? GroupStrings.you : o.sender;
-    final bar = onAccent ? c.onBubbleMine : c.accent;
+    final whoColor = onAccent
+        ? c.onBubbleMine
+        : (o.mine ? c.accent : memberColorFor(c, who));
     return Semantics(
       button: onTap != null,
       label: '${ChatStrings.replyingTo(who)}: ${quoteLine(o)}',
@@ -594,50 +723,59 @@ class _Quote extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.only(bottom: YapSpace.xs),
           child: Material(
-            color: onAccent
-                ? c.onBubbleMine.withValues(alpha: 0.14)
-                : (onBubble
-                      ? c.surface.withValues(alpha: 0.6)
-                      : c.surfaceRaised),
-            borderRadius: BorderRadius.circular(YapRadius.xs),
+            color: fill,
+            shape: RoundedRectangleBorder(
+              borderRadius: radius,
+              side: BorderSide(color: borderColor, width: 0.75),
+            ),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
-              borderRadius: BorderRadius.circular(YapRadius.xs),
+              borderRadius: radius,
               onTap: onTap,
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(
-                  YapSpace.sm,
-                  YapSpace.xxs,
-                  YapSpace.xs,
-                  YapSpace.xxs,
-                ),
-                decoration: BoxDecoration(
-                  border: Border(left: BorderSide(color: bar, width: 3)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      who,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: onAccent
-                            ? c.onBubbleMine
-                            : (o.mine ? c.accent : memberColorFor(c, who)),
-                        fontWeight: FontWeight.w600,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 44),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: YapSpace.sm,
+                    vertical: YapSpace.xs,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.reply_rounded,
+                            size: 13,
+                            color: whoColor,
+                          ),
+                          const SizedBox(width: YapSpace.xs),
+                          Flexible(
+                            child: Text(
+                              who,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: whoColor,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    Text(
-                      quoteLine(o),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: ink.withValues(alpha: 0.85),
+                      Text(
+                        quoteLine(o),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: ink.withValues(alpha: 0.85),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -668,7 +806,7 @@ class _Meta extends StatelessWidget {
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     return Padding(
-      padding: const EdgeInsets.only(top: YapSpace.xxs),
+      padding: onBubble ? EdgeInsets.zero : const EdgeInsets.only(top: YapSpace.xxs),
       child: Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,
         alignment: WrapAlignment.end,

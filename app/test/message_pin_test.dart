@@ -578,6 +578,7 @@ class _PinApi implements ApiClient {
     int kind,
     Uint8List data, {
     bool notify = false,
+    int? baseSeq,
   }) async {
     posts.add((data: data, notify: notify));
     return _seq++;

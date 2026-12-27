@@ -31,6 +31,9 @@ pub enum Error {
     /// This device sent the message itself. MLS cannot decrypt a sender's own ciphertext, so
     /// callers keep the plaintext when sending and skip the echo.
     OwnMessage,
+    /// This device authored the commit itself. MLS cannot decrypt a sender's own PrivateMessage
+    /// commit, so callers confirm their pending commit (or skip an already-confirmed echo).
+    OwnCommit,
     /// A live-typing frame that is malformed, from another epoch, or not signed by a member.
     Typing(&'static str),
     /// Nobody in the group matches (for example when removing an account that is already gone).
@@ -46,6 +49,7 @@ impl std::fmt::Display for Error {
             Error::NoSuchConversation => write!(f, "no such conversation"),
             Error::BadBlob => write!(f, "cannot open device data (wrong key or corrupted)"),
             Error::OwnMessage => write!(f, "own message"),
+            Error::OwnCommit => write!(f, "own commit"),
             Error::Typing(w) => write!(f, "typing frame rejected: {w}"),
             Error::NoSuchMember => write!(f, "no such member"),
         }
@@ -127,8 +131,27 @@ pub struct TypingFrame {
 }
 
 /// How many past epochs keep their keys, so messages that were in flight when a device was
-/// added (sent just before, delivered just after) can still be read.
-const MAX_PAST_EPOCHS: usize = 5;
+/// added or removed (sent just before, delivered just after) can still be read.
+const MAX_PAST_EPOCHS: usize = 32;
+/// How many out-of-order application messages per sender within an epoch keep decryption keys.
+const SENDER_RATCHET_OUT_OF_ORDER_TOLERANCE: u32 = 64;
+/// Maximum skipped generations allowed before rejecting a sender ratchet jump.
+const SENDER_RATCHET_MAX_FORWARD_DISTANCE: u32 = 2000;
+
+fn sender_ratchet_config() -> SenderRatchetConfiguration {
+    SenderRatchetConfiguration::new(
+        SENDER_RATCHET_OUT_OF_ORDER_TOLERANCE,
+        SENDER_RATCHET_MAX_FORWARD_DISTANCE,
+    )
+}
+
+fn group_join_config() -> MlsGroupJoinConfig {
+    MlsGroupJoinConfig::builder()
+        .use_ratchet_tree_extension(true)
+        .max_past_epochs(MAX_PAST_EPOCHS)
+        .sender_ratchet_configuration(sender_ratchet_config())
+        .build()
+}
 
 type TypingKeyCache = HashMap<Vec<u8>, (u64, [u8; 32])>;
 
@@ -250,9 +273,27 @@ impl Device {
     // ----- conversations -----
 
     fn group(&self, group_id: &[u8]) -> Result<MlsGroup, Error> {
-        MlsGroup::load(self.provider.storage(), &GroupId::from_slice(group_id))
+        let mut group = MlsGroup::load(self.provider.storage(), &GroupId::from_slice(group_id))
             .map_err(mls)?
-            .ok_or(Error::NoSuchConversation)
+            .ok_or(Error::NoSuchConversation)?;
+        let desired = group_join_config();
+        if group.configuration() != &desired {
+            group
+                .set_configuration(self.provider.storage(), &desired)
+                .map_err(mls)?;
+        }
+        Ok(group)
+    }
+
+    /// Delete local MLS state for `group_id`. No-op if the conversation is not stored.
+    pub fn delete_conversation(&self, group_id: &[u8]) -> Result<(), Error> {
+        if let Some(mut group) =
+            MlsGroup::load(self.provider.storage(), &GroupId::from_slice(group_id)).map_err(mls)?
+        {
+            group.delete(self.provider.storage()).map_err(mls)?;
+        }
+        self.invalidate_typing_key(group_id);
+        Ok(())
     }
 
     /// Start a new conversation containing only this device, with a caller-chosen group id
@@ -262,6 +303,7 @@ impl Device {
             .ciphersuite(CIPHERSUITE)
             .use_ratchet_tree_extension(true)
             .max_past_epochs(MAX_PAST_EPOCHS)
+            .sender_ratchet_configuration(sender_ratchet_config())
             .build();
         MlsGroup::new_with_group_id(
             &self.provider,
@@ -276,20 +318,54 @@ impl Device {
     }
 
     /// Join a conversation from a serialized Welcome (the ratchet tree is inside it).
-    /// Returns the group id.
+    /// Returns the group id. Delegates to [`Device::join_expected`] without an expected group id
+    /// check; callers that know the conversation id should prefer [`Device::join_expected`].
     pub fn join(&self, welcome: &[u8]) -> Result<Vec<u8>, Error> {
+        self.join_expected(welcome, None)
+    }
+
+    /// Join a conversation from a serialized Welcome, optionally verifying that the Welcome's
+    /// internal MLS group id equals `expected_group_id` before mutating any local group state.
+    ///
+    /// If a group with the same id already exists locally:
+    /// - When it is still active and the Welcome's epoch is not strictly greater than the local
+    ///   epoch (`new_epoch <= old.epoch()`), the Welcome is rejected without modifying the active
+    ///   group (preventing replay/epoch-downgrade hijacks).
+    /// - Otherwise (inactive/removed group or strictly newer epoch), the stale group is cleanly
+    ///   deleted and replaced once validation succeeds.
+    pub fn join_expected(
+        &self,
+        welcome: &[u8],
+        expected_group_id: Option<&[u8]>,
+    ) -> Result<Vec<u8>, Error> {
         let msg = MlsMessageIn::tls_deserialize_exact(welcome).map_err(codec)?;
         let MlsMessageBodyIn::Welcome(welcome) = msg.extract() else {
             return Err(Error::UnexpectedMessage("expected a Welcome"));
         };
-        let config = MlsGroupJoinConfig::builder()
-            .use_ratchet_tree_extension(true)
-            .max_past_epochs(MAX_PAST_EPOCHS)
-            .build();
-        let group = StagedWelcome::new_from_welcome(&self.provider, &config, welcome, None)
+        let config = group_join_config();
+        let staged = StagedWelcome::build_from_welcome(&self.provider, &config, welcome)
             .map_err(mls)?
-            .into_group(&self.provider)
+            .replace_old_group()
+            .build()
             .map_err(mls)?;
+        let group_id = staged.group_context().group_id().as_slice().to_vec();
+        let new_epoch = staged.group_context().epoch();
+        if let Some(expected) = expected_group_id
+            && group_id.as_slice() != expected
+        {
+            return Err(Error::UnexpectedMessage("welcome group_id mismatch"));
+        }
+        if let Some(mut old) =
+            MlsGroup::load(self.provider.storage(), &GroupId::from_slice(&group_id)).map_err(mls)?
+        {
+            if old.is_active() && new_epoch <= old.epoch() {
+                return Err(Error::UnexpectedMessage(
+                    "welcome cannot downgrade active group",
+                ));
+            }
+            old.delete(self.provider.storage()).map_err(mls)?;
+        }
+        let group = staged.into_group(&self.provider).map_err(mls)?;
         let group_id = group.group_id().as_slice().to_vec();
         self.invalidate_typing_key(&group_id);
         Ok(group_id)
@@ -403,6 +479,7 @@ impl Device {
                 self.invalidate_typing_key(group_id);
                 Ok(())
             }
+            ProcessedMessageContent::OwnPrivateMessage => Err(Error::OwnCommit),
             _ => Err(Error::UnexpectedMessage("expected a commit")),
         }
     }
@@ -788,5 +865,345 @@ mod tests {
         let restored = Device::import(&blob, &export_key).unwrap();
         assert!(restored.typing_keys.lock().unwrap().is_empty());
         assert_eq!(restored.typing_key(gid).unwrap(), k3_a);
+    }
+
+    #[test]
+    fn rejoin_after_removal_replaces_stale_group_and_decrypts_new_messages() {
+        let gid = b"rejoin-after-removal-conv";
+        let alice = Device::new(b"alice/phone").unwrap();
+        let bob = Device::new(b"bob/laptop").unwrap();
+        alice.create_conversation(gid).unwrap();
+        let (_commit, welcome) = alice
+            .add_members(gid, &[&bob.key_package().unwrap()])
+            .unwrap();
+        assert_eq!(bob.join(&welcome).unwrap(), gid);
+
+        let before_msg = alice.encrypt(gid, b"hello before removal").unwrap();
+        assert_eq!(
+            bob.decrypt(gid, &before_msg).unwrap().plaintext,
+            b"hello before removal"
+        );
+
+        // Alice removes Bob and Bob processes the removal, leaving an inactive stale group
+        // under `gid` in Bob's MemoryStorage.
+        let remove_commit = alice.remove_members_staged(gid, &[b"bob/"]).unwrap();
+        alice.confirm_pending(gid).unwrap();
+        bob.apply_commit(gid, &remove_commit).unwrap();
+        assert!(!bob.is_active(gid).unwrap());
+
+        // Alice re-adds Bob with a fresh KeyPackage; Bob joins without GroupAlreadyExists.
+        let (_readd_commit, new_welcome) = alice
+            .add_members(gid, &[&bob.key_package().unwrap()])
+            .unwrap();
+        assert_eq!(bob.join(&new_welcome).unwrap(), gid);
+        assert!(bob.is_active(gid).unwrap());
+        assert_eq!(bob.epoch(gid).unwrap(), alice.epoch(gid).unwrap());
+
+        // Post-rejoin messages decrypt cleanly in both directions.
+        let after_msg = alice.encrypt(gid, b"welcome back bob").unwrap();
+        assert_eq!(
+            bob.decrypt(gid, &after_msg).unwrap().plaintext,
+            b"welcome back bob"
+        );
+        let reply = bob.encrypt(gid, b"glad to be back").unwrap();
+        assert_eq!(
+            alice.decrypt(gid, &reply).unwrap().plaintext,
+            b"glad to be back"
+        );
+
+        // Also verify re-join succeeds even if Bob missed the removal commit (still active locally).
+        let _missed_remove = alice.remove_members_staged(gid, &[b"bob/"]).unwrap();
+        alice.confirm_pending(gid).unwrap();
+        assert!(bob.is_active(gid).unwrap());
+        let (_readd2, welcome2) = alice
+            .add_members(gid, &[&bob.key_package().unwrap()])
+            .unwrap();
+        assert_eq!(bob.join(&welcome2).unwrap(), gid);
+        let after_msg2 = alice.encrypt(gid, b"second rejoin works too").unwrap();
+        assert_eq!(
+            bob.decrypt(gid, &after_msg2).unwrap().plaintext,
+            b"second rejoin works too"
+        );
+    }
+
+    #[test]
+    fn out_of_order_messages_and_many_past_epochs_decrypt_cleanly() {
+        let gid = b"ooo-and-past-epochs-conv";
+        let alice = Device::new(b"alice/phone").unwrap();
+        let bob = Device::new(b"bob/laptop").unwrap();
+        alice.create_conversation(gid).unwrap();
+        let (_c, welcome) = alice
+            .add_members(gid, &[&bob.key_package().unwrap()])
+            .unwrap();
+        bob.join(&welcome).unwrap();
+
+        // (1) 25 out-of-order messages in a single epoch (far beyond OpenMLS's default of 5).
+        let ciphertexts: Vec<Vec<u8>> = (0..25)
+            .map(|i| alice.encrypt(gid, format!("msg-{i}").as_bytes()).unwrap())
+            .collect();
+        for i in (0..25).rev() {
+            let dec = bob.decrypt(gid, &ciphertexts[i]).unwrap();
+            assert_eq!(dec.plaintext, format!("msg-{i}").as_bytes());
+        }
+
+        // (2) In-flight messages from 12+ past epochs (far beyond the old MAX_PAST_EPOCHS = 5).
+        let mut delayed_from_bob = vec![(
+            "epoch-initial".to_string(),
+            bob.encrypt(gid, b"epoch-initial").unwrap(),
+        )];
+
+        for step in 0..12 {
+            let temp_name = format!("temp{step}/dev");
+            let temp = Device::new(temp_name.as_bytes()).unwrap();
+            let (add_commit, _) = alice
+                .add_members(gid, &[&temp.key_package().unwrap()])
+                .unwrap();
+            if step < 3 {
+                // Bob catches up for the first few epochs and sends an in-flight message in each,
+                // then falls 10+ epochs behind while Alice keeps committing.
+                bob.apply_commit(gid, &add_commit).unwrap();
+                let label = format!("epoch-after-step-{step}");
+                let ct = bob.encrypt(gid, label.as_bytes()).unwrap();
+                delayed_from_bob.push((label, ct));
+            } else if step == 5 {
+                let prefix = format!("temp{step}/");
+                let rm = alice
+                    .remove_members_staged(gid, &[prefix.as_bytes()])
+                    .unwrap();
+                alice.confirm_pending(gid).unwrap();
+                let _ = rm;
+            }
+        }
+        // Alice is now 13 epochs ahead of Bob's initial message, yet still decrypts every delayed
+        // message cleanly.
+        assert!(alice.epoch(gid).unwrap() >= 13);
+        for (expected, ct) in &delayed_from_bob {
+            let dec = alice.decrypt(gid, ct).unwrap();
+            assert_eq!(dec.plaintext, expected.as_bytes());
+        }
+    }
+
+    #[test]
+    fn persisted_group_with_smaller_config_is_upgraded_on_load() {
+        let gid = b"legacy-config-upgrade-conv";
+        let alice = Device::new(b"alice/phone").unwrap();
+        let legacy_config = MlsGroupCreateConfig::builder()
+            .ciphersuite(CIPHERSUITE)
+            .use_ratchet_tree_extension(true)
+            .max_past_epochs(5)
+            .sender_ratchet_configuration(SenderRatchetConfiguration::new(5, 1000))
+            .build();
+        MlsGroup::new_with_group_id(
+            &alice.provider,
+            &alice.signer,
+            &legacy_config,
+            GroupId::from_slice(gid),
+            alice.credential.clone(),
+        )
+        .unwrap();
+
+        let key = [42u8; 32];
+        let blob = alice.export(&key).unwrap();
+        let restored = Device::import(&blob, &key).unwrap();
+
+        // Loading the group through `Device::group` upgrades its stored configuration.
+        let loaded = restored.group(gid).unwrap();
+        assert_eq!(loaded.configuration(), &group_join_config());
+        assert_eq!(
+            loaded
+                .configuration()
+                .sender_ratchet_configuration()
+                .out_of_order_tolerance(),
+            SENDER_RATCHET_OUT_OF_ORDER_TOLERANCE
+        );
+        assert_eq!(
+            loaded
+                .configuration()
+                .sender_ratchet_configuration()
+                .maximum_forward_distance(),
+            SENDER_RATCHET_MAX_FORWARD_DISTANCE
+        );
+    }
+
+    #[test]
+    fn apply_commit_on_own_commit_returns_own_commit_error() {
+        let gid = b"own-commit-conv";
+        let alice = Device::new(b"alice/phone").unwrap();
+        let bob = Device::new(b"bob/laptop").unwrap();
+        let carol = Device::new(b"carol/phone").unwrap();
+        alice.create_conversation(gid).unwrap();
+        let (_c, welcome) = alice
+            .add_members(gid, &[&bob.key_package().unwrap()])
+            .unwrap();
+        bob.join(&welcome).unwrap();
+
+        // Stage a commit without confirming yet: applying our own commit returns Error::OwnCommit
+        // without clobbering the pending commit.
+        let before_epoch = alice.epoch(gid).unwrap();
+        let (commit, welcome_carol) = alice
+            .add_members_staged(gid, &[&carol.key_package().unwrap()])
+            .unwrap();
+        let err = alice.apply_commit(gid, &commit).unwrap_err();
+        assert!(matches!(err, Error::OwnCommit), "got {err:?}");
+        assert_eq!(err.to_string(), "own commit");
+
+        // Confirming the pending commit after receiving OwnCommit advances Alice cleanly.
+        alice.confirm_pending(gid).unwrap();
+        assert_eq!(alice.epoch(gid).unwrap(), before_epoch + 1);
+
+        // Replaying the already-applied commit after advancing epoch reports WrongEpoch.
+        let err_after = alice.apply_commit(gid, &commit).unwrap_err();
+        assert!(
+            matches!(err_after, Error::Mls(ref s) if s.contains("WrongEpoch")),
+            "expected WrongEpoch after advancing, got {err_after:?}"
+        );
+
+        // Other members still apply the commit and converge cleanly.
+        bob.apply_commit(gid, &commit).unwrap();
+        carol.join(&welcome_carol).unwrap();
+        assert_eq!(alice.epoch(gid).unwrap(), bob.epoch(gid).unwrap());
+        assert_eq!(bob.epoch(gid).unwrap(), carol.epoch(gid).unwrap());
+
+        // Same holds for an own Remove commit before confirmation.
+        let remove_commit = alice.remove_members_staged(gid, &[b"carol/"]).unwrap();
+        let err_rm = alice.apply_commit(gid, &remove_commit).unwrap_err();
+        assert!(matches!(err_rm, Error::OwnCommit), "got {err_rm:?}");
+        alice.confirm_pending(gid).unwrap();
+        bob.apply_commit(gid, &remove_commit).unwrap();
+        assert_eq!(alice.epoch(gid).unwrap(), bob.epoch(gid).unwrap());
+    }
+
+    #[test]
+    fn delete_conversation_removes_group_and_is_idempotent() {
+        let gid = b"delete-conv";
+        let alice = Device::new(b"alice/phone").unwrap();
+        alice.create_conversation(gid).unwrap();
+        assert!(alice.epoch(gid).is_ok());
+
+        alice.delete_conversation(gid).unwrap();
+        assert!(matches!(alice.epoch(gid), Err(Error::NoSuchConversation)));
+        // Deleting a missing conversation is a no-op.
+        alice.delete_conversation(gid).unwrap();
+    }
+
+    #[test]
+    fn join_expected_rejects_mismatched_group_id_without_touching_active_group() {
+        let gid_x = b"real-conv-x-0001";
+        let gid_y = b"other-conv-y-002";
+        let alice = Device::new(b"alice/phone").unwrap();
+        let bob = Device::new(b"bob/laptop").unwrap();
+        let mallory = Device::new(b"mallory/evil").unwrap();
+
+        // Alice and Bob establish active group X at epoch 1.
+        alice.create_conversation(gid_x).unwrap();
+        let (_c, welcome_x) = alice
+            .add_members(gid_x, &[&bob.key_package().unwrap()])
+            .unwrap();
+        assert_eq!(bob.join_expected(&welcome_x, Some(gid_x)).unwrap(), gid_x);
+        let original_epoch = bob.epoch(gid_x).unwrap();
+
+        // Mallory fabricates a higher-epoch group with the SAME group_id X and invites Bob,
+        // and the server delivers it under conversation Y (`expected_group_id = Some(gid_y)`).
+        mallory.create_conversation(gid_x).unwrap();
+        let decoy = Device::new(b"decoy/dev").unwrap();
+        mallory
+            .add_members(gid_x, &[&decoy.key_package().unwrap()])
+            .unwrap();
+        let (_mc, evil_welcome) = mallory
+            .add_members(gid_x, &[&bob.key_package().unwrap()])
+            .unwrap();
+        assert!(mallory.epoch(gid_x).unwrap() > original_epoch);
+
+        let err = bob.join_expected(&evil_welcome, Some(gid_y)).unwrap_err();
+        assert!(
+            matches!(err, Error::UnexpectedMessage("welcome group_id mismatch")),
+            "expected group_id mismatch error, got {err:?}"
+        );
+
+        // Active group X must remain completely untouched and still decrypt Alice's messages.
+        assert!(bob.is_active(gid_x).unwrap());
+        assert_eq!(bob.epoch(gid_x).unwrap(), original_epoch);
+        let msg_from_alice = alice.encrypt(gid_x, b"still intact").unwrap();
+        let dec = bob.decrypt(gid_x, &msg_from_alice).unwrap();
+        assert_eq!(dec.plaintext, b"still intact");
+        assert_eq!(dec.sender, b"alice/phone");
+        let reply_from_bob = bob.encrypt(gid_x, b"reply intact").unwrap();
+        assert_eq!(
+            alice.decrypt(gid_x, &reply_from_bob).unwrap().plaintext,
+            b"reply intact"
+        );
+    }
+
+    #[test]
+    fn join_expected_rejects_epoch_downgrade_against_active_group() {
+        let gid = b"active-epoch-guard";
+        let alice = Device::new(b"alice/phone").unwrap();
+        let bob = Device::new(b"bob/laptop").unwrap();
+        let carol = Device::new(b"carol/tablet").unwrap();
+        let mallory = Device::new(b"mallory/evil").unwrap();
+
+        // Alice & Bob establish group at epoch 1, then advance to epoch 2 by adding Carol.
+        alice.create_conversation(gid).unwrap();
+        let (_c1, w1) = alice
+            .add_members(gid, &[&bob.key_package().unwrap()])
+            .unwrap();
+        bob.join_expected(&w1, Some(gid)).unwrap();
+        let (c2, _w2) = alice
+            .add_members(gid, &[&carol.key_package().unwrap()])
+            .unwrap();
+        bob.apply_commit(gid, &c2).unwrap();
+        assert_eq!(bob.epoch(gid).unwrap(), 2);
+
+        // (a) Lower epoch Welcome (epoch 1 < 2) against active group must be rejected.
+        mallory.create_conversation(gid).unwrap();
+        let (_mc1, lower_epoch_welcome) = mallory
+            .add_members(gid, &[&bob.key_package().unwrap()])
+            .unwrap();
+        assert_eq!(mallory.epoch(gid).unwrap(), 1);
+        let err_lower = bob
+            .join_expected(&lower_epoch_welcome, Some(gid))
+            .unwrap_err();
+        assert!(
+            matches!(
+                err_lower,
+                Error::UnexpectedMessage("welcome cannot downgrade active group")
+            ),
+            "expected downgrade rejection for lower epoch, got {err_lower:?}"
+        );
+
+        // (b) Equal epoch Welcome (epoch 2 == 2) against active group must also be rejected.
+        let mallory2 = Device::new(b"mallory2/evil").unwrap();
+        mallory2.create_conversation(gid).unwrap();
+        let decoy = Device::new(b"decoy/dev").unwrap();
+        mallory2
+            .add_members(gid, &[&decoy.key_package().unwrap()])
+            .unwrap();
+        let (_mc2, equal_epoch_welcome) = mallory2
+            .add_members(gid, &[&bob.key_package().unwrap()])
+            .unwrap();
+        assert_eq!(mallory2.epoch(gid).unwrap(), 2);
+        let err_equal = bob
+            .join_expected(&equal_epoch_welcome, Some(gid))
+            .unwrap_err();
+        assert!(
+            matches!(
+                err_equal,
+                Error::UnexpectedMessage("welcome cannot downgrade active group")
+            ),
+            "expected downgrade rejection for equal epoch, got {err_equal:?}"
+        );
+
+        // Active group must be completely untouched and decrypting in both directions.
+        assert!(bob.is_active(gid).unwrap());
+        assert_eq!(bob.epoch(gid).unwrap(), 2);
+        let ct = alice.encrypt(gid, b"epoch 2 still works").unwrap();
+        let dec = bob.decrypt(gid, &ct).unwrap();
+        assert_eq!(dec.plaintext, b"epoch 2 still works");
+        assert_eq!(dec.sender, b"alice/phone");
+        let reply = bob.encrypt(gid, b"bob still in epoch 2").unwrap();
+        assert_eq!(
+            alice.decrypt(gid, &reply).unwrap().plaintext,
+            b"bob still in epoch 2"
+        );
     }
 }

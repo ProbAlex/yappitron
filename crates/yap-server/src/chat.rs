@@ -798,7 +798,10 @@ pub async fn add_member(
     }
 
     let seq: i64 = sqlx::query_scalar(
-        "UPDATE conversations SET last_seq = last_seq + 1 WHERE id = $1 RETURNING last_seq",
+        "UPDATE conversations
+         SET last_seq = last_seq + 1, last_commit_seq = last_seq + 1
+         WHERE id = $1
+         RETURNING last_seq",
     )
     .bind(conv)
     .fetch_one(&mut *tx)
@@ -913,7 +916,10 @@ pub async fn remove_member(
 
     let mut tx = st.db.begin().await?;
     let seq: i64 = sqlx::query_scalar(
-        "UPDATE conversations SET last_seq = last_seq + 1 WHERE id = $1 AND kind = 'group' RETURNING last_seq",
+        "UPDATE conversations
+         SET last_seq = last_seq + 1, last_commit_seq = last_seq + 1
+         WHERE id = $1 AND kind = 'group'
+         RETURNING last_seq",
     )
     .bind(conv)
     .fetch_optional(&mut *tx)
@@ -1163,6 +1169,11 @@ pub struct PostMessage {
     /// it for ordinary messages and leave it false for control messages.
     #[serde(default)]
     notify: bool,
+    /// Highest log sequence number the sender has processed. When provided, if an MLS commit
+    /// landed after `base_seq`, the server refuses with `409 Conflict` so the sender syncs to
+    /// the new epoch and re-encrypts before posting.
+    #[serde(default)]
+    base_seq: Option<i64>,
 }
 
 pub async fn post_message(
@@ -1188,14 +1199,15 @@ pub async fn post_message(
 
     let mut tx = st.db.begin().await?;
     // Taking the row lock here serializes writers, so sequence numbers are gapless and ordered.
-    let exists: Option<i64> =
-        sqlx::query_scalar("SELECT last_seq FROM conversations WHERE id = $1 FOR UPDATE")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?;
-    if exists.is_none() {
+    let row: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT last_seq, last_commit_seq FROM conversations WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((_last_seq, last_commit_seq)) = row else {
         return Err(ApiError::Forbidden("not a member of this conversation"));
-    }
+    };
 
     // Re-verify caller's joined state, MLS device cursor, and approved device status inside the
     // transaction so a 30 s member cache entry can never allow a TOCTOU write after leave/removal.
@@ -1214,6 +1226,10 @@ pub async fn post_message(
     .await?;
     if !caller_ok {
         return Err(ApiError::Forbidden("not a member of this conversation"));
+    }
+
+    if b.base_seq.is_some_and(|base| last_commit_seq > base) {
+        return Err(ApiError::Conflict("conversation changed; sync and retry"));
     }
 
     let others: Vec<(String,)> = sqlx::query_as(
@@ -1249,12 +1265,24 @@ pub async fn post_message(
         }
     }
 
-    let seq: i64 = sqlx::query_scalar(
-        "UPDATE conversations SET last_seq = last_seq + 1 WHERE id = $1 RETURNING last_seq",
-    )
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await?;
+    let seq: i64 = if b.kind == 0 {
+        sqlx::query_scalar(
+            "UPDATE conversations
+             SET last_seq = last_seq + 1, last_commit_seq = last_seq + 1
+             WHERE id = $1
+             RETURNING last_seq",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?
+    } else {
+        sqlx::query_scalar(
+            "UPDATE conversations SET last_seq = last_seq + 1 WHERE id = $1 RETURNING last_seq",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?
+    };
 
     sqlx::query("INSERT INTO messages (conversation_id, seq, kind, data) VALUES ($1, $2, $3, $4)")
         .bind(id)

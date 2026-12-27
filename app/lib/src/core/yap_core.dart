@@ -57,6 +57,9 @@ class YapCore {
   YapCore(this._backend);
   final CoreBackend _backend;
 
+  /// Shut down any background worker resources owned by the underlying backend.
+  void dispose() => _backend.dispose();
+
   List<Uint8List> _call(int method, List<Uint8List> args) =>
       decodeResponse(_backend.call(encodeRequest(method, args)));
 
@@ -88,9 +91,10 @@ class YapCore {
     return (commit: r[0], welcome: r[1]);
   }
 
-  /// Join from a Welcome; returns the group id.
-  Uint8List convJoin(int device, Uint8List welcome) =>
-      _call(_M.convJoin, [u32le(device), welcome]).first;
+  /// Join from a Welcome; returns the group id. When [expectedGroupId] is provided, the core
+  /// validates the Welcome's group id before mutating any local MLS group state.
+  Uint8List convJoin(int device, Uint8List welcome, {Uint8List? expectedGroupId}) =>
+      _call(_M.convJoin, [u32le(device), welcome, ?expectedGroupId]).first;
 
   Uint8List convEncrypt(int device, Uint8List groupId, Uint8List plaintext) =>
       _call(_M.convEncrypt, [u32le(device), groupId, plaintext]).first;

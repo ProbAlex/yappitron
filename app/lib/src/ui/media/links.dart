@@ -1,6 +1,8 @@
 // Links in messages: tappable text with the domain emphasised, link cards with a picture, the
 // confirmation before any link opens, and the chip shown while a preview is being built.
 
+import 'dart:collection';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,16 +18,44 @@ import 'layout.dart';
 import 'media_host.dart';
 
 const int _linkSplitCacheLimit = 256;
-final Map<String, List<TextPart>> _linkSplitCache = <String, List<TextPart>>{};
+final LinkedHashMap<String, List<TextPart>> _linkSplitCache = LinkedHashMap<String, List<TextPart>>();
+
+bool _mightContainLink(String text) {
+  if (text.length < 7) return false;
+  return text.contains('http') ||
+      text.contains('HTTP') ||
+      text.contains('www.') ||
+      text.contains('://');
+}
 
 List<TextPart> _splitLinksMemo(String text) {
-  final cached = _linkSplitCache[text];
-  if (cached != null) return cached;
-  if (_linkSplitCache.length >= _linkSplitCacheLimit) {
-    _linkSplitCache.clear();
+  if (!_mightContainLink(text)) {
+    return text.isEmpty ? const <TextPart>[] : <TextPart>[TextPart(text)];
   }
-  return _linkSplitCache[text] = splitLinks(text);
+  final cached = _linkSplitCache.remove(text);
+  if (cached != null) {
+    _linkSplitCache[text] = cached; // promote to MRU
+    return cached;
+  }
+  final parsed = splitLinks(text);
+  if (_linkSplitCache.length >= _linkSplitCacheLimit) {
+    _linkSplitCache.remove(_linkSplitCache.keys.first); // evict LRU
+  }
+  _linkSplitCache[text] = parsed;
+  return parsed;
 }
+
+/// Exposed for unit testing of LRU eviction and plain-text fast path.
+@visibleForTesting
+List<TextPart> debugSplitLinksMemo(String text) => _splitLinksMemo(text);
+
+/// Current entry count in the link split LRU cache (for tests).
+@visibleForTesting
+int get debugLinkSplitCacheLength => _linkSplitCache.length;
+
+/// Clears the link split LRU cache (for tests).
+@visibleForTesting
+void debugClearLinkSplitCache() => _linkSplitCache.clear();
 
 /// Open a link the person tapped, after showing where it really goes. Links in messages can
 /// come from strangers, and the visible text of a link is not always its destination.
@@ -98,8 +128,11 @@ class _LinkTextState extends State<LinkText> {
   @override
   Widget build(BuildContext context) {
     _disposeRecognizers();
-    final parts = _splitLinksMemo(widget.text);
     final bodyStyle = Theme.of(context).textTheme.bodyLarge?.copyWith(color: widget.onAccent ? context.yap.onBubbleMine : context.yap.text);
+    if (!_mightContainLink(widget.text)) {
+      return widget.selectable ? SelectableText(widget.text, style: bodyStyle) : Text(widget.text, style: bodyStyle);
+    }
+    final parts = _splitLinksMemo(widget.text);
     if (parts.every((p) => !p.isLink)) {
       return widget.selectable ? SelectableText(widget.text, style: bodyStyle) : Text(widget.text, style: bodyStyle);
     }

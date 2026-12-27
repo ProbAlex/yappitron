@@ -284,8 +284,8 @@ int? _webpOrientation(Uint8List b, int riffEnd) {
 
 // --------------------------------------------------------------------- GIF
 
-/// Drops comment extensions and application extensions other than the NETSCAPE2.0 loop count.
-/// Image data, palettes and graphic control blocks are copied as they are.
+/// Drops comment extensions and application extensions other than the NETSCAPE2.0 and ANIMEXTS1.0
+/// loop extensions. Image data, palettes and graphic control blocks are copied as they are.
 Uint8List? _stripGif(Uint8List b) {
   if (b.length < 13) return null;
   final packed = b[10];
@@ -305,8 +305,10 @@ Uint8List? _stripGif(Uint8List b) {
       final label = b[pos + 1];
       final end = _gifSubBlocksEnd(b, pos + 2);
       if (end == null) return null;
-      final isLoop =
-          label == 0xFF && pos + 14 <= b.length && b[pos + 2] == 11 && _ascii(b, pos + 3, pos + 14) == 'NETSCAPE2.0';
+      final appId = (label == 0xFF && pos + 14 <= b.length && b[pos + 2] == 11)
+          ? _ascii(b, pos + 3, pos + 14)
+          : null;
+      final isLoop = appId == 'NETSCAPE2.0' || appId == 'ANIMEXTS1.0';
       if (label == 0xFE || (label == 0xFF && !isLoop)) {
         // comment or other application data: dropped
       } else {

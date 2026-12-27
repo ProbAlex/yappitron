@@ -37,7 +37,7 @@ class AuthFrame extends StatelessWidget {
           child: SingleChildScrollView(
             padding: EdgeInsets.symmetric(
               horizontal: wide ? YapSpace.xl : YapSpace.gutter,
-              vertical: YapSpace.xl,
+              vertical: wide ? YapSpace.xl : YapSpace.md,
             ),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: authCardMaxWidth),
@@ -67,24 +67,24 @@ class YapWordmark extends StatelessWidget {
       children: [
         ExcludeSemantics(
           child: Container(
-            width: 64,
-            height: 64,
+            width: 52,
+            height: 52,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               gradient: c.bubbleGradient,
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(16),
               boxShadow: [
                 BoxShadow(
-                  color: c.glow.withAlpha(0x33),
-                  blurRadius: 18,
-                  offset: const Offset(0, 6),
+                  color: c.glow.withValues(alpha: 0.24),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
                 ),
               ],
             ),
-            child: Icon(Icons.forum_outlined, size: 32, color: c.onBubbleMine),
+            child: Icon(Icons.forum_outlined, size: 26, color: c.onBubbleMine),
           ),
         ),
-        const SizedBox(height: YapSpace.md),
+        const SizedBox(height: YapSpace.sm),
         Text(
           'Yappitron',
           textAlign: TextAlign.center,
@@ -95,7 +95,7 @@ class YapWordmark extends StatelessWidget {
           Text(
             tagline!,
             textAlign: TextAlign.center,
-            style: theme.textTheme.bodyMedium?.copyWith(color: c.textMuted),
+            style: theme.textTheme.bodySmall?.copyWith(color: c.textMuted),
           ),
         ],
       ],
@@ -111,6 +111,11 @@ class AuthGhostDemo extends StatefulWidget {
 
   final String line;
 
+  /// Hide the decorative demo on short viewports or large text scales so inputs stay above the fold.
+  static bool shouldShow(BuildContext context) =>
+      MediaQuery.sizeOf(context).height >= 680 &&
+      MediaQuery.textScalerOf(context).scale(1) <= 1.35;
+
   @override
   State<AuthGhostDemo> createState() => _AuthGhostDemoState();
 }
@@ -125,7 +130,7 @@ class _AuthGhostDemoState extends State<AuthGhostDemo> with SingleTickerProvider
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_started) return;
+    if (_started || !AuthGhostDemo.shouldShow(context)) return;
     _started = true;
     if (YapMotion.reduced(context)) {
       _type.value = 1;
@@ -142,11 +147,12 @@ class _AuthGhostDemoState extends State<AuthGhostDemo> with SingleTickerProvider
 
   @override
   Widget build(BuildContext context) {
+    if (!AuthGhostDemo.shouldShow(context)) return const SizedBox.shrink();
     final c = context.yap;
     final reduced = YapMotion.reduced(context);
     return ExcludeSemantics(
       child: Align(
-        alignment: Alignment.centerLeft,
+        alignment: Alignment.center,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 280),
           child: AnimatedBuilder(
@@ -182,8 +188,8 @@ class _StillBubble extends StatelessWidget {
         border: Border.all(color: colors.accent.withAlpha(0x52)),
       ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-        child: Text(text, style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: colors.text)),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        child: Text(text, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: colors.text)),
       ),
     );
   }

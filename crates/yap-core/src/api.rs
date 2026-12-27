@@ -40,6 +40,7 @@ pub mod method {
     pub const CONV_ROSTER: u16 = 25;
     pub const CONV_IS_ACTIVE: u16 = 26;
     pub const CONV_EXPORT_SECRET: u16 = 27;
+    pub const CONV_DELETE: u16 = 28;
     pub const DEVICE_SIGNER: u16 = 19;
     pub const TYPING_SEAL: u16 = 13;
     pub const TYPING_OPEN: u16 = 14;
@@ -312,7 +313,16 @@ fn dispatch(m: u16, a: &Args<'_>) -> Res {
             let (commit, welcome) = d.add_members(a.bytes(1)?, &kps).map_err(err)?;
             Ok(vec![commit, welcome])
         }),
-        CONV_JOIN => with_device(a.u32(0)?, |d| Ok(vec![d.join(a.bytes(1)?).map_err(err)?])),
+        // args: handle, welcome [, expected_group_id]
+        CONV_JOIN => with_device(a.u32(0)?, |d| {
+            let welcome = a.bytes(1)?;
+            let expected = match a.0.len() {
+                2 => None,
+                3 => Some(a.bytes(2)?),
+                _ => return Err("CONV_JOIN expects 2 or 3 arguments".into()),
+            };
+            Ok(vec![d.join_expected(welcome, expected).map_err(err)?])
+        }),
         CONV_ENCRYPT => with_device(a.u32(0)?, |d| {
             Ok(vec![d.encrypt(a.bytes(1)?, a.bytes(2)?).map_err(err)?])
         }),
@@ -412,6 +422,10 @@ fn dispatch(m: u16, a: &Args<'_>) -> Res {
                 d.export_secret(a.bytes(1)?, a.str(2)?, a.bytes(3)?, a.u32(4)? as usize)
                     .map_err(err)?,
             ])
+        }),
+        CONV_DELETE => with_device(a.u32(0)?, |d| {
+            d.delete_conversation(a.bytes(1)?).map_err(err)?;
+            Ok(vec![])
         }),
         AUTH_REGISTER_START => {
             let (request, state) = auth::register_start(a.bytes(0)?).map_err(err)?;

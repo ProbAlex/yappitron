@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart';
 
@@ -14,6 +15,13 @@ import 'src/ui/semantics_gate.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final isDesktop = !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.linux ||
+          defaultTargetPlatform == TargetPlatform.windows);
+  PaintingBinding.instance.imageCache
+    ..maximumSize = isDesktop ? 250 : 120
+    ..maximumSizeBytes = isDesktop ? (96 << 20) : (48 << 20);
   // Only force the semantics DOM eagerly for automated E2E runs or explicit opt-in; real users
   // activate semantics on demand via OS screen readers / Flutter's web accessibility button.
   if (shouldForceSemantics) {

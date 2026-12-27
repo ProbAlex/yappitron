@@ -19,6 +19,12 @@ extension SettingsToneColor on SettingsTone {
       };
 }
 
+/// Implemented by settings rows that may display a leading [SettingsIcon], so [SettingsGroup]
+/// aligns inter-row dividers with the title column.
+abstract interface class SettingsIconRow implements Widget {
+  bool get hasSettingsIcon;
+}
+
 /// A rounded square with a soft tint and the icon in the tone's colour. Decorative: the row's
 /// title is what a screen reader reads.
 class SettingsIcon extends StatelessWidget {
@@ -63,6 +69,8 @@ class SettingsGroup extends StatelessWidget {
   /// A group of dangerous actions. It is drawn the same way; its rows carry the danger colour.
   final bool destructive;
 
+  static bool _hasIcon(Widget w) => w is SettingsIconRow && w.hasSettingsIcon;
+
   @override
   Widget build(BuildContext context) {
     final c = context.yap;
@@ -70,7 +78,10 @@ class SettingsGroup extends StatelessWidget {
     final rows = <Widget>[];
     for (var i = 0; i < children.length; i++) {
       if (i > 0) {
-        rows.add(Divider(height: 1, thickness: 0.6, indent: YapSpace.lg, color: c.divider));
+        final indent = (_hasIcon(children[i - 1]) && _hasIcon(children[i]))
+            ? 58.0
+            : YapSpace.lg;
+        rows.add(Divider(height: 1, thickness: 0.5, indent: indent, color: c.divider));
       }
       rows.add(children[i]);
     }
@@ -96,7 +107,7 @@ class SettingsGroup extends StatelessWidget {
             color: c.surface,
             clipBehavior: Clip.antiAlias,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(22),
+              borderRadius: BorderRadius.circular(YapRadius.md),
               side: BorderSide(color: c.divider, width: 0.6),
             ),
             child: Column(
@@ -116,7 +127,7 @@ class SettingsGroup extends StatelessWidget {
 }
 
 /// A row in a [SettingsGroup]. Tappable rows show a chevron unless [trailing] is set.
-class SettingsRow extends StatelessWidget {
+class SettingsRow extends StatelessWidget implements SettingsIconRow {
   const SettingsRow({
     super.key,
     required this.title,
@@ -141,33 +152,57 @@ class SettingsRow extends StatelessWidget {
   final bool selected;
 
   @override
+  bool get hasSettingsIcon => icon != null;
+
+  @override
   Widget build(BuildContext context) {
     final c = context.yap;
     final theme = Theme.of(context);
-    final titleColor = destructive ? c.danger : c.text;
+    final titleColor = destructive
+        ? c.danger
+        : selected
+        ? c.onAccentSoft
+        : c.text;
     return ListTile(
       minTileHeight: 56,
       contentPadding: const EdgeInsets.symmetric(horizontal: YapSpace.lg, vertical: YapSpace.xs),
+      horizontalTitleGap: YapSpace.md,
       selected: selected,
-      selectedTileColor: c.accentSoft.withAlpha(0x66),
+      selectedTileColor: c.accentSoft,
+      selectedColor: c.onAccentSoft,
       leading: icon == null
           ? null
           : SettingsIcon(icon: icon!, tone: destructive ? SettingsTone.danger : tone),
-      title: Text(title, style: theme.textTheme.bodyLarge?.copyWith(color: titleColor)),
+      title: Text(
+        title,
+        style: theme.textTheme.bodyLarge?.copyWith(
+          color: titleColor,
+          fontWeight: selected ? FontWeight.w600 : null,
+        ),
+      ),
       subtitle: subtitle == null
           ? null
-          : Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: c.textMuted)),
+          : Text(
+              subtitle!,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: selected ? c.onAccentSoft : c.textMuted,
+              ),
+            ),
       trailing: trailing ??
           (onTap == null
               ? null
-              : Icon(Icons.chevron_right, size: 22, color: c.textMuted)),
+              : Icon(
+                  Icons.chevron_right,
+                  size: 22,
+                  color: selected ? c.onAccentSoft : c.textMuted,
+                )),
       onTap: onTap,
     );
   }
 }
 
 /// A row with a switch. The whole row is the tap target.
-class SettingsSwitchRow extends StatelessWidget {
+class SettingsSwitchRow extends StatelessWidget implements SettingsIconRow {
   const SettingsSwitchRow({
     super.key,
     required this.title,
@@ -184,6 +219,9 @@ class SettingsSwitchRow extends StatelessWidget {
   final SettingsTone tone;
   final bool value;
   final ValueChanged<bool>? onChanged;
+
+  @override
+  bool get hasSettingsIcon => icon != null;
 
   @override
   Widget build(BuildContext context) {

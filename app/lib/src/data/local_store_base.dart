@@ -7,11 +7,28 @@
 import 'dart:math';
 import 'dart:typed_data';
 
+/// Thrown when underlying local storage encounters a transient I/O or IndexedDB failure (such as
+/// a timeout or aborted transaction) so callers can recover cleanly without mistaking it for a
+/// legitimately absent key.
+class StorageTransientException implements Exception {
+  StorageTransientException(this.message, {this.cause});
+  final String message;
+  final Object? cause;
+
+  @override
+  String toString() => 'StorageTransientException: $message';
+}
+
 abstract interface class LocalStore {
   Future<String?> getString(String key);
   Future<void> putString(String key, String value);
   Future<Uint8List?> getBytes(String key);
   Future<void> putBytes(String key, Uint8List value);
+
+  /// Persists multiple binary records together. On Web this commits inside a single atomic
+  /// IndexedDB `readwrite` transaction so MLS state, messages, and conversation metadata cannot
+  /// split-brain across a refresh or tab kill.
+  Future<void> putBytesBatch(Map<String, Uint8List> entries);
   Future<void> delete(String key);
 
   /// A random 32-byte key for [name], created on first use and kept in the platform keystore.
@@ -46,6 +63,12 @@ class MemoryStore implements LocalStore {
   Future<Uint8List?> getBytes(String key) async => _bytes[key];
   @override
   Future<void> putBytes(String key, Uint8List value) async => _bytes[key] = value;
+  @override
+  Future<void> putBytesBatch(Map<String, Uint8List> entries) async {
+    for (final e in entries.entries) {
+      await putBytes(e.key, e.value);
+    }
+  }
   @override
   Future<void> delete(String key) async {
     _strings.remove(key);

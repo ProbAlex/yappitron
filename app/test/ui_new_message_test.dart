@@ -937,7 +937,7 @@ void main() {
     },
   );
 
-  testWidgets('the To field and composer keep their border width on focus', (
+  testWidgets('the To field and composer use 1px resting and 1.5px focused borders without shifting', (
     tester,
   ) async {
     final actions = FakeActions();
@@ -952,7 +952,8 @@ void main() {
     }
 
     final focusedWidth = toBorder().top.width;
-    expect(focusedWidth, 2);
+    expect(focusedWidth, 1.5);
+    final toRectFocused = tester.getRect(_to);
 
     final composer = _field(NewMessageStrings.messageGeneric);
     final decoration = tester.widget<TextField>(composer).decoration!;
@@ -960,12 +961,13 @@ void main() {
         .borderSide;
     final focusedSide = (decoration.focusedBorder! as OutlineInputBorder)
         .borderSide;
-    expect(enabledSide.width, focusedSide.width);
-    expect(focusedSide.width, 2);
+    expect(enabledSide.width, 1);
+    expect(focusedSide.width, 1.5);
 
     await tester.enterText(composer, 'hi');
     await _settle(tester);
-    expect(toBorder().top.width, focusedWidth);
+    expect(toBorder().top.width, 1);
+    expect(tester.getRect(_to), toRectFocused);
     expect(tester.widget<TextField>(_to).focusNode?.hasFocus, isFalse);
   });
 

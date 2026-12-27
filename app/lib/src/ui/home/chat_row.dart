@@ -5,6 +5,7 @@
 // menu, so the keyboard and screen readers reach them without a swipe.
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/receipt_policy.dart';
@@ -46,6 +47,8 @@ class ChatRow extends StatefulWidget {
     this.menu = const [],
     this.menuBuilder,
     this.menuLabel,
+    this.showDivider = true,
+    this.avatarSize = 46,
   });
 
   final Widget leading;
@@ -86,6 +89,12 @@ class ChatRow extends StatefulWidget {
   /// Tooltip and name of the "..." button (desktop).
   final String? menuLabel;
 
+  /// Whether to draw the indented bottom hairline divider.
+  final bool showDivider;
+
+  /// Width reserved for the leading avatar, used to align the row divider.
+  final double avatarSize;
+
   @override
   State<ChatRow> createState() => _ChatRowState();
 }
@@ -93,6 +102,7 @@ class ChatRow extends StatefulWidget {
 class _ChatRowState extends State<ChatRow> {
   bool _focused = false;
   final ValueNotifier<bool> _pressed = ValueNotifier<bool>(false);
+  Offset? _downPos;
 
   void _setPressed(bool v) {
     if (_pressed.value != v) _pressed.value = v;
@@ -130,9 +140,11 @@ class _ChatRowState extends State<ChatRow> {
                 ? BorderSide(color: c.accent, width: 2)
                 : BorderSide.none,
           ),
-          contentPadding: const EdgeInsets.symmetric(horizontal: YapSpace.md),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: YapSpace.sm,
+          ),
           horizontalTitleGap: YapSpace.md,
-          minLeadingWidth: YapAvatar.medium,
+          minLeadingWidth: widget.avatarSize,
           minVerticalPadding: 0,
           leading: widget.leading,
           title: Row(
@@ -142,8 +154,11 @@ class _ChatRowState extends State<ChatRow> {
                   widget.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: text.titleSmall?.copyWith(
-                    fontWeight: unreadRow ? FontWeight.w700 : FontWeight.w600,
+                  style: text.titleMedium?.copyWith(
+                    color: widget.selected ? c.onAccentSoft : c.text,
+                    fontWeight: unreadRow
+                        ? FontWeight.w700
+                        : FontWeight.w600,
                   ),
                 ),
               ),
@@ -177,7 +192,9 @@ class _ChatRowState extends State<ChatRow> {
             children: [
               if (widget.trailing != null)
                 widget.trailing!
-              else if (widget.time != null || unreadRow || widget.markedUnread)
+              else if (widget.time != null ||
+                  unreadRow ||
+                  widget.markedUnread)
                 Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.end,
@@ -187,20 +204,25 @@ class _ChatRowState extends State<ChatRow> {
                       Text(
                         widget.time!,
                         style: text.labelSmall?.copyWith(
+                          fontFeatures: const [
+                            FontFeature.tabularFigures(),
+                          ],
                           color: unreadRow ? c.accent : c.textMuted,
                           fontWeight: unreadRow
-                              ? FontWeight.w700
+                              ? FontWeight.w600
                               : FontWeight.w500,
                         ),
                       ),
                     if (unreadRow) ...[
                       if (showTime) const SizedBox(height: YapSpace.xs),
                       PillBadge(
-                        label: widget.unread > 99 ? '99+' : '${widget.unread}',
+                        label: widget.unread > 99
+                            ? '99+'
+                            : '${widget.unread}',
                       ),
                     ] else if (widget.markedUnread) ...[
                       if (showTime) const SizedBox(height: YapSpace.xs + 2),
-                      _GlowDot(
+                      _UnreadDot(
                         color: c.accent,
                         label: HomeStrings.markedUnreadLabel,
                       ),
@@ -227,17 +249,23 @@ class _ChatRowState extends State<ChatRow> {
       mainAxisSize: MainAxisSize.min,
       children: [
         target,
-        Padding(
-          padding: const EdgeInsets.only(left: 8 + 12 + YapAvatar.medium + 12),
-          child: Divider(height: 1, thickness: 1, color: c.divider),
-        ),
+        if (widget.showDivider)
+          Padding(
+            padding: EdgeInsets.only(
+              left: YapSpace.sm + YapSpace.sm + widget.avatarSize + YapSpace.md,
+              right: YapSpace.lg,
+            ),
+            child: Divider(height: 1, thickness: 0.5, color: c.divider),
+          ),
       ],
     );
 
     final rowContent = Focus(
       canRequestFocus: false,
       skipTraversal: true,
-      onFocusChange: (f) => setState(() => _focused = f),
+      onFocusChange: (f) {
+        if (_focused != f && mounted) setState(() => _focused = f);
+      },
       child: SwipeRow(
         enabled: !wide && isTouchSwipePlatform,
         startActions: widget.swipeStart,
@@ -249,18 +277,31 @@ class _ChatRowState extends State<ChatRow> {
 
     return Listener(
       behavior: HitTestBehavior.translucent,
-      onPointerDown: (_) => _setPressed(true),
-      onPointerUp: (_) => _setPressed(false),
-      onPointerCancel: (_) => _setPressed(false),
+      onPointerDown: (e) {
+        _downPos = e.position;
+        _setPressed(true);
+      },
+      onPointerMove: (e) {
+        final origin = _downPos;
+        if (origin != null && (e.position - origin).distance > kTouchSlop) {
+          _downPos = null;
+          _setPressed(false);
+        }
+      },
+      onPointerUp: (_) {
+        _downPos = null;
+        _setPressed(false);
+      },
+      onPointerCancel: (_) {
+        _downPos = null;
+        _setPressed(false);
+      },
       child: ValueListenableBuilder<bool>(
         valueListenable: _pressed,
         child: rowContent,
         builder: (context, pressed, child) => AnimatedScale(
-          scale: pressed && !reduced ? 0.98 : 1,
-          duration: YapMotion.duration(
-            context,
-            const Duration(milliseconds: 140),
-          ),
+          scale: pressed && !reduced ? 0.985 : 1,
+          duration: YapMotion.duration(context, YapMotion.fast),
           curve: YapMotion.enter,
           child: child,
         ),
@@ -279,7 +320,7 @@ class _PreviewLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.yap;
-    final style = Theme.of(context).textTheme.bodyMedium;
+    final style = Theme.of(context).textTheme.bodySmall;
     if (typing) {
       return Row(
         children: [
@@ -303,7 +344,7 @@ class _PreviewLine extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: style?.copyWith(
                 color: c.accent,
-                fontStyle: FontStyle.italic,
+                fontWeight: FontWeight.w500,
               ),
             ),
           ),
@@ -327,7 +368,10 @@ class _PreviewLine extends StatelessWidget {
             text,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: style?.copyWith(color: c.textMuted),
+            style: style?.copyWith(
+              color: c.textMuted,
+              fontWeight: FontWeight.w400,
+            ),
           ),
         ),
       ],
@@ -335,9 +379,9 @@ class _PreviewLine extends StatelessWidget {
   }
 }
 
-/// A small glowing dot: a chat marked unread with no count.
-class _GlowDot extends StatelessWidget {
-  const _GlowDot({required this.color, required this.label});
+/// A crisp solid dot: a chat marked unread with no count.
+class _UnreadDot extends StatelessWidget {
+  const _UnreadDot({required this.color, required this.label});
   final Color color;
   final String label;
 
@@ -347,19 +391,9 @@ class _GlowDot extends StatelessWidget {
       label: label,
       child: ExcludeSemantics(
         child: Container(
-          width: 10,
-          height: 10,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: color,
-            boxShadow: [
-              BoxShadow(
-                color: color.withValues(alpha: 0.5),
-                blurRadius: 6,
-                spreadRadius: 1,
-              ),
-            ],
-          ),
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(shape: BoxShape.circle, color: color),
         ),
       ),
     );

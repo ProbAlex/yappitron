@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../state/app_state.dart';
@@ -14,6 +16,7 @@ import 'settings/app_lock.dart';
 import 'strings/auth.dart';
 import 'theme/theme.dart';
 import 'theme/haptics.dart';
+import 'web_history.dart';
 
 /// The Flutter theme mode for the person's theme preference. The settings screen only changes
 /// `app.settings.theme`; the app follows it.
@@ -33,14 +36,39 @@ class YapRoot extends StatefulWidget {
   State<YapRoot> createState() => _YapRootState();
 }
 
-class _YapRootState extends State<YapRoot> {
+class _YapRootState extends State<YapRoot> with WidgetsBindingObserver {
   Phase? _lastPhase;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    initWebBackHandler(_onWebBack);
     _lastPhase = widget.app?.phase;
     widget.app?.rootChanges.addListener(_onRootChanged);
+  }
+
+  bool _onWebBack() {
+    final nav = yapNavigatorKey.currentState;
+    if (nav != null && nav.canPop()) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      resetWebViewport();
+      nav.pop();
+      return true;
+    }
+    return false;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      final app = widget.app;
+      if (app != null) {
+        unawaited(app.flushPendingSaves().catchError((Object _) {}));
+      }
+    }
   }
 
   @override
@@ -55,6 +83,7 @@ class _YapRootState extends State<YapRoot> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.app?.rootChanges.removeListener(_onRootChanged);
     super.dispose();
   }

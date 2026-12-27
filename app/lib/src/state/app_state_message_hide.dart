@@ -38,5 +38,8 @@ extension YapAppMessageHide on YapApp {
   /// Tests only: forget what is in memory and load this account's stored chats again, as after a
   /// restart. The local key must be set first (see [debugSetLocalKey]).
   @visibleForTesting
-  Future<void> debugReloadLocal({bool? lazy}) => _loadLocal(username!, lazy: lazy);
+  Future<void> debugReloadLocal({bool? lazy}) async {
+    await flushPendingSaves();
+    await _loadLocal(username!, lazy: lazy);
+  }
 }

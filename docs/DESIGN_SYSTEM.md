@@ -532,3 +532,11 @@ change in Settings applies at once.
 - The voice composer holds the recording gesture while its controls replace the text field. Locked recordings can be paused, stopped, played back, discarded or sent. Voice messages show a waveform, playback position, speed and played state.
 - The optional send and receive sounds are short local tones, with receive sounds suppressed for muted chats and blocked senders.
 - The account profile link uses a local QR code and platform sharing. Photo capture and image paste use the attachment confirmation and preparation path.
+
+## 13. V5 visual & performance refinements
+
+- **Surface depth.** Light-mode received bubbles sit on white (`bubbleTheirs: #FFFFFF`) with a 1 dp `divider` border on the `#F7F6F2` canvas, while `surfaceRaised` (`#ECEAE2`) holds inputs, chips, and quoted previews. Floating menus declare elevation once through `YapElevation.layered` (no extra outline border) on `surface` in light mode and `surfaceRaised` in dark mode.
+- **Reply quotes.** Quoted previews inside and above bubbles replace the left accent bar with a soft tinted rounded card (`YapRadius.sm`), a 0.75 dp full hairline border, a reply icon beside the sender name, and a 44 dp minimum tap height.
+- **Bottom-right bubble metadata.** Text bubbles place `LinkText` and timestamp/receipt metadata inside a single `Wrap(alignment: WrapAlignment.end, crossAxisAlignment: WrapCrossAlignment.end)` so short lines stay on one row and multi-line messages tuck metadata into the bottom-right corner without `IntrinsicWidth` layout passes. Bubble entrances use compositor `FadeTransition` (`160 ms`, `YapMotion.enter`, 6 dp lift, no overshoot) and long-press lifts render with a transparent backdrop.
+- **WebGL-safe `GlassBar` and GPU-pulsed `YapSkeleton`.** `GlassBar` uses a solid surface fallback on mobile/touch web and high-contrast modes to avoid WebGL `BackdropFilter` stalls, and `YapSkeleton` animates opacity on the compositor instead of repainting per-frame gradient sweeps.
+- **Mobile web, media, and optimistic sends.** Mobile web pushes opaque history state when opening chats and resets viewport scroll when dismissing the Android keyboard; clipboard paste accepts animated GIFs without collapsing frames; optimistic messages show a `schedule` sending icon and limit their context menu to local copy/cancel actions until confirmed.

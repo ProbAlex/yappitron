@@ -135,10 +135,11 @@ extension YapAppExpiry on YapApp {
         if (m.mine) unawaited(api.deleteBlob(a.id).catchError((Object _) {}));
       }
     }
-    c.messages.removeWhere((m) => seqs.contains(m.seq));
+    c.removeMessagesWhere((m) => seqs.contains(m.seq));
     // Their message controls (retract, edit, react) go too: an expired seq is never shown again.
     for (final s in seqs) {
       c.targetControls.remove(s);
+      c.clearDecryptFailure(s);
     }
     if (unreadGone > 0) c.unread = (c.unread - unreadGone).clamp(0, 1 << 30);
     c.touch();
@@ -192,6 +193,7 @@ extension YapAppExpiry on YapApp {
   // ------------------------------------------------------------ scheduling
 
   /// Wake up at the next expiry (capped at 30 seconds), ONLY when at least one timed message exists.
+  /// Runs in O(conversations) using each conversation's incrementally tracked [Conversation.earliestExpiry].
   void _armExpiry() {
     _expiryTimer?.cancel();
     _expiryTimer = null;
@@ -199,13 +201,11 @@ extension YapAppExpiry on YapApp {
     final now = DateTime.now();
     Duration? shortest;
     for (final c in _convs.values) {
-      for (final m in c.messages) {
-        final at = m.expiresAt;
-        if (at == null) continue;
-        final left = at.difference(now);
-        final wait = left <= Duration.zero ? const Duration(seconds: 1) : left;
-        if (shortest == null || wait < shortest) shortest = wait;
-      }
+      final at = c.earliestExpiry;
+      if (at == null) continue;
+      final left = at.difference(now);
+      final wait = left <= Duration.zero ? const Duration(seconds: 1) : left;
+      if (shortest == null || wait < shortest) shortest = wait;
     }
     if (shortest == null) return;
     const maxWait = Duration(seconds: 30);

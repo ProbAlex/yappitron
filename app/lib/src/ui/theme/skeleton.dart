@@ -1,19 +1,33 @@
+import 'dart:math' as math;
+
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 
-/// Shared single-ticker shimmer clock for every animating [YapSkeleton] on screen.
+/// Shared single-ticker pulse animation for every animating [YapSkeleton] on screen.
 ///
 /// Starts one [Ticker] when the first active skeleton attaches and stops/disposes it as soon as
-/// the last active skeleton detaches (or switches to reduced motion), keeping all placeholders
-/// visually in sync with zero per-frame widget rebuilds.
-class _ShimmerClock extends ChangeNotifier {
+/// the last active skeleton detaches (or switches to reduced motion), driving GPU-composited
+/// [FadeTransition] layers with zero per-frame widget rebuilds and zero shader allocations.
+class _PulseClock extends Animation<double>
+    with AnimationLocalListenersMixin, AnimationLocalStatusListenersMixin {
   Ticker? _ticker;
   int _clients = 0;
-  double _value = 0;
+  double _value = 0.7;
 
+  @override
   double get value => _value;
+
+  @override
+  AnimationStatus get status =>
+      _clients > 0 ? AnimationStatus.forward : AnimationStatus.dismissed;
+
+  @override
+  void didRegisterListener() {}
+
+  @override
+  void didUnregisterListener() {}
 
   void attach() {
     _clients++;
@@ -29,21 +43,23 @@ class _ShimmerClock extends ChangeNotifier {
       _ticker?.stop();
       _ticker?.dispose();
       _ticker = null;
-      _value = 0;
+      _value = 0.7;
     }
   }
 
   void _onTick(Duration elapsed) {
     final periodUs = YapMotion.shimmer.inMicroseconds;
-    _value = (elapsed.inMicroseconds % periodUs) / periodUs;
+    final phase = (elapsed.inMicroseconds % periodUs) / periodUs;
+    final wave = 0.5 - 0.5 * math.cos(phase * 2 * math.pi);
+    _value = 0.45 + 0.50 * wave;
     notifyListeners();
   }
 }
 
-final _ShimmerClock _shimmerClock = _ShimmerClock();
+final _PulseClock _pulseClock = _PulseClock();
 
-/// A placeholder block shown while content loads. A soft highlight moves across it. With reduced
-/// motion it is a still block of the surface tone.
+/// A placeholder block shown while content loads. Pulses gently via a composited opacity layer.
+/// With reduced motion it is a still block of the surface tone.
 class YapSkeleton extends StatefulWidget {
   const YapSkeleton({super.key, this.width, this.height = 14, this.radius});
 
@@ -61,13 +77,14 @@ class _YapSkeletonState extends State<YapSkeleton> {
   bool _attached = false;
 
   void _sync() {
-    final want = !YapMotion.reduced(context) && TickerMode.valuesOf(context).enabled;
+    final want =
+        !YapMotion.reduced(context) && TickerMode.valuesOf(context).enabled;
     if (want == _attached) return;
     _attached = want;
     if (want) {
-      _shimmerClock.attach();
+      _pulseClock.attach();
     } else {
-      _shimmerClock.detach();
+      _pulseClock.detach();
     }
   }
 
@@ -81,7 +98,7 @@ class _YapSkeletonState extends State<YapSkeleton> {
   void dispose() {
     if (_attached) {
       _attached = false;
-      _shimmerClock.detach();
+      _pulseClock.detach();
     }
     super.dispose();
   }
@@ -90,55 +107,26 @@ class _YapSkeletonState extends State<YapSkeleton> {
   Widget build(BuildContext context) {
     final c = context.yap;
     final still = YapMotion.reduced(context);
+    final radius = widget.radius ?? BorderRadius.circular(YapRadius.xs);
+    final Widget surface = radius == BorderRadius.zero
+        ? ColoredBox(color: c.surfaceRaised)
+        : DecoratedBox(
+            decoration: BoxDecoration(
+              color: c.surfaceRaised,
+              borderRadius: radius,
+            ),
+          );
+    final Widget sized = SizedBox(
+      width: widget.width,
+      height: widget.height,
+      child: surface,
+    );
     return RepaintBoundary(
-      child: SizedBox(
-        width: widget.width,
-        height: widget.height,
-        child: ClipRRect(
-          borderRadius: widget.radius ?? BorderRadius.circular(YapRadius.xs),
-          child: still
-              ? ColoredBox(color: c.surfaceRaised)
-              : CustomPaint(
-                  painter: _ShimmerPainter(
-                    clock: _shimmerClock,
-                    base: c.surfaceRaised,
-                    highlight: c.surface,
-                  ),
-                ),
-        ),
-      ),
+      child: still
+          ? sized
+          : FadeTransition(opacity: _pulseClock, child: sized),
     );
   }
-}
-
-class _ShimmerPainter extends CustomPainter {
-  _ShimmerPainter({
-    required this.clock,
-    required this.base,
-    required this.highlight,
-  }) : super(repaint: clock);
-
-  final _ShimmerClock clock;
-  final Color base;
-  final Color highlight;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    final rect = Offset.zero & size;
-    final x = clock.value * 3 - 1;
-    final gradient = LinearGradient(
-      begin: Alignment(x - 1, 0),
-      end: Alignment(x + 0.6, 0),
-      colors: [base, highlight, base],
-      stops: const [0, 0.5, 1],
-    );
-    canvas.drawRect(rect, Paint()..shader = gradient.createShader(rect));
-  }
-
-  @override
-  bool shouldRepaint(_ShimmerPainter old) =>
-      old.clock != clock || old.base != base || old.highlight != highlight;
 }
 
 /// A list-row placeholder: an avatar circle and two lines of text.

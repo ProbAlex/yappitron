@@ -21,16 +21,24 @@ enum ChatFilter { all, unread, groups, requests }
 bool isSenderBlocked(ChatMessage m, Set<String> blocked) =>
     !m.mine && m.sender.isNotEmpty && blocked.contains(m.sender);
 
-/// The newest message that is not hidden for a blocked sender, or null.
+/// The newest message that is not hidden for a blocked sender, or null. Includes optimistic
+/// pending messages so the chat list preview updates at 0ms when the user hits send.
 ChatMessage? lastVisibleMessage(
   Conversation c, {
   Set<String> blocked = const {},
 }) {
+  ChatMessage? confirmed;
   for (var i = c.messages.length - 1; i >= 0; i--) {
     final m = c.messages[i];
-    if (!isSenderBlocked(m, blocked)) return m;
+    if (!isSenderBlocked(m, blocked)) {
+      confirmed = m;
+      break;
+    }
   }
-  return null;
+  if (c.pendingMessages.isEmpty) return confirmed;
+  final pending = c.pendingMessages.last;
+  if (confirmed == null) return pending;
+  return !pending.time.isBefore(confirmed.time) ? pending : confirmed;
 }
 
 /// Whether [c] is a deleted chat: it has a delete marker and nothing visible newer than the marker.
@@ -42,6 +50,7 @@ bool isChatDeleted(
 }) {
   final upTo = pref.deletedUpTo;
   if (upTo <= 0) return false;
+  if (c.pendingMessages.isNotEmpty) return false;
   final last = lastVisibleMessage(c, blocked: blocked);
   return last == null || last.seq <= upTo;
 }
@@ -53,20 +62,24 @@ List<Conversation> orderChats(
   AppSettings settings, {
   Set<String> blocked = const {},
 }) {
-  DateTime activity(Conversation c) =>
-      lastVisibleMessage(c, blocked: blocked)?.time ??
-      DateTime.fromMillisecondsSinceEpoch(0);
   final list = chats.toList();
+  final activityMs = <String, int>{
+    for (final c in list)
+      c.id: lastVisibleMessage(c, blocked: blocked)?.time.millisecondsSinceEpoch ?? 0,
+  };
+  final pinnedAt = <String, int?>{
+    for (final c in list) c.id: settings.prefOf(c.id).pinnedAt,
+  };
   list.sort((a, b) {
-    final pa = settings.prefOf(a.id).pinnedAt;
-    final pb = settings.prefOf(b.id).pinnedAt;
+    final pa = pinnedAt[a.id];
+    final pb = pinnedAt[b.id];
     if (pa != null || pb != null) {
       if (pa == null) return 1;
       if (pb == null) return -1;
       final byPin = pb.compareTo(pa);
       if (byPin != 0) return byPin;
     }
-    final byActivity = activity(b).compareTo(activity(a));
+    final byActivity = activityMs[b.id]!.compareTo(activityMs[a.id]!);
     return byActivity != 0 ? byActivity : a.id.compareTo(b.id);
   });
   return list;
@@ -267,7 +280,7 @@ extension YapAppChatActions on YapApp {
       );
     });
     await _enforceDeleted();
-    await store.delete('msgs.$name.$id');
+    await _deleteMessagesFor(name, id, pages: c?.messagePages);
     await _saveConvs();
     _notifyStateChange(mlsChanged: false);
   }
@@ -291,6 +304,42 @@ extension YapAppChatActions on YapApp {
     for (final c in _convs.values.toList()) {
       final upTo = settings.prefOf(c.id).deletedUpTo;
       if (upTo <= 0) continue;
+      if (!c.messagesLoaded) {
+        final inflight = _loadingMessages[c.id];
+        if (inflight != null) {
+          await inflight;
+        }
+      }
+      if (!c.messagesLoaded) {
+        if (upTo >= c.lastSeq) {
+          final name = username;
+          final hadShards = c.messagePages.isNotEmpty || c.hasLegacyMessagesBlob;
+          final hadUnread = c.unread > 0;
+          final pagesToDelete = Set<int>.of(c.messagePages);
+          if (name != null) {
+            await _deleteMessagesFor(name, c.id, pages: pagesToDelete);
+          }
+          c.clearMessages();
+          c.messagePages.clear();
+          c.dirtyPages.clear();
+          c.hasLegacyMessagesBlob = false;
+          c.messagesLoaded = true;
+          _dirtyMsgConvs.remove(c.id);
+          final queued = _archiveQueue.any(
+            (q) => q.conv == c.id && q.message.seq <= upTo,
+          );
+          _archiveQueue.removeWhere((q) => q.conv == c.id && q.message.seq <= upTo);
+          final archiveTarget = upTo < c.archiveUntil ? upTo : c.archiveUntil;
+          final archiveBehind = c.archiveSeq < archiveTarget;
+          if (archiveBehind) c.archiveSeq = archiveTarget;
+          if (hadShards || hadUnread || queued || archiveBehind) {
+            changed = true;
+          }
+          continue;
+        } else {
+          await ensureMessagesLoaded(c.id);
+        }
+      }
       final gone = [
         for (final m in c.messages)
           if (m.seq <= upTo) m,
@@ -314,7 +363,13 @@ extension YapAppChatActions on YapApp {
       _archiveQueue.removeWhere((q) => q.conv == c.id && q.message.seq <= upTo);
       if (archiveBehind) c.archiveSeq = archiveTarget;
       if (c.messages.isEmpty) {
-        await store.delete('msgs.$username.${c.id}');
+        final name = username;
+        if (name != null) {
+          await _deleteMessagesFor(name, c.id, pages: c.messagePages);
+        }
+        c.messagePages.clear();
+        c.dirtyPages.clear();
+        c.hasLegacyMessagesBlob = false;
       } else {
         await _saveMessages(c);
       }

@@ -34,29 +34,17 @@ class GlowSendButton extends StatefulWidget {
   State<GlowSendButton> createState() => _GlowSendButtonState();
 }
 
-class _GlowSendButtonState extends State<GlowSendButton>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _press = AnimationController(
-    vsync: this,
-    value: 1,
-    lowerBound: 0.86,
-    upperBound: 1,
-  );
+class _GlowSendButtonState extends State<GlowSendButton> {
+  bool _pressed = false;
   bool _focusHighlight = false;
 
-  void _down(TapDownDetails _) => YapMotion.spring(context, _press, 0.86);
-
-  void _up() => YapMotion.spring(context, _press, 1);
+  void _setPressed(bool value) {
+    if (_pressed != value && mounted) setState(() => _pressed = value);
+  }
 
   void _tap() {
     Haptics.impact();
     widget.onPressed?.call();
-  }
-
-  @override
-  void dispose() {
-    _press.dispose();
-    super.dispose();
   }
 
   @override
@@ -70,38 +58,38 @@ class _GlowSendButtonState extends State<GlowSendButton>
         ? c.onBubbleMine
         : c.textMuted;
 
-    Widget button = AnimatedBuilder(
-      animation: _press,
-      builder: (context, child) =>
-          Transform.scale(scale: _press.value, child: child),
+    Widget button = AnimatedScale(
+      scale: enabled && _pressed ? 0.94 : 1,
+      duration: YapMotion.duration(context, YapMotion.fast),
+      curve: YapMotion.enter,
       child: GestureDetector(
         excludeFromSemantics: true,
         behavior: HitTestBehavior.opaque,
-        onTapDown: enabled ? _down : null,
-        onTapUp: enabled ? (_) => _up() : null,
-        onTapCancel: enabled ? _up : null,
+        onTapDown: enabled ? (_) => _setPressed(true) : null,
+        onTapUp: enabled ? (_) => _setPressed(false) : null,
+        onTapCancel: enabled ? () => _setPressed(false) : null,
         onTap: enabled ? _tap : null,
         child: Stack(
           clipBehavior: Clip.none,
           alignment: Alignment.center,
           children: [
-            // Static composited glow that fades in/out on active transitions only, avoiding an
+            // Static composited shadow that fades in/out on active transitions only, avoiding an
             // infinite 60 fps breathing loop while the user types.
             Positioned.fill(
               child: IgnorePointer(
                 child: AnimatedOpacity(
                   opacity: lit ? 1 : 0,
                   duration: YapMotion.duration(context, YapMotion.fast),
-                  curve: YapMotion.standard,
+                  curve: YapMotion.enter,
                   child: RepaintBoundary(
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         boxShadow: [
                           BoxShadow(
-                            color: c.glow.withValues(alpha: 0.28),
-                            blurRadius: 12,
-                            spreadRadius: 2,
+                            color: c.glow.withValues(alpha: 0.24),
+                            blurRadius: 10,
+                            offset: const Offset(0, 3),
                           ),
                         ],
                       ),

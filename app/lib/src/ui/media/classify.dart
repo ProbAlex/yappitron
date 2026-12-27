@@ -96,8 +96,11 @@ bool isTextCandidate(Attachment a) {
   return k == MediaKind.markdown || k == MediaKind.text;
 }
 
-/// Most text shown in a preview. Bigger files show their first part.
+/// Most text shown in a full reader preview. Bigger files show their first part.
 const kTextPreviewBytes = 200 * 1024;
+
+/// Maximum text decoded inline inside a scrolling chat card (~16 KB); full reader uses [kTextPreviewBytes].
+const kInlineDocumentPreviewBytes = 16 * 1024;
 
 /// What a text preview shows: the decoded text, whether the file was longer than the preview,
 /// and whether it is pretty-printed JSON.
@@ -121,10 +124,11 @@ TextPreview? textPreview(Uint8List bytes, {required String name, int limit = kTe
       end--;
     }
   }
-  if (bytes.sublist(0, end).contains(0)) return null;
+  final slice = Uint8List.sublistView(bytes, 0, end);
+  if (slice.contains(0)) return null;
   final String text;
   try {
-    text = utf8.decode(bytes.sublist(0, end), allowMalformed: false);
+    text = utf8.decode(slice, allowMalformed: false);
   } on FormatException {
     return null;
   }

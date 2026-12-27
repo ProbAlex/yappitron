@@ -1,17 +1,19 @@
-import 'dart:math' as math;
 // Markdown and text files: a preview in a card with a maximum height that scrolls inside it,
-// and a full-screen reader. Only the first part of a long file is shown. A file whose bytes
-// are not text is shown as a plain file instead.
+// and a full-screen reader. Inline chat cards decode at most ~16 KB (while the full-screen reader
+// decodes up to 200 KB), memoize parsed Markdown style/body across parent rebuilds, reserve a
+// consistent placeholder height while loading, and defer auto-load during fast ballistic scrolls.
 
+import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' show ExtensionSet;
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/links.dart';
-import '../../state/models.dart';
 import '../../state/mime.dart';
+import '../../state/models.dart';
 import '../strings/media.dart';
 import 'chrome.dart';
 import 'classify.dart';
@@ -42,37 +44,158 @@ class DocumentCard extends StatefulWidget {
 }
 
 class _DocumentCardState extends State<DocumentCard> {
-  Future<TextPreview?>? _future;
+  bool _initialized = false;
+  bool _loading = false;
+  bool _loaded = false;
+  bool _loadFailed = false;
+  bool _deferred = false;
+  int _loadGen = 0;
+
+  Uint8List? _rawBytes;
+  TextPreview? _inlinePreview;
+  ValueListenable<bool>? _scrollingNotifier;
 
   Attachment get a => widget.attachment;
+  bool get _autoLoads => a.size <= widget.host.autoLoad.filesMaxBytes;
 
   @override
-  void initState() {
-    super.initState();
-    if (a.size <= widget.host.autoLoad.filesMaxBytes) _future = _read();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initialized) {
+      _initialized = true;
+      _maybeStartAutoLoad();
+    }
   }
 
   @override
   void didUpdateWidget(DocumentCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.attachment.id != widget.attachment.id) {
-      _future = a.size <= widget.host.autoLoad.filesMaxBytes ? _read() : null;
+      _detachScrollListener();
+      _loadGen++;
+      _loading = false;
+      _loaded = false;
+      _loadFailed = false;
+      _deferred = false;
+      _rawBytes = null;
+      _inlinePreview = null;
+      _maybeStartAutoLoad();
     }
   }
 
-  Future<TextPreview?> _read() async {
-    final attachment = a;
-    final Uint8List bytes = await widget.host.load(attachment);
-    return textPreview(bytes, name: attachment.name);
+  @override
+  void dispose() {
+    _detachScrollListener();
+    super.dispose();
   }
 
-  void _load() => setState(() => _future = _read());
+  void _attachScrollListener() {
+    final notifier = Scrollable.maybeOf(context)?.position.isScrollingNotifier;
+    if (notifier == null || identical(notifier, _scrollingNotifier)) return;
+    _detachScrollListener();
+    _scrollingNotifier = notifier;
+    notifier.addListener(_onScrollChanged);
+  }
+
+  void _detachScrollListener() {
+    final notifier = _scrollingNotifier;
+    if (notifier != null) {
+      notifier.removeListener(_onScrollChanged);
+      _scrollingNotifier = null;
+    }
+  }
+
+  void _onScrollChanged() {
+    final notifier = _scrollingNotifier;
+    if (notifier != null && !notifier.value) {
+      _detachScrollListener();
+      if (mounted && _deferred && !_loaded && !_loading) {
+        _deferred = false;
+        _startLoad();
+      }
+    }
+  }
+
+  void _maybeStartAutoLoad() {
+    if (!_autoLoads) return;
+    final peeked = widget.host.peekBytes(a);
+    if (peeked != null) {
+      _applyBytes(peeked, notify: false);
+      return;
+    }
+    if (Scrollable.recommendDeferredLoadingForContext(context)) {
+      _deferred = true;
+      _attachScrollListener();
+      return;
+    }
+    _startLoad(notify: false);
+  }
+
+  void _applyBytes(Uint8List bytes, {bool notify = true}) {
+    final preview = textPreview(bytes, name: a.name, limit: kInlineDocumentPreviewBytes);
+    void assign() {
+      _rawBytes = bytes;
+      _inlinePreview = preview;
+      _loading = false;
+      _loaded = true;
+      _loadFailed = false;
+      _deferred = false;
+    }
+
+    if (notify) {
+      setState(assign);
+    } else {
+      assign();
+    }
+  }
+
+  void _startLoad({bool notify = true}) {
+    _detachScrollListener();
+    final gen = ++_loadGen;
+    final attachment = a;
+    if (notify) {
+      setState(() {
+        _loading = true;
+        _deferred = false;
+        _loadFailed = false;
+      });
+    } else {
+      _loading = true;
+      _deferred = false;
+      _loadFailed = false;
+    }
+    widget.host
+        .loadWithCancel(
+          attachment,
+          isStillNeeded: () => mounted && gen == _loadGen,
+        )
+        .then(
+          (bytes) {
+            if (!mounted || gen != _loadGen) return;
+            _applyBytes(bytes);
+          },
+          onError: (_) {
+            if (!mounted || gen != _loadGen) return;
+            setState(() {
+              _loading = false;
+              _loaded = true;
+              _loadFailed = true;
+            });
+          },
+        );
+  }
+
+  void _load() => _startLoad();
+
+  double _loadingHeight(BuildContext context) {
+    final max = previewHeight(MediaQuery.sizeOf(context).width);
+    return widget.markdown ? max : math.min(max, 120.0);
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final future = _future;
-    if (future == null) {
+    if (!_loaded && !_loading && !_deferred) {
       return _frame(
         context,
         child: Center(
@@ -87,33 +210,39 @@ class _DocumentCardState extends State<DocumentCard> {
         ),
       );
     }
-    return FutureBuilder<TextPreview?>(
-      future: future,
-      builder: (context, snap) {
-        if (snap.connectionState != ConnectionState.done) {
-          return _frame(
-            context,
-            child: const Center(
-              child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
-            ),
-          );
-        }
-        final preview = snap.data;
-        if (snap.hasError || preview == null) {
-          // Not text after all (or unreadable): show it as a file.
-          return FileCard(host: widget.host, attachment: a, width: widget.maxWidth);
-        }
-        return _frame(
-          context,
-          height: _paneHeight(context, preview),
-          child: _Scrolling(
-            child: DocumentBody(preview: preview, markdown: widget.markdown, confirmLinks: widget.host.confirmLinks),
-          ),
-          footer: preview.truncated ? MediaStrings.showingFirstPart : null,
-          onOpen: () => _openReader(context, preview),
-          scheme: scheme,
-        );
-      },
+    if (!_loaded) {
+      return _frame(
+        context,
+        height: _loadingHeight(context),
+        child: const Center(
+          child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
+        ),
+        scheme: scheme,
+      );
+    }
+    final preview = _inlinePreview;
+    if (_loadFailed || preview == null) {
+      // Not text after all (or unreadable): show it as a file.
+      return FileCard(host: widget.host, attachment: a, width: widget.maxWidth);
+    }
+    final rawLen = _rawBytes?.length ?? a.size;
+    final String? footer;
+    if (rawLen > kTextPreviewBytes) {
+      footer = MediaStrings.showingFirstPart;
+    } else if (preview.truncated) {
+      footer = 'Showing preview. Tap Open to read the full file.';
+    } else {
+      footer = null;
+    }
+    return _frame(
+      context,
+      height: _paneHeight(context, preview),
+      child: _Scrolling(
+        child: DocumentBody(preview: preview, markdown: widget.markdown, confirmLinks: widget.host.confirmLinks),
+      ),
+      footer: footer,
+      onOpen: () => _openReader(context, preview),
+      scheme: scheme,
     );
   }
 
@@ -179,7 +308,7 @@ class _DocumentCardState extends State<DocumentCard> {
                   SizedBox(
                     height: height,
                     // A full pane fades out at the bottom: the text goes on past the edge.
-                    child: height >= previewHeight(MediaQuery.sizeOf(context).width)
+                    child: _loaded && height >= previewHeight(MediaQuery.sizeOf(context).width)
                         ? _FadeBottom(color: s.surfaceContainerHigh, child: child)
                         : child,
                   )
@@ -209,7 +338,11 @@ class _DocumentCardState extends State<DocumentCard> {
     return math.min(max, lines * lineHeight + padding);
   }
 
-  void _openReader(BuildContext context, TextPreview preview) {
+  void _openReader(BuildContext context, TextPreview fallback) {
+    final raw = _rawBytes;
+    final full = (raw != null && fallback.truncated)
+        ? (textPreview(raw, name: a.name, limit: kTextPreviewBytes) ?? fallback)
+        : fallback;
     showDialog<void>(
       context: context,
       builder: (context) => Dialog.fullscreen(
@@ -235,8 +368,8 @@ class _DocumentCardState extends State<DocumentCard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _ReaderBody(preview: preview, markdown: widget.markdown, confirmLinks: widget.host.confirmLinks),
-                  if (preview.truncated)
+                  _ReaderBody(preview: full, markdown: widget.markdown, confirmLinks: widget.host.confirmLinks),
+                  if (full.truncated)
                     Padding(
                       padding: const EdgeInsets.only(top: 12),
                       child: Text(MediaStrings.showingFirstPart, style: Theme.of(context).textTheme.labelSmall),
@@ -340,35 +473,63 @@ class _PlainText extends StatelessWidget {
   }
 }
 
-class _MarkdownText extends StatelessWidget {
+/// Memoizes the [MarkdownStyleSheet] and [MarkdownBody] so unrelated parent rebuilds
+/// (typing ticks, timestamps, incoming messages) never re-parse Markdown.
+class _MarkdownText extends StatefulWidget {
   const _MarkdownText({required this.text, this.confirmLinks = true});
   final String text;
   final bool confirmLinks;
 
   @override
+  State<_MarkdownText> createState() => _MarkdownTextState();
+}
+
+class _MarkdownTextState extends State<_MarkdownText> {
+  ColorScheme? _lastScheme;
+  TextStyle? _lastBaseStyle;
+  MarkdownStyleSheet? _cachedSheet;
+  Widget? _cachedBody;
+
+  @override
+  void didUpdateWidget(_MarkdownText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text || oldWidget.confirmLinks != widget.confirmLinks) {
+      _cachedBody = null;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return Padding(
+    final scheme = Theme.of(context).colorScheme;
+    final baseStyle = DefaultTextStyle.of(context).style;
+    if (_cachedSheet == null || scheme != _lastScheme || baseStyle != _lastBaseStyle) {
+      _lastScheme = scheme;
+      _lastBaseStyle = baseStyle;
+      _cachedSheet = _buildSheet(scheme, baseStyle);
+      _cachedBody = null;
+    }
+    _cachedBody ??= Padding(
       padding: const EdgeInsets.all(12),
       child: MarkdownBody(
-        data: text,
+        data: widget.text,
         selectable: false,
         extensionSet: ExtensionSet.gitHubWeb,
-        styleSheet: _sheet(context),
+        styleSheet: _cachedSheet,
         onTapLink: (_, href, _) {
           final url = href == null ? null : validWebLink(href);
-          if (url != null) openLink(context, url, confirm: confirmLinks);
+          if (url != null) openLink(context, url, confirm: widget.confirmLinks);
         },
-        imageBuilder: (uri, title, alt) => _PictureNotLoaded(uri: uri, confirmLinks: confirmLinks),
+        imageBuilder: (uri, title, alt) => _PictureNotLoaded(uri: uri, confirmLinks: widget.confirmLinks),
       ),
     );
+    return _cachedBody!;
   }
 }
 
 /// Markdown styling from the app's colours. Built from [DefaultTextStyle] rather than the theme
 /// object, so it works with the design library the rest of the app uses.
-MarkdownStyleSheet _sheet(BuildContext context) {
-  final scheme = Theme.of(context).colorScheme;
-  final base = DefaultTextStyle.of(context).style.copyWith(fontSize: 15, height: 1.45, color: scheme.onSurface);
+MarkdownStyleSheet _buildSheet(ColorScheme scheme, TextStyle defaultStyle) {
+  final base = defaultStyle.copyWith(fontSize: 15, height: 1.45, color: scheme.onSurface);
   TextStyle heading(double size) => base.copyWith(fontSize: size, fontWeight: FontWeight.w700, height: 1.25);
   final code = TextStyle(fontFamily: 'YapMono', fontSize: 13, color: scheme.onSurface);
   return MarkdownStyleSheet(

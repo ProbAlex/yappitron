@@ -1,6 +1,7 @@
 // Choosing, sending and saving files, and the glue that shows each attachment of a message with
 // the widget for its kind (see ui/media/).
 
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -14,6 +15,7 @@ import '../state/app_state.dart';
 import '../state/image_size.dart';
 import '../state/mime.dart';
 import '../state/models.dart';
+import '../state/photo_plan.dart';
 import 'media/chrome.dart';
 import 'media/classify.dart';
 import 'media/document_card.dart';
@@ -36,7 +38,68 @@ enum AttachKind { photo, camera, file }
 
 /// What the browser's photo dialog accepts. HEIC and HEIF are listed by name, so iPhone Safari
 /// offers the photo library with them. (The conversion to JPEG happens at send time.)
-const photoAccept = 'image/*,image/heic,image/heif,.heic,.heif,video/*';
+const photoAccept = 'image/*,image/gif,.gif,image/heic,image/heif,.heic,.heif,video/*';
+
+/// Whether [bytes] represent an animated image (GIF, animated WebP, or APNG) whose frames must
+/// not be collapsed by single-frame resize decoding.
+bool isAnimatedImageBytes(Uint8List bytes) {
+  final format = sniffPhotoFormat(bytes);
+  return format == PhotoFormat.gif || photoIsAnimated(bytes, format);
+}
+
+final _htmlImgSrcPattern = RegExp(
+  r'''<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')''',
+  caseSensitive: false,
+  dotAll: true,
+);
+
+final _dataUriImagePattern = RegExp(
+  r'^data:image/(gif|png|jpeg|webp);base64,([A-Za-z0-9+/=\s]+)$',
+  caseSensitive: false,
+);
+
+/// Extracts strictly inline `data:image/(gif|png|jpeg|webp);base64,...` images from clipboard HTML.
+/// Remote URLs (`http://`, `https://`), SVGs, invalid base64, and 0-byte payloads are ignored.
+List<({String mime, Uint8List bytes})> extractDataUriImagesFromHtml(String html) {
+  if (html.isEmpty) return const [];
+  final lower = html.toLowerCase();
+  if (!lower.contains('data:image/')) return const [];
+
+  final results = <({String mime, Uint8List bytes})>[];
+  for (final match in _htmlImgSrcPattern.allMatches(html)) {
+    final rawSrc = (match.group(1) ?? match.group(2) ?? '').trim();
+    if (rawSrc.isEmpty) continue;
+    final uriMatch = _dataUriImagePattern.firstMatch(rawSrc);
+    if (uriMatch == null) continue;
+
+    final subtype = uriMatch.group(1)!.toLowerCase();
+    final b64 = uriMatch.group(2)!.replaceAll(RegExp(r'\s+'), '');
+    if (b64.isEmpty) continue;
+
+    if (results.length >= maxAttachmentsPerMessage) {
+      throw ApiException(0, ChatStrings.tooManyAttachments);
+    }
+
+    // Reject oversized payloads before allocating decoded bytes.
+    final estimatedBytes = (b64.length * 3) ~/ 4;
+    if (estimatedBytes > maxAttachmentBytes + 3) {
+      throw ApiException(0, ChatStrings.fileTooLarge);
+    }
+
+    final Uint8List bytes;
+    try {
+      bytes = base64Decode(b64);
+    } on FormatException {
+      continue;
+    }
+    if (bytes.isEmpty) continue;
+    if (bytes.length > maxAttachmentBytes) {
+      throw ApiException(0, ChatStrings.fileTooLarge);
+    }
+    results.add((mime: 'image/$subtype', bytes: bytes));
+  }
+  return results;
+}
 
 /// Let the person choose files. Returns an empty list if they cancel.
 ///
@@ -122,6 +185,7 @@ class AttachmentChip extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final picture = file.mime.startsWith('image/') && file.mime != 'image/svg+xml';
+    final animated = picture && isAnimatedImageBytes(file.bytes);
     final badge = FileKindBadge(name: file.name, mime: file.mime, size: _thumb);
     final thumb = picture
         ? ClipRRect(
@@ -131,7 +195,7 @@ class AttachmentChip extends StatelessWidget {
               width: _thumb,
               height: _thumb,
               fit: BoxFit.cover,
-              cacheWidth: (_thumb * dpr).round(),
+              cacheWidth: animated ? null : (_thumb * dpr).round(),
               errorBuilder: (_, _, _) => badge,
             ),
           )

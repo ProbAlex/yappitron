@@ -178,6 +178,15 @@ const maxMessageChars = 4000;
 /// docs/CORE_API.md).
 const editWindow = Duration(seconds: 900);
 
+/// Delivery state of a locally-created message (only used in memory for optimistic sends).
+enum MessageSendStatus { sending, sent, failed }
+
+/// Number of sequence numbers per local encrypted message shard (`msgs.$user.$convId.p$page`).
+const messagePageSize = 200;
+
+/// Shard page index for a message sequence number.
+int messagePageOfSeq(int seq) => seq <= 0 ? 0 : (seq - 1) ~/ messagePageSize;
+
 class ChatMessage {
   ChatMessage({
     required this.seq,
@@ -195,7 +204,23 @@ class ChatMessage {
     this.retracted = false,
     this.pinned = false,
     Map<String, String>? reactions,
+    this.localId,
+    this.sendStatus = MessageSendStatus.sent,
+    this.sendError,
+    this.cancelRequested = false,
   }) : reactions = reactions ?? <String, String>{};
+
+  /// Client-assigned correlation id linking an optimistic pending bubble to its confirmed message.
+  String? localId;
+
+  /// Delivery state for optimistic sends (`sent` for all confirmed or incoming messages).
+  MessageSendStatus sendStatus;
+
+  /// Human-readable error message when [sendStatus] is [MessageSendStatus.failed].
+  String? sendError;
+
+  /// Set when the user cancels/undoes a message while it is still sending.
+  bool cancelRequested;
 
   /// Sequence number of the message this one replies to (`rp` in the payload), if any. Only the
   /// number is kept: the app finds the quoted text in its own copy of the chat.
@@ -460,12 +485,17 @@ class Conversation {
     this.recvSeq = 0,
     this.sentDelivered = 0,
     this.sentRead = 0,
+    this.pendingCommitHash,
+    Set<int>? decryptFailedSeqs,
+    Set<int>? messagePages,
     Set<int>? sentSeqs,
     Set<int>? controlSeqs,
     Map<int, TargetControls>? targetControls,
     List<ChatMessage>? messages,
     Set<int>? playedVoice,
   })  : sentSeqs = sentSeqs ?? {},
+        decryptFailedSeqs = decryptFailedSeqs ?? {},
+        messagePages = messagePages ?? {},
         playedVoice = playedVoice ?? {},
         controlSeqs = controlSeqs ?? {},
         targetControls = targetControls ?? {},
@@ -545,8 +575,54 @@ class Conversation {
   /// Local to this device's conversation record; never synced.
   final Set<int> playedVoice;
 
+  /// Digest of an unconfirmed staged MLS commit (if any) so `_fetchMissing` can confirm it if the
+  /// server accepted it before a timeout or crash.
+  String? pendingCommitHash;
+
+  /// Sequence numbers that failed MLS decryption and should be healed from the history archive
+  /// (capped at the latest 30 entries).
+  final Set<int> decryptFailedSeqs;
+
+  /// Persisted shard page indices (`msgs.$user.$id.p$page`). Empty means legacy single-blob or no messages.
+  final Set<int> messagePages;
+
+  /// In-memory set of shard page indices modified since the last local persistence.
+  final Set<int> dirtyPages = {};
+
+  /// In-memory flag indicating a legacy single-blob `msgs.$user.$id` was read and can be deleted
+  /// once sharded pages are persisted.
+  bool hasLegacyMessagesBlob = false;
+
+  /// Optimistically inserted outgoing messages not yet confirmed by the server (in-memory only).
+  final List<ChatMessage> pendingMessages = [];
+
   final List<ChatMessage> messages;
   final Set<int> _seqs = {};
+  final Map<int, ChatMessage> _bySeq = {};
+  int _latestOwnSeq = 0;
+  DateTime? _earliestExpiry;
+
+  /// Highest sequence number of an ordinary message authored by this account (0 if none).
+  int get latestOwnSeq => _latestOwnSeq;
+
+  /// Earliest expiration timestamp among all timed messages currently held in this chat (or null).
+  DateTime? get earliestExpiry => _earliestExpiry;
+
+  static const _maxDecryptFailedSeqs = 30;
+
+  void recordDecryptFailure(int seq) {
+    decryptFailedSeqs.add(seq);
+    if (decryptFailedSeqs.length > _maxDecryptFailedSeqs) {
+      final sorted = decryptFailedSeqs.toList()..sort();
+      decryptFailedSeqs
+        ..clear()
+        ..addAll(sorted.sublist(sorted.length - _maxDecryptFailedSeqs));
+    }
+  }
+
+  void clearDecryptFailure(int seq) {
+    decryptFailedSeqs.remove(seq);
+  }
 
   /// Sequence numbers of control messages seen in this chat. Control messages are not stored in
   /// [messages], so this keeps their numbers known and lets controls that target one be rejected
@@ -607,11 +683,43 @@ class Conversation {
     revision++;
   }
 
+  void _updateIndexesOnInsert(ChatMessage m) {
+    if (m.mine && m.ctl == null && m.seq > _latestOwnSeq) {
+      _latestOwnSeq = m.seq;
+    }
+    final exp = m.expiresAt;
+    if (exp != null && (_earliestExpiry == null || exp.isBefore(_earliestExpiry!))) {
+      _earliestExpiry = exp;
+    }
+  }
+
+  void _recomputeDerivedIndexes() {
+    var own = 0;
+    DateTime? earliest;
+    for (final m in messages) {
+      if (m.mine && m.ctl == null && m.seq > own) {
+        own = m.seq;
+      }
+      final exp = m.expiresAt;
+      if (exp != null && (earliest == null || exp.isBefore(earliest))) {
+        earliest = exp;
+      }
+    }
+    _latestOwnSeq = own;
+    _earliestExpiry = earliest;
+  }
+
   /// Take one message out of this device for good. Its controls go with it.
   void hideSeq(int seq) {
     hiddenSeqs.add(seq);
     _seqs.add(seq);
-    messages.removeWhere((m) => m.seq == seq);
+    decryptFailedSeqs.remove(seq);
+    final removed = _bySeq.remove(seq);
+    if (removed != null) {
+      messages.removeWhere((m) => m.seq == seq);
+      dirtyPages.add(messagePageOfSeq(seq));
+      _recomputeDerivedIndexes();
+    }
     targetControls.remove(seq);
     revision++;
   }
@@ -626,17 +734,55 @@ class Conversation {
       final at = messages.indexWhere((x) => x.seq > m.seq);
       messages.insert(at < 0 ? messages.length : at, m);
     }
+    _bySeq[m.seq] = m;
     _project(m);
+    _updateIndexesOnInsert(m);
+    dirtyPages.add(messagePageOfSeq(m.seq));
     revision++;
   }
 
-  /// The message with this sequence number, if it is held here.
-  ChatMessage? messageAt(int seq) {
-    for (final m in messages) {
-      if (m.seq == seq) return m;
+  /// Replace an existing message with the same [ChatMessage.seq] (e.g. when healing a decrypt
+  /// placeholder from the history archive), or insert it if not yet present.
+  void replaceMessage(ChatMessage m) {
+    final existing = _bySeq[m.seq];
+    if (existing == null) {
+      _seqs.remove(m.seq);
+      addMessage(m);
+      return;
     }
-    return null;
+    final idx = messages.indexWhere((x) => x.seq == m.seq);
+    if (idx >= 0) {
+      messages[idx] = m;
+    } else {
+      final at = messages.indexWhere((x) => x.seq > m.seq);
+      messages.insert(at < 0 ? messages.length : at, m);
+    }
+    _seqs.add(m.seq);
+    _bySeq[m.seq] = m;
+    _project(m);
+    _recomputeDerivedIndexes();
+    dirtyPages.add(messagePageOfSeq(m.seq));
+    revision++;
   }
+
+  /// Remove all messages matching [test], updating O(1) lookup and derived indices.
+  void removeMessagesWhere(bool Function(ChatMessage) test) {
+    var removedAny = false;
+    messages.removeWhere((m) {
+      if (!test(m)) return false;
+      _bySeq.remove(m.seq);
+      dirtyPages.add(messagePageOfSeq(m.seq));
+      removedAny = true;
+      return true;
+    });
+    if (removedAny) {
+      _recomputeDerivedIndexes();
+      revision++;
+    }
+  }
+
+  /// The message with this sequence number, if it is held here. O(1).
+  ChatMessage? messageAt(int seq) => _bySeq[seq];
 
   /// Pinned messages still here: not retracted, not expired, newest first.
   List<ChatMessage> get pinnedMessages {
@@ -656,7 +802,10 @@ class Conversation {
   void recordRetract(int seq, String by) {
     _controlsFor(seq).retractedBy.add(by);
     final m = messageAt(seq);
-    if (m != null) _project(m);
+    if (m != null) {
+      _project(m);
+      dirtyPages.add(messagePageOfSeq(seq));
+    }
     revision++;
   }
 
@@ -664,7 +813,10 @@ class Conversation {
   void recordEdit(int seq, {required int controlSeq, required String by, required DateTime at, required String text}) {
     _controlsFor(seq).edits[controlSeq] = EditControl(seq: controlSeq, sender: by, at: at, text: text);
     final m = messageAt(seq);
-    if (m != null) _project(m);
+    if (m != null) {
+      _project(m);
+      dirtyPages.add(messagePageOfSeq(seq));
+    }
     revision++;
   }
 
@@ -677,7 +829,10 @@ class Conversation {
       tc.reacts[by] = ReactControl(seq: controlSeq, emoji: emoji);
     }
     final m = messageAt(seq);
-    if (m != null) _project(m);
+    if (m != null) {
+      _project(m);
+      dirtyPages.add(messagePageOfSeq(seq));
+    }
     revision++;
   }
 
@@ -690,7 +845,10 @@ class Conversation {
       tc.pinned = on;
     }
     final m = messageAt(seq);
-    if (m != null) _project(m);
+    if (m != null) {
+      _project(m);
+      dirtyPages.add(messagePageOfSeq(seq));
+    }
     revision++;
   }
 
@@ -743,7 +901,14 @@ class Conversation {
   /// Forget the messages held on this device. Their sequence numbers stay known, so the history
   /// archive cannot bring them back in this session. Local only: other devices keep theirs.
   void clearMessages() {
+    dirtyPages.addAll(messagePages);
+    for (final m in messages) {
+      dirtyPages.add(messagePageOfSeq(m.seq));
+    }
     messages.clear();
+    _bySeq.clear();
+    _latestOwnSeq = 0;
+    _earliestExpiry = null;
     unread = 0;
     revision++;
   }
@@ -751,9 +916,8 @@ class Conversation {
   /// Remove the messages up to [seq] (a deleted chat's history). Their sequence numbers are kept
   /// known, so they cannot come back from the log or the archive.
   void dropMessagesUpTo(int seq) {
-    messages.removeWhere((m) => m.seq <= seq);
+    removeMessagesWhere((m) => m.seq <= seq);
     if (messages.isEmpty) unread = 0;
-    revision++;
   }
 
   Map<String, dynamic> metaJson() => {
@@ -774,6 +938,9 @@ class Conversation {
         if (recvSeq != 0) 'recv': recvSeq,
         if (sentDelivered != 0) 'sentD': sentDelivered,
         if (sentRead != 0) 'sentR': sentRead,
+        if (pendingCommitHash != null) 'pch': pendingCommitHash,
+        if (decryptFailedSeqs.isNotEmpty) 'dfs': (decryptFailedSeqs.toList()..sort()),
+        if (messagePages.isNotEmpty) 'mp': (messagePages.toList()..sort()),
         'unread': unread,
         'stale': stale,
         'archiveUntil': archiveUntil,
@@ -806,6 +973,15 @@ class Conversation {
         recvSeq: (j['recv'] as int?) ?? 0,
         sentDelivered: (j['sentD'] as int?) ?? 0,
         sentRead: (j['sentR'] as int?) ?? 0,
+        pendingCommitHash: j['pch'] is String ? j['pch'] as String : null,
+        decryptFailedSeqs: {
+          for (final s in (j['dfs'] as List?) ?? const [])
+            if (s is int) s,
+        },
+        messagePages: {
+          for (final p in (j['mp'] as List?) ?? const [])
+            if (p is int && p >= 0) p,
+        },
         sentSeqs: {...((j['sent'] as List?) ?? const []).cast<int>()},
         playedVoice: {for (final s in (j['played'] as List?) ?? const []) if (s is int) s},
         targetControls: {

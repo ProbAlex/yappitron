@@ -11,7 +11,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -119,33 +119,74 @@ class YapReactionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.yap;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: YapSpace.sm, vertical: YapSpace.xs),
       child: Wrap(
         alignment: WrapAlignment.spaceEvenly,
         children: [
           for (final e in emojis)
-            Semantics(
-              button: true,
+            _ReactionButton(
+              emoji: e,
               selected: e == selected,
-              label: MenuStrings.reactWith(e),
-              onTap: () => onPick(e),
-              excludeSemantics: true,
-              child: InkResponse(
-                onTap: () => onPick(e),
-                radius: 24,
-                customBorder: const CircleBorder(),
-                child: Container(
-                  width: 44,
-                  height: 44,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(shape: BoxShape.circle, color: e == selected ? c.accentSoft : null),
-                  child: Text(e, style: const TextStyle(fontSize: 22)),
-                ),
-              ),
+              onPick: onPick,
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _ReactionButton extends StatefulWidget {
+  const _ReactionButton({
+    required this.emoji,
+    required this.selected,
+    required this.onPick,
+  });
+
+  final String emoji;
+  final bool selected;
+  final ValueChanged<String> onPick;
+
+  @override
+  State<_ReactionButton> createState() => _ReactionButtonState();
+}
+
+class _ReactionButtonState extends State<_ReactionButton> {
+  bool _pressed = false;
+
+  void _setPressed(bool value) {
+    if (_pressed != value && mounted) setState(() => _pressed = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.yap;
+    return Semantics(
+      button: true,
+      selected: widget.selected,
+      label: MenuStrings.reactWith(widget.emoji),
+      onTap: () => widget.onPick(widget.emoji),
+      excludeSemantics: true,
+      child: InkResponse(
+        onTap: () => widget.onPick(widget.emoji),
+        onHighlightChanged: _setPressed,
+        radius: 22,
+        customBorder: const CircleBorder(),
+        child: AnimatedScale(
+          scale: _pressed ? 0.92 : 1.0,
+          duration: YapMotion.duration(context, YapMotion.fast),
+          curve: YapMotion.enter,
+          child: Container(
+            width: 44,
+            height: 44,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: widget.selected ? c.accentSoft : null,
+            ),
+            child: Text(widget.emoji, style: const TextStyle(fontSize: 22)),
+          ),
+        ),
       ),
     );
   }
@@ -164,6 +205,7 @@ Future<void> showYapActionMenu(
   Rect? anchor,
   Offset? position,
   Widget? lifted,
+  bool transparentLift = false,
 }) {
   assert(anchor != null || position != null, 'Give an anchor or a position.');
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
@@ -190,6 +232,7 @@ Future<void> showYapActionMenu(
       anchor: anchor,
       position: position,
       lifted: lifted,
+      transparentLift: transparentLift,
       reduced: reduced,
       onClosed: onClosed,
     ),
@@ -199,6 +242,22 @@ Future<void> showYapActionMenu(
     if (before != null && before.context != null) before.requestFocus();
     chosen?.call();
   });
+}
+
+/// Shared lazy listener for [SemanticsBinding.semanticsEnabled] so mounting dozens of
+/// [YapMenuTarget] rows during fast scroll never churns the global binding listener list.
+class _SharedSemanticsFlag extends ValueNotifier<bool> {
+  _SharedSemanticsFlag._() : super(SemanticsBinding.instance.semanticsEnabled) {
+    SemanticsBinding.instance.addSemanticsEnabledListener(_sync);
+  }
+
+  static _SharedSemanticsFlag? _instance;
+  static _SharedSemanticsFlag get instance => _instance ??= _SharedSemanticsFlag._();
+
+  void _sync() {
+    final enabled = SemanticsBinding.instance.semanticsEnabled;
+    if (value != enabled) value = enabled;
+  }
 }
 
 /// Wraps a [child] so that a long-press (phones), a right-click (desktop) or the Menu key or
@@ -212,6 +271,7 @@ class YapMenuTarget extends StatefulWidget {
     this.entries,
     this.entriesBuilder,
     this.lifted,
+    this.transparentLift = false,
     this.showMoreButton = false,
     this.moreLabel,
   }) : assert(
@@ -230,6 +290,9 @@ class YapMenuTarget extends StatefulWidget {
 
   /// What is shown lifted over the backdrop. Defaults to [child].
   final Widget? lifted;
+
+  /// Whether the lifted target renders without an opaque card backdrop (for chat bubbles).
+  final bool transparentLift;
 
   /// A "..." button beside the child (desktop). Its tooltip is [moreLabel].
   final bool showMoreButton;
@@ -253,7 +316,7 @@ class _YapMenuTargetState extends State<YapMenuTarget> {
   @override
   void initState() {
     super.initState();
-    SemanticsBinding.instance.addSemanticsEnabledListener(_onSemanticsChanged);
+    _SharedSemanticsFlag.instance.addListener(_onSemanticsChanged);
   }
 
   @override
@@ -303,7 +366,7 @@ class _YapMenuTargetState extends State<YapMenuTarget> {
 
   @override
   void dispose() {
-    SemanticsBinding.instance.removeSemanticsEnabledListener(_onSemanticsChanged);
+    _SharedSemanticsFlag.instance.removeListener(_onSemanticsChanged);
     _moreVisible.dispose();
     // A target that goes away while the pointer is on it gets no exit event: give the browser its menu back.
     _releaseBrowserMenu();
@@ -333,6 +396,7 @@ class _YapMenuTargetState extends State<YapMenuTarget> {
       anchor: position == null ? rect : null,
       position: position,
       lifted: lift ? (widget.lifted ?? widget.child) : null,
+      transparentLift: widget.transparentLift,
     );
   }
 
@@ -426,6 +490,14 @@ class _YapMenuTargetState extends State<YapMenuTarget> {
       );
     }
 
+    final isPureTouchNative =
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+    if (isPureTouchNative && !widget.showMoreButton) {
+      return body;
+    }
+
     return MouseRegion(
       onEnter: (_) {
         _hovered = true;
@@ -474,12 +546,14 @@ class _MenuHost extends StatefulWidget {
     this.anchor,
     this.position,
     this.lifted,
+    this.transparentLift = false,
   });
 
   final List<YapMenuEntry> entries;
   final Rect? anchor;
   final Offset? position;
   final Widget? lifted;
+  final bool transparentLift;
   final bool reduced;
   final ValueChanged<VoidCallback?> onClosed;
 
@@ -547,6 +621,7 @@ class _MenuHostState extends State<_MenuHost> with SingleTickerProviderStateMixi
         anchor: widget.anchor,
         position: widget.position,
         lifted: widget.lifted,
+        transparentLift: widget.transparentLift,
         animation: _animation,
         reduced: widget.reduced,
         onDismiss: () => _close(),
@@ -566,12 +641,14 @@ class _MenuOverlay extends StatelessWidget {
     this.anchor,
     this.position,
     this.lifted,
+    this.transparentLift = false,
   });
 
   final List<YapMenuEntry> entries;
   final Rect? anchor;
   final Offset? position;
   final Widget? lifted;
+  final bool transparentLift;
   final Animation<double> animation;
   final bool reduced;
   final VoidCallback onDismiss;
@@ -634,22 +711,31 @@ class _MenuOverlay extends StatelessWidget {
                         return Transform.scale(scale: 1 + 0.03 * t, child: child);
                       },
                       // The lifted copy is for looking at; the backdrop beneath takes the taps that close the menu.
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(YapRadius.md),
-                          boxShadow: YapElevation.layered(c.brightness),
-                        ),
-                        child: IgnorePointer(
-                          child: ExcludeSemantics(
-                            child: Material(
-                              color: c.surface,
-                              borderRadius: BorderRadius.circular(YapRadius.md),
-                              clipBehavior: Clip.antiAlias,
-                              child: SizedBox.expand(child: lifted),
+                      child: transparentLift
+                          ? IgnorePointer(
+                              child: ExcludeSemantics(
+                                child: Material(
+                                  type: MaterialType.transparency,
+                                  child: SizedBox.expand(child: lifted),
+                                ),
+                              ),
+                            )
+                          : DecoratedBox(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(YapRadius.md),
+                                boxShadow: YapElevation.layered(c.brightness),
+                              ),
+                              child: IgnorePointer(
+                                child: ExcludeSemantics(
+                                  child: Material(
+                                    color: c.surface,
+                                    borderRadius: BorderRadius.circular(YapRadius.md),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: SizedBox.expand(child: lifted),
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                      ),
                     ),
                   ),
                 ),
@@ -1009,11 +1095,9 @@ class _MenuPanelState extends State<_MenuPanel> {
                 boxShadow: YapElevation.layered(c.brightness),
               ),
               child: Material(
-                color: c.surfaceRaised,
+                color: c.brightness == Brightness.dark ? c.surfaceRaised : c.surface,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(YapRadius.lg),
-                  // A hairline: width 0 is one device pixel.
-                  side: BorderSide(color: c.border, width: 0),
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: SingleChildScrollView(

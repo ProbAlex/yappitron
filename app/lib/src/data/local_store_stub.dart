@@ -15,6 +15,8 @@ class PlatformStore implements LocalStore {
   @override
   Future<void> putBytes(String key, Uint8List value) => throw UnsupportedError('No local store');
   @override
+  Future<void> putBytesBatch(Map<String, Uint8List> entries) => throw UnsupportedError('No local store');
+  @override
   Future<void> delete(String key) => throw UnsupportedError('No local store');
   @override
   Future<Uint8List> secretKey(String name) => throw UnsupportedError('No local store');

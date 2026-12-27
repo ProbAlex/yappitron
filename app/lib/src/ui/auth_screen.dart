@@ -347,18 +347,22 @@ class _AuthViewState extends State<AuthView> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final showBanner = widget.error != null && widget.errorField == null;
+    final showDemo = AuthGhostDemo.shouldShow(context);
     return AuthFrame(
       child: AutofillGroup(
+        key: ValueKey(widget.step),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const YapWordmark(tagline: AuthStrings.tagline),
-            const SizedBox(height: YapSpace.xl),
-            const AuthGhostDemo(),
-            const SizedBox(height: YapSpace.xl),
+            if (showDemo) ...[
+              const SizedBox(height: YapSpace.md),
+              const AuthGhostDemo(),
+            ],
+            const SizedBox(height: YapSpace.lg),
             if (widget.appNotice != null) ...[
               NoticeBanner(message: widget.appNotice!),
-              const SizedBox(height: YapSpace.lg),
+              const SizedBox(height: YapSpace.md),
             ],
             ..._form(theme),
             if (widget.notice != null) ...[
@@ -378,7 +382,7 @@ class _AuthViewState extends State<AuthView> {
               const SizedBox(height: YapSpace.md),
               InlineError(message: widget.error!),
             ],
-            const SizedBox(height: YapSpace.xl),
+            const SizedBox(height: YapSpace.md),
             _ServerRow(
               serverUrl: widget.serverUrl,
               onPressed: widget.onChangeServer,
@@ -412,13 +416,23 @@ class _AuthViewState extends State<AuthView> {
           ),
           if (widget.showTerms) _termsRow(theme),
           _primary(AuthStrings.logIn, widget.onLogin, enabled: _termsGateMet),
-          _link(
-            AuthStrings.forgotPassword,
-            () => widget.onStep(AuthStep.resetEmail),
-          ),
-          _link(
-            AuthStrings.createAccount,
-            () => widget.onStep(AuthStep.signupEmail),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: YapSpace.md,
+            children: [
+              TextButton(
+                onPressed: widget.busy
+                    ? null
+                    : () => widget.onStep(AuthStep.resetEmail),
+                child: const Text(AuthStrings.forgotPassword),
+              ),
+              TextButton(
+                onPressed: widget.busy
+                    ? null
+                    : () => widget.onStep(AuthStep.signupEmail),
+                child: const Text(AuthStrings.createAccount),
+              ),
+            ],
           ),
         ];
       case AuthStep.signupEmail:
@@ -563,7 +577,7 @@ class _AuthViewState extends State<AuthView> {
       fontWeight: FontWeight.w600,
     );
     return Padding(
-      padding: const EdgeInsets.only(bottom: YapSpace.md),
+      padding: const EdgeInsets.only(bottom: YapSpace.sm),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -684,41 +698,100 @@ class _AuthViewState extends State<AuthView> {
     Iterable<String>? hints,
     bool lengthHint = false,
   }) {
+    final colors = context.yap;
+    final theme = Theme.of(context);
+    final wide = ScreenClass.of(context) != ScreenClass.compact;
     final errorHere = widget.errorField == id ? widget.error : null;
-    final field = TextField(
-      controller: c,
-      autofocus: autofocus,
-      obscureText: obscure && !_showPassword,
-      keyboardType: type,
-      autofillHints: hints,
-      onSubmitted: onSubmitted,
-      autocorrect: false,
-      enableSuggestions: false,
-      textInputAction: onSubmitted == null
-          ? TextInputAction.next
-          : TextInputAction.done,
-      decoration: InputDecoration(
-        labelText: label,
-        helperText: helper,
-        helperMaxLines: 4,
-        errorText: errorHere,
-        suffixIcon: obscure
-            ? IconButton(
-                tooltip: _showPassword
-                    ? AuthStrings.hidePassword
-                    : AuthStrings.showPassword,
-                icon: Icon(
-                  _showPassword
-                      ? Icons.visibility_off_outlined
-                      : Icons.visibility_outlined,
-                ),
-                onPressed: () => setState(() => _showPassword = !_showPassword),
-              )
-            : null,
-      ),
+    final field = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(
+            left: YapSpace.xs,
+            bottom: YapSpace.xs,
+          ),
+          child: ExcludeSemantics(
+            child: Text(
+              label,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: colors.text,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ),
+        TextField(
+          key: ValueKey((widget.step, id)),
+          controller: c,
+          autofocus: autofocus,
+          obscureText: obscure && !_showPassword,
+          keyboardType: type,
+          autofillHints: hints,
+          onSubmitted: onSubmitted,
+          autocorrect: false,
+          enableSuggestions: false,
+          textInputAction: onSubmitted == null
+              ? TextInputAction.next
+              : TextInputAction.done,
+          decoration: InputDecoration(
+            label: SizedBox.shrink(
+              child: Opacity(
+                opacity: 0,
+                alwaysIncludeSemantics: true,
+                child: Text(label),
+              ),
+            ),
+            floatingLabelBehavior: FloatingLabelBehavior.always,
+            filled: true,
+            fillColor: wide ? colors.surfaceRaised : colors.surface,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(YapRadius.md),
+              borderSide: BorderSide.none,
+              gapPadding: 0,
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(YapRadius.md),
+              borderSide: BorderSide(color: colors.border.withAlpha(0x66)),
+              gapPadding: 0,
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(YapRadius.md),
+              borderSide: BorderSide(color: colors.accent, width: 2),
+              gapPadding: 0,
+            ),
+            errorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(YapRadius.md),
+              borderSide: BorderSide(color: colors.danger),
+              gapPadding: 0,
+            ),
+            focusedErrorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(YapRadius.md),
+              borderSide: BorderSide(color: colors.danger, width: 2),
+              gapPadding: 0,
+            ),
+            helperText: helper,
+            helperMaxLines: 4,
+            errorText: errorHere,
+            suffixIcon: obscure
+                ? IconButton(
+                    tooltip: _showPassword
+                        ? AuthStrings.hidePassword
+                        : AuthStrings.showPassword,
+                    icon: Icon(
+                      _showPassword
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined,
+                    ),
+                    onPressed: () =>
+                        setState(() => _showPassword = !_showPassword),
+                  )
+                : null,
+          ),
+        ),
+      ],
     );
     return Padding(
-      padding: const EdgeInsets.only(bottom: YapSpace.lg),
+      padding: const EdgeInsets.only(bottom: YapSpace.md),
       child: lengthHint
           ? ListenableBuilder(
               listenable: c,
@@ -820,12 +893,25 @@ class _ServerRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.yap;
     final host = Uri.tryParse(serverUrl)?.host ?? serverUrl;
     return Align(
       child: Tooltip(
         message: AuthStrings.changeServer,
         child: TextButton.icon(
-          icon: const Icon(Icons.dns_outlined, size: 18),
+          style: TextButton.styleFrom(
+            backgroundColor: c.surfaceRaised,
+            foregroundColor: c.textMuted,
+            minimumSize: const Size(0, 36),
+            tapTargetSize: MaterialTapTargetSize.padded,
+            padding: const EdgeInsets.symmetric(
+              horizontal: YapSpace.md,
+              vertical: YapSpace.xs,
+            ),
+            shape: const StadiumBorder(),
+            textStyle: Theme.of(context).textTheme.labelMedium,
+          ),
+          icon: Icon(Icons.dns_outlined, size: 16, color: c.textMuted),
           label: Text(host, overflow: TextOverflow.ellipsis),
           onPressed: onPressed,
         ),

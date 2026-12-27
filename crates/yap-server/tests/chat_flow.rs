@@ -355,3 +355,141 @@ async fn sequence_numbers_are_gapless_under_concurrent_sends() {
     seqs.sort();
     assert_eq!(seqs, (1..=20).collect::<Vec<_>>());
 }
+
+#[tokio::test]
+async fn post_message_rejects_stale_base_seq_after_commit_and_accepts_current_or_omitted() {
+    let Some(h) = harness().await else { return };
+    let (alice, bob) = (h.user("alice").await, h.user("bob").await);
+    let conv = alice.start_conversation(&h, &bob.username).await;
+    bob.join_pending(&h).await;
+    bob.post(
+        &h,
+        &format!("/api/v1/conversations/{conv}/accept"),
+        json!({}),
+    )
+    .await;
+
+    let path = format!("/api/v1/conversations/{conv}/messages");
+
+    // Before any commit, base_seq = 0 succeeds and produces seq 1.
+    let ct1 = alice
+        .mls
+        .encrypt(conv.as_bytes(), b"before commit")
+        .unwrap();
+    let (s, v) = alice
+        .post(
+            &h,
+            &path,
+            json!({"kind": 1, "data": B64.encode(ct1), "base_seq": 0}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["seq"], 1);
+
+    // Alice adds a second device to the conversation: this writes a kind=0 commit at seq 2
+    // and advances conversations.last_commit_seq to 2.
+    let alice_laptop = h.add_device(&alice, "laptop").await;
+    let (s, kp_v) = alice
+        .post(
+            &h,
+            &format!("/api/v1/devices/{}/key-package", alice_laptop.device_id),
+            json!({}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{kp_v}");
+    let kp = B64.decode(kp_v["key_package"].as_str().unwrap()).unwrap();
+    let (commit, welcome) = alice
+        .mls
+        .add_members_staged(conv.as_bytes(), &[kp.as_slice()])
+        .unwrap();
+    let (s, add_v) = alice
+        .post(
+            &h,
+            &format!("/api/v1/conversations/{conv}/devices"),
+            json!({
+                "commit": B64.encode(&commit),
+                "welcome": B64.encode(&welcome),
+                "recipients": [alice_laptop.device_id],
+                "base_seq": 1,
+            }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{add_v}");
+    assert_eq!(add_v["seq"], 2);
+    alice.mls.confirm_pending(conv.as_bytes()).unwrap();
+
+    // Bob tries to post with stale base_seq (0 and 1): both are rejected with 409 Conflict
+    // and no message row is inserted.
+    let stale_ct = bob.mls.encrypt(conv.as_bytes(), b"stale epoch").unwrap();
+    for stale_base in [0_i64, 1_i64] {
+        let (s, v) = bob
+            .post(
+                &h,
+                &path,
+                json!({"kind": 1, "data": B64.encode(&stale_ct), "base_seq": stale_base}),
+            )
+            .await;
+        assert_eq!(s, StatusCode::CONFLICT, "base_seq={stale_base}: {v}");
+    }
+    let last_seq: i64 = sqlx::query_scalar("SELECT last_seq FROM conversations WHERE id = $1")
+        .bind(conv)
+        .fetch_one(&h.db)
+        .await
+        .unwrap();
+    assert_eq!(
+        last_seq, 2,
+        "rejected stale messages must not advance last_seq"
+    );
+
+    // Bob applies the commit (now synced to seq 2) and retries with current base_seq = 2: 200 OK.
+    bob.mls.apply_commit(conv.as_bytes(), &commit).unwrap();
+    let fresh_ct = bob.mls.encrypt(conv.as_bytes(), b"fresh epoch").unwrap();
+    let (s, v) = bob
+        .post(
+            &h,
+            &path,
+            json!({"kind": 1, "data": B64.encode(fresh_ct), "base_seq": 2}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["seq"], 3);
+
+    // Omitting base_seq stays backward-compatible and succeeds with 200 OK.
+    let compat_ct = bob
+        .mls
+        .encrypt(conv.as_bytes(), b"omitted base_seq")
+        .unwrap();
+    let (s, v) = bob
+        .post(&h, &path, json!({"kind": 1, "data": B64.encode(compat_ct)}))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["seq"], 4);
+
+    // A kind=0 commit posted directly via post_message also advances last_commit_seq.
+    let (s, v) = alice
+        .post(
+            &h,
+            &path,
+            json!({"kind": 0, "data": B64.encode(b"commit-bytes"), "base_seq": 4}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["seq"], 5);
+    let (s, v) = bob
+        .post(
+            &h,
+            &path,
+            json!({"kind": 1, "data": B64.encode(b"stale-again"), "base_seq": 4}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    let (s, v) = bob
+        .post(
+            &h,
+            &path,
+            json!({"kind": 1, "data": B64.encode(b"caught-up"), "base_seq": 5}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["seq"], 6);
+}

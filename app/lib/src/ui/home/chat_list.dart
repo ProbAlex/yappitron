@@ -33,6 +33,7 @@ class ChatList extends StatefulWidget {
     required this.selectedId,
     required this.onOpen,
     this.onDeleted,
+    this.backgroundColor,
   });
   final YapApp app;
 
@@ -42,6 +43,9 @@ class ChatList extends StatefulWidget {
 
   /// Called after a chat is deleted or left from a row, to clear a wide layout's open pane.
   final VoidCallback? onDeleted;
+
+  /// Optional pane background colour (defaults to [YapColors.canvas]).
+  final Color? backgroundColor;
 
   /// How long the skeleton shows before an empty list is taken as empty (offline, or no chats).
   static const Duration loadingLimit = Duration(seconds: 4);
@@ -101,32 +105,25 @@ class _ChatListState extends State<ChatList> {
     final loading =
         everything.isEmpty && app.pendingLinks.isEmpty && !_loadTimedOut;
     final now = DateTime.now();
+    final wide = ScreenClass.of(context) == ScreenClass.expanded;
+    final bg = widget.backgroundColor ?? colors.canvas;
 
-    // Rows are keyed by conversation, so an update moves or changes a row instead of rebuilding the list.
-    final items = <Widget>[];
+    // Lightweight item descriptors so ChatRow / GroupChatTile (and their actions) are built
+    // lazily inside SliverChildBuilderDelegate only for visible rows.
+    final entries = <_ListItem>[];
     final keyIndex = <Key, int>{};
-    void add(Key key, Widget w) {
-      keyIndex[key] = items.length;
-      items.add(KeyedSubtree(key: key, child: w));
+    void add(_ListItem item) {
+      keyIndex[item.key] = entries.length;
+      entries.add(item);
     }
 
     for (final l in app.pendingLinks) {
-      add(ValueKey('link-${l.id}'), NewDeviceBanner(app: app, link: l));
+      add(_LinkItem(ValueKey('link-${l.id}'), l));
     }
     if (requests.isNotEmpty) {
-      add(
-        const ValueKey('requests-header'),
-        const YapSectionHeader(title: HomeStrings.messageRequests),
-      );
+      add(const _HeaderItem(ValueKey('requests-header'), HomeStrings.messageRequests));
       for (final c in requests) {
-        final row = c.isGroup
-            ? GroupInviteTile(
-                app: app,
-                conversation: c,
-                onOpen: () => widget.onOpen(c),
-              )
-            : _requestRow(context, c, now);
-        add(ValueKey('req-${c.id}'), _entrance(items.length, row));
+        add(_RequestItem(ValueKey('req-${c.id}'), c));
       }
     }
     final hasPins = chats.any((c) => app.settings.prefOf(c.id).isPinned);
@@ -136,25 +133,16 @@ class _ChatListState extends State<ChatList> {
       if (hasPins) {
         final pinned = app.settings.prefOf(c.id).isPinned;
         if (pinned && !showedPinned) {
-          add(const ValueKey('pinned-header'), const YapSectionHeader(title: HomeStrings.pinnedChats));
+          add(const _HeaderItem(ValueKey('pinned-header'), HomeStrings.pinnedChats));
           showedPinned = true;
         } else if (!pinned && !showedRecent) {
-          add(const ValueKey('recent-header'), const YapSectionHeader(title: HomeStrings.recentChats));
+          add(const _HeaderItem(ValueKey('recent-header'), HomeStrings.recentChats));
           showedRecent = true;
         }
       }
-      final row = c.isGroup
-          ? GroupChatTile(
-              app: app,
-              conversation: c,
-              selected: c.id == widget.selectedId,
-              onTap: () => widget.onOpen(c),
-              onDeleted: widget.onDeleted,
-            )
-          : _chatRow(context, c, now);
-      add(ValueKey('chat-${c.id}'), _entrance(items.length, row));
+      add(_ChatItem(ValueKey('chat-${c.id}'), c));
     }
-    if (items.isNotEmpty && !_introDone) {
+    if (entries.isNotEmpty && !_introDone) {
       // Only the first batch of rows animates in; later rows appear at once.
       WidgetsBinding.instance.addPostFrameCallback((_) => _introDone = true);
     }
@@ -167,7 +155,7 @@ class _ChatListState extends State<ChatList> {
           childCount: 6,
         ),
       );
-    } else if (items.isEmpty) {
+    } else if (entries.isEmpty) {
       body = SliverFillRemaining(
         hasScrollBody: false,
         child: _emptyFor(context, everything.isEmpty),
@@ -175,21 +163,64 @@ class _ChatListState extends State<ChatList> {
     } else {
       body = SliverList(
         delegate: SliverChildBuilderDelegate(
-          (_, i) => items[i],
-          childCount: items.length,
+          (context, i) {
+            final item = entries[i];
+            final showDivider =
+                i < entries.length - 1 && entries[i + 1] is! _HeaderItem;
+            final Widget child = switch (item) {
+              _LinkItem(:final link) => NewDeviceBanner(app: app, link: link),
+              _HeaderItem(:final title) => YapSectionHeader(title: title),
+              _RequestItem(:final conversation) => _entrance(
+                i,
+                conversation.isGroup
+                    ? GroupInviteTile(
+                        app: app,
+                        conversation: conversation,
+                        onOpen: () => widget.onOpen(conversation),
+                      )
+                    : _requestRow(
+                        context,
+                        conversation,
+                        now,
+                        showDivider: showDivider,
+                      ),
+              ),
+              _ChatItem(:final conversation) => _entrance(
+                i,
+                conversation.isGroup
+                    ? GroupChatTile(
+                        app: app,
+                        conversation: conversation,
+                        selected: conversation.id == widget.selectedId,
+                        onTap: () => widget.onOpen(conversation),
+                        onDeleted: widget.onDeleted,
+                      )
+                    : _chatRow(
+                        context,
+                        conversation,
+                        now,
+                        wide: wide,
+                        showDivider: showDivider,
+                      ),
+              ),
+            };
+            return KeyedSubtree(key: item.key, child: child);
+          },
+          childCount: entries.length,
           findChildIndexCallback: (key) => keyIndex[key],
         ),
       );
     }
 
     return Scaffold(
-      backgroundColor: colors.canvas,
+      backgroundColor: bg,
       body: CustomScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         slivers: [
           SliverAppBar(
             pinned: true,
             toolbarHeight: (MediaQuery.textScalerOf(context).scale(28) + YapSpace.xl).clamp(56.0, 104.0),
-            backgroundColor: colors.canvas,
+            backgroundColor: bg,
             surfaceTintColor: Colors.transparent,
             elevation: 0,
             scrolledUnderElevation: 0,
@@ -210,11 +241,17 @@ class _ChatListState extends State<ChatList> {
   Widget _entrance(int index, Widget child) =>
       RowEntrance(index: index, enabled: !_introDone, child: child);
 
-  Widget _chatRow(BuildContext context, Conversation c, DateTime now) {
+  Widget _chatRow(
+    BuildContext context,
+    Conversation c,
+    DateTime now, {
+    required bool wide,
+    required bool showDivider,
+  }) {
     final settings = app.settings;
     final pref = settings.prefOf(c.id);
     final last = lastVisibleMessage(c, blocked: app.blockedUsernames);
-    final swipeActions = isTouchSwipePlatform
+    final swipeActions = !wide && isTouchSwipePlatform
         ? chatActions(context, app, c, onDeleted: widget.onDeleted)
         : null;
     return ListenableBuilder(
@@ -222,7 +259,9 @@ class _ChatListState extends State<ChatList> {
       builder: (context, _) {
         final preview = chatPreview(c, blocked: app.blockedUsernames);
         return ChatRow(
-          leading: YapAvatar(name: c.peer, live: preview.typing),
+          leading: YapAvatar(name: c.peer, size: 46, live: preview.typing),
+          avatarSize: 46,
+          showDivider: showDivider,
           title: c.title,
           preview: preview.text,
           previewIsTyping: preview.typing,
@@ -231,7 +270,12 @@ class _ChatListState extends State<ChatList> {
           markedUnread: pref.markedUnread && c.unread == 0,
           pinned: pref.isPinned,
           muted: app.isMuted(c.id),
-          delivery: last != null && last.mine && !c.isGroup && !preview.typing
+          delivery: last != null &&
+                  last.mine &&
+                  last.seq > 0 &&
+                  last.sendStatus == MessageSendStatus.sent &&
+                  !c.isGroup &&
+                  !preview.typing
               ? receiptOf(c, last)
               : null,
           selected: c.id == widget.selectedId,
@@ -246,10 +290,17 @@ class _ChatListState extends State<ChatList> {
     );
   }
 
-  Widget _requestRow(BuildContext context, Conversation c, DateTime now) {
+  Widget _requestRow(
+    BuildContext context,
+    Conversation c,
+    DateTime now, {
+    required bool showDivider,
+  }) {
     final last = lastVisibleMessage(c, blocked: app.blockedUsernames);
     return ChatRow(
-      leading: YapAvatar(name: c.peer),
+      leading: YapAvatar(name: c.peer, size: 46),
+      avatarSize: 46,
+      showDivider: showDivider,
       title: c.title,
       preview: last?.summary ?? HomeStrings.wantsToChat,
       time: last == null ? null : listTime(last.time, now),
@@ -283,6 +334,18 @@ class _ChatListState extends State<ChatList> {
             _StatusPill(status: app.link),
             const SizedBox(height: YapSpace.sm),
           ],
+          ListenableBuilder(
+            listenable: app.rootChanges,
+            builder: (context, _) {
+              if (!app.multiTabConflict) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(bottom: YapSpace.sm),
+                child: _MultiTabBanner(
+                  onTakeOver: () => unawaited(app.takeOverSession()),
+                ),
+              );
+            },
+          ),
           TextField(
             controller: _search,
             onChanged: (v) => setState(() => _query = v),
@@ -310,6 +373,14 @@ class _ChatListState extends State<ChatList> {
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(YapRadius.pill),
                 borderSide: BorderSide.none,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(YapRadius.pill),
+                borderSide: BorderSide.none,
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(YapRadius.pill),
+                borderSide: BorderSide(color: colors.accent, width: 1.5),
               ),
             ),
           ),
@@ -448,6 +519,49 @@ class _AccountButton extends StatelessWidget {
   }
 }
 
+/// Calm inline banner shown when another browser tab holds the active MLS lock.
+class _MultiTabBanner extends StatelessWidget {
+  const _MultiTabBanner({required this.onTakeOver});
+  final VoidCallback onTakeOver;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.yap;
+    final theme = Theme.of(context);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(
+        YapSpace.md,
+        YapSpace.xs,
+        YapSpace.xs,
+        YapSpace.xs,
+      ),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(YapRadius.md),
+        border: Border.all(color: c.divider),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                'Yappitron is open in another tab.',
+                style: theme.textTheme.bodySmall?.copyWith(color: c.text),
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: onTakeOver,
+            child: const Text('Use here'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Shown only while the app is not connected: calm, with the dot in the state's colour.
 class _StatusPill extends StatelessWidget {
   const _StatusPill({required this.status});
@@ -471,9 +585,9 @@ class _StatusPill extends StatelessWidget {
             vertical: YapSpace.xs,
           ),
           decoration: BoxDecoration(
-            color: colors.surfaceRaised,
+            color: color.withValues(alpha: 0.12),
             borderRadius: BorderRadius.circular(YapRadius.pill),
-            border: Border.all(color: colors.border),
+            border: Border.all(color: color.withValues(alpha: 0.30)),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -486,8 +600,10 @@ class _StatusPill extends StatelessWidget {
               const SizedBox(width: YapSpace.sm),
               Text(
                 label,
-                style: Theme.of(context).textTheme.labelMedium
-                    ?.copyWith(color: colors.textMuted),
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: colors.text,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ],
           ),
@@ -521,4 +637,29 @@ Future<void> _toggleLinkPreviews(BuildContext context, YapApp app) async {
     ),
   );
   if (ok == true) await app.setLinkPreviews(true);
+}
+
+sealed class _ListItem {
+  const _ListItem(this.key);
+  final Key key;
+}
+
+final class _LinkItem extends _ListItem {
+  const _LinkItem(super.key, this.link);
+  final PendingLink link;
+}
+
+final class _HeaderItem extends _ListItem {
+  const _HeaderItem(super.key, this.title);
+  final String title;
+}
+
+final class _RequestItem extends _ListItem {
+  const _RequestItem(super.key, this.conversation);
+  final Conversation conversation;
+}
+
+final class _ChatItem extends _ListItem {
+  const _ChatItem(super.key, this.conversation);
+  final Conversation conversation;
 }

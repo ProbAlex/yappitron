@@ -11,10 +11,20 @@ import '../strings/media.dart';
 import '../theme/theme.dart';
 import '../theme/widgets.dart';
 import 'chrome.dart';
-import 'layout.dart';
 import 'media_host.dart';
 
 export 'chrome.dart' show fileKindOf, iconForKind;
+export 'layout.dart' show middleEllipsize;
+
+/// Splits a file name into stem and trailing extension (e.g. `report` + `.pdf`) in O(1)
+/// so the stem can ellipsize while the extension stays visible without TextPainter layout loops.
+(String stem, String ext) splitFileNameForDisplay(String name) {
+  final dot = name.lastIndexOf('.');
+  if (dot <= 0 || dot == name.length - 1 || name.length - dot > 12) {
+    return (name, '');
+  }
+  return (name.substring(0, dot), name.substring(dot));
+}
 
 /// The icon for a file of [name] and [mime]. Kept for the send dialog and other callers.
 IconData fileIcon(String name, String mime) => iconForKind(fileKindOf(name, mime));
@@ -125,31 +135,40 @@ class _FileCardState extends State<FileCard> {
                 FileKindBadge(name: a.name, mime: a.mime),
                 const SizedBox(width: YapSpace.md),
                 Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
+                  child: Builder(
+                    builder: (context) {
                       final style =
                           textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600, color: c.text) ??
                               TextStyle(color: c.text, fontWeight: FontWeight.w600);
-                      final scaler = MediaQuery.textScalerOf(context);
-                      final shown = middleEllipsize(a.name, (s) {
-                        final tp = TextPainter(
-                          text: TextSpan(text: s, style: style),
-                          maxLines: 1,
-                          textDirection: Directionality.of(context),
-                          textScaler: scaler,
-                        );
-                        try {
-                          tp.layout();
-                          return tp.width <= constraints.maxWidth;
-                        } finally {
-                          tp.dispose();
-                        }
-                      });
+                      final (stem, ext) = splitFileNameForDisplay(a.name);
+                      final title = ext.isEmpty
+                          ? Text(
+                              stem,
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.ellipsis,
+                              style: style,
+                            )
+                          : Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    stem,
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: style,
+                                  ),
+                                ),
+                                Text(ext, maxLines: 1, softWrap: false, style: style),
+                              ],
+                            );
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(shown, maxLines: 1, style: style),
+                          title,
                           const SizedBox(height: YapSpace.xxs),
                           Text(
                             detail,

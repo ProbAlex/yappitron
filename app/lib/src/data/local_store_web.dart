@@ -39,11 +39,13 @@ class PlatformStore implements LocalStore {
   final SharedPreferences _prefs;
   web.IDBDatabase? _db;
   Future<web.IDBDatabase?>? _opening;
+  bool _idbEverOpened = false;
   final _secure = const FlutterSecureStorage();
 
   void _attachDb(web.IDBDatabase? db) {
     _db = db;
     if (db == null) return;
+    _idbEverOpened = true;
     db.onversionchange = ((web.Event _) {
       if (identical(_db, db)) _db = null;
       try {
@@ -111,7 +113,12 @@ class PlatformStore implements LocalStore {
 
   Future<Uint8List?> _idbGet(String key, {bool retry = true}) async {
     final db = await _ensureDb();
-    if (db == null) return null;
+    if (db == null) {
+      if (_idbEverOpened) {
+        throw StorageTransientException('IndexedDB temporarily unavailable while reading $key');
+      }
+      return null;
+    }
     try {
       final tx = db.transaction(_storeName.toJS, 'readonly');
       final req = tx.objectStore(_storeName).get(key.toJS);
@@ -130,16 +137,62 @@ class PlatformStore implements LocalStore {
         }
       }).toJS;
       req.onerror = ((web.Event _) {
-        if (!completer.isCompleted) completer.complete(null);
+        if (!completer.isCompleted) {
+          completer.completeError(StorageTransientException('IndexedDB read error for $key'));
+        }
+      }).toJS;
+      tx.onabort = ((web.Event _) {
+        if (!completer.isCompleted) {
+          completer.completeError(StorageTransientException('IndexedDB read aborted for $key'));
+        }
+      }).toJS;
+      tx.onerror = ((web.Event _) {
+        if (!completer.isCompleted) {
+          completer.completeError(StorageTransientException('IndexedDB transaction error for $key'));
+        }
       }).toJS;
       return await completer.future.timeout(_idbOpTimeout, onTimeout: () {
         _invalidateDb(db);
-        return null;
+        throw StorageTransientException('IndexedDB read timed out for $key');
+      });
+    } catch (e) {
+      _invalidateDb(db);
+      if (retry) return _idbGet(key, retry: false);
+      if (e is StorageTransientException) rethrow;
+      throw StorageTransientException('IndexedDB read failed for $key', cause: e);
+    }
+  }
+
+  Future<bool> _idbPutBatch(Map<String, Uint8List> entries, {bool retry = true}) async {
+    if (entries.isEmpty) return true;
+    final db = await _ensureDb();
+    if (db == null) return false;
+    try {
+      final tx = db.transaction(_storeName.toJS, 'readwrite');
+      final store = tx.objectStore(_storeName);
+      for (final e in entries.entries) {
+        // Copy into a standalone typed array before writing to IndexedDB.
+        final copy = Uint8List.fromList(e.value);
+        store.put(copy.toJS, e.key.toJS);
+      }
+      final completer = Completer<bool>();
+      tx.oncomplete = ((web.Event _) {
+        if (!completer.isCompleted) completer.complete(true);
+      }).toJS;
+      tx.onerror = ((web.Event _) {
+        if (!completer.isCompleted) completer.complete(false);
+      }).toJS;
+      tx.onabort = ((web.Event _) {
+        if (!completer.isCompleted) completer.complete(false);
+      }).toJS;
+      return await completer.future.timeout(_idbOpTimeout, onTimeout: () {
+        _invalidateDb(db);
+        return false;
       });
     } catch (_) {
       _invalidateDb(db);
-      if (retry) return _idbGet(key, retry: false);
-      return null;
+      if (retry) return _idbPutBatch(entries, retry: false);
+      return false;
     }
   }
 
@@ -259,6 +312,27 @@ class PlatformStore implements LocalStore {
     await _idbDelete(key);
     await _prefs.setString(key, base64.encode(value));
     await _prefs.setBool(fbKey, true);
+  }
+
+  @override
+  Future<void> putBytesBatch(Map<String, Uint8List> entries) async {
+    if (entries.isEmpty) return;
+    if (entries.length == 1) {
+      final only = entries.entries.first;
+      return putBytes(only.key, only.value);
+    }
+    if (await _idbPutBatch(entries)) {
+      for (final key in entries.keys) {
+        final fbKey = _fallbackKey(key);
+        if (_prefs.containsKey(fbKey)) await _prefs.remove(fbKey);
+        if (_prefs.containsKey(key)) await _prefs.remove(key);
+      }
+      return;
+    }
+    // Atomic IDB write failed: fall back per entry so data is still persisted safely.
+    for (final entry in entries.entries) {
+      await putBytes(entry.key, entry.value);
+    }
   }
 
   @override

@@ -10,21 +10,25 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/diagnostics.dart';
-import '../../state/models.dart';
 import '../../state/mime.dart';
+import '../../state/models.dart';
+import '../../state/photo_plan.dart';
 import '../strings/media.dart';
 import '../theme/theme.dart';
 import 'chrome.dart';
 import 'classify.dart';
 import 'image_copy.dart';
+import 'layout.dart';
 import 'media_host.dart';
 import 'photo_errors.dart';
 import 'photo_html.dart';
 import 'video_card.dart';
-import 'layout.dart';
 
 const _doubleTapZoom = 2.5;
 const _maxZoom = 5.0;
+
+/// Sensible maximum decode edge for static photos in the full-screen viewer.
+const _kMaxViewerDecodePx = 2400;
 
 /// How far down a page must be dragged to close the viewer, in dp (or a fast flick).
 const _dismissDistance = 120.0;
@@ -74,9 +78,7 @@ class _ImageViewer extends StatefulWidget {
 
 class _ImageViewerState extends State<_ImageViewer> {
   late final PageController _pages = PageController(initialPage: widget.index);
-  late final List<TransformationController> _zoom = [
-    for (var i = 0; i < widget.items.length; i++) TransformationController()..addListener(_onZoomChanged),
-  ];
+  late TransformationController _zoom = _newZoom();
   late int _page = widget.index;
   bool _zoomed = false;
   final _focus = FocusNode();
@@ -93,22 +95,30 @@ class _ImageViewerState extends State<_ImageViewer> {
   Attachment get _current => widget.items[_page];
   bool get _isImage => classifyAttachment(_current.name, _current.mime) == MediaKind.image;
 
-  /// Loaded once per photo, when first shown (the bytes are cached by the app as well).
-  Future<Uint8List> _loadFor(int i) => _loads.putIfAbsent(i, () => widget.host.load(widget.items[i]));
+  TransformationController _newZoom() => TransformationController()..addListener(_onZoomChanged);
+
+  void _evictDistantLoads(int centerPage) {
+    _loads.removeWhere((i, _) => (i - centerPage).abs() > 1);
+  }
+
+  /// Loaded once per visible page (with ±1 neighbor window; distant pages evicted on swipe).
+  Future<Uint8List> _loadFor(int i) {
+    _evictDistantLoads(_page);
+    return _loads.putIfAbsent(i, () => widget.host.load(widget.items[i]));
+  }
 
   @override
   void dispose() {
     _noticeTimer?.cancel();
-    for (final z in _zoom) {
-      z.dispose();
-    }
+    _zoom.removeListener(_onZoomChanged);
+    _zoom.dispose();
     _pages.dispose();
     _focus.dispose();
     super.dispose();
   }
 
   void _onZoomChanged() {
-    final zoomed = _zoom[_page].value.getMaxScaleOnAxis() > 1.01;
+    final zoomed = _zoom.value.getMaxScaleOnAxis() > 1.01;
     if (zoomed != _zoomed || (zoomed && (_dragY != 0 || _dragging))) {
       setState(() {
         _zoomed = zoomed;
@@ -208,8 +218,9 @@ class _ImageViewerState extends State<_ImageViewer> {
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final size = MediaQuery.sizeOf(context);
     final padding = MediaQuery.paddingOf(context);
-    // Decoded at twice the screen width: sharp when zoomed a little, never the full original.
-    final decodeWidth = (size.width * dpr * 2).round();
+    // Decoded up to twice the screen size, capped sensibly so tall screenshots don't blow GPU RAM.
+    final decodeWidth = math.max(1, math.min(_kMaxViewerDecodePx, (size.width * dpr * 2).round()));
+    final decodeHeight = math.max(1, math.min(_kMaxViewerDecodePx, (size.height * dpr * 2).round()));
     final a = _current;
     final wide = size.width >= 700;
     final canCopy = _isImage && imageCopySupported;
@@ -238,9 +249,16 @@ class _ImageViewerState extends State<_ImageViewer> {
                 physics: _zoomed ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
                 itemCount: count,
                 onPageChanged: (i) {
+                  final prev = _zoom;
+                  prev.removeListener(_onZoomChanged);
+                  prev.dispose();
+                  _zoom = _newZoom();
+                  _evictDistantLoads(i);
                   setState(() {
                     _page = i;
-                    _zoomed = _zoom[i].value.getMaxScaleOnAxis() > 1.01;
+                    _zoomed = false;
+                    _dragY = 0;
+                    _dragging = false;
                     _details = false;
                   });
                 },
@@ -258,13 +276,16 @@ class _ImageViewerState extends State<_ImageViewer> {
                       ),
                     );
                   }
-                  final zoom = _zoom[i];
+                  final active = i == _page;
+                  final zoom = active ? _zoom : null;
                   return _Page(
                     bytes: _loadFor(i),
                     decodeWidth: decodeWidth,
+                    decodeHeight: decodeHeight,
                     zoom: zoom,
+                    zoomed: active && _zoomed,
                     onTapDown: (at) => _lastTap = at,
-                    onDoubleTap: () => _doubleTap(zoom),
+                    onDoubleTap: zoom == null ? null : () => _doubleTap(zoom),
                     label: MediaStrings.photoLabel(item.name),
                   );
                 },
@@ -376,16 +397,20 @@ class _Page extends StatelessWidget {
   const _Page({
     required this.bytes,
     required this.decodeWidth,
+    required this.decodeHeight,
     required this.zoom,
+    required this.zoomed,
     required this.onTapDown,
     required this.onDoubleTap,
     required this.label,
   });
   final Future<Uint8List> bytes;
   final int decodeWidth;
-  final TransformationController zoom;
+  final int decodeHeight;
+  final TransformationController? zoom;
+  final bool zoomed;
   final ValueChanged<Offset> onTapDown;
-  final VoidCallback onDoubleTap;
+  final VoidCallback? onDoubleTap;
   final String label;
 
   @override
@@ -410,37 +435,50 @@ class _Page extends StatelessWidget {
             child: SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 2, color: ink)),
           );
         }
+        final format = sniffPhotoFormat(data);
+        final animated = format == PhotoFormat.gif || photoIsAnimated(data, format);
+        final ImageProvider imageProvider = animated
+            ? MemoryImage(data)
+            : ResizeImage(
+                MemoryImage(data),
+                width: decodeWidth,
+                height: decodeHeight,
+                policy: ResizeImagePolicy.fit,
+              );
+        final picture = Center(
+          child: Semantics(
+            image: true,
+            label: label,
+            child: Image(
+              image: imageProvider,
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+              // The browser's own image element may still show what the renderer could not.
+              errorBuilder: (context, _, _) =>
+                  htmlPhotoFallback(
+                    bytes: data,
+                    cover: false,
+                    onFailed: () => diagnostics.record(
+                      'photo',
+                      'photo.viewer.failed',
+                      'A photo format could not be shown here',
+                    ),
+                  ) ??
+                  Text(MediaStrings.photoFormatNotShown, style: TextStyle(color: ink)),
+            ),
+          ),
+        );
+        final controller = zoom;
+        if (controller == null) return picture;
         return GestureDetector(
           onDoubleTapDown: (d) => onTapDown(d.localPosition),
           onDoubleTap: onDoubleTap,
           child: InteractiveViewer(
-            transformationController: zoom,
+            transformationController: controller,
+            panEnabled: zoomed,
             minScale: 1,
             maxScale: _maxZoom,
-            child: Center(
-              child: Semantics(
-                image: true,
-                label: label,
-                child: Image.memory(
-                  data,
-                  fit: BoxFit.contain,
-                  cacheWidth: decodeWidth,
-                  gaplessPlayback: true,
-                  // The browser's own image element may still show what the renderer could not.
-                  errorBuilder: (context, _, _) =>
-                      htmlPhotoFallback(
-                        bytes: data,
-                        cover: false,
-                        onFailed: () => diagnostics.record(
-                          'photo',
-                          'photo.viewer.failed',
-                          'A photo format could not be shown here',
-                        ),
-                      ) ??
-                      Text(MediaStrings.photoFormatNotShown, style: TextStyle(color: ink)),
-                ),
-              ),
-            ),
+            child: picture,
           ),
         );
       },

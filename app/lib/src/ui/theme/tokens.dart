@@ -107,12 +107,12 @@ class YapColors extends ThemeExtension<YapColors> {
     brightness: Brightness.light,
     canvas: Color(0xFFF7F6F2),
     surface: Color(0xFFFFFFFF),
-    surfaceRaised: Color(0xFFEFEDE6),
+    surfaceRaised: Color(0xFFECEAE2),
     border: Color(0xFF7D8580),
     divider: Color(0xFFE3E0D8),
     text: Color(0xFF123330),
     textMuted: Color(0xFF55655F),
-    bubbleTheirs: Color(0xFFEFEDE6),
+    bubbleTheirs: Color(0xFFFFFFFF),
     onBubbleTheirs: Color(0xFF123330),
     success: Color(0xFF1F7A3D),
     onSuccess: Color(0xFFFFFFFF),
@@ -412,7 +412,7 @@ abstract final class YapMotion {
   /// One lap of a shimmer placeholder.
   static const Duration shimmer = Duration(milliseconds: 1400);
 
-  static const Curve enter = Curves.easeOutCubic;
+  static const Curve enter = Cubic(0.23, 1.0, 0.32, 1.0);
   static const Curve exit = Curves.easeInCubic;
   static const Curve standard = Curves.easeInOutCubic;
 

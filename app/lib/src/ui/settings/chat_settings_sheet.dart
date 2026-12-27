@@ -18,6 +18,7 @@ Future<void> showChatSettingsSheet(BuildContext context, YapApp app, Conversatio
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     builder: (_) => ChatSettingsSheet(app: app, conversation: conversation),
   );
 }
@@ -85,7 +86,7 @@ class _ChatSettingsSheetState extends State<ChatSettingsSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final bottom = MediaQuery.viewInsetsOf(context).bottom + MediaQuery.paddingOf(context).bottom;
+    final bottom = MediaQuery.viewInsetsOf(context).bottom;
     return ListenableBuilder(
       listenable: _listenable,
       builder: (context, _) {
@@ -93,6 +94,7 @@ class _ChatSettingsSheetState extends State<ChatSettingsSheet> {
         final chat = c.chat;
         final defaults = app.settings;
         return SafeArea(
+          top: false,
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: YapLayout.maxContentWidth, maxHeight: MediaQuery.sizeOf(context).height * 0.9),
             child: SingleChildScrollView(
