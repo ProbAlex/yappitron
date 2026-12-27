@@ -82,7 +82,7 @@ This guide covers every account, credential, server variable, and store-console 
 - [ ] Create Distribution Certificate (`.p12`) and Provisioning Profiles for `Runner` and `BroadcastExtension` (or configure Xcode Automatic Signing on a Mac).
 
 ### 3.2 Export Compliance (Custom E2EE Cryptography)
-Yappitron uses custom end-to-end encryption (`openmls`, `opaque-ke`, `chacha20poly1305`, LiveKit E2EE), and `Info.plist` sets `ITSAppUsesNonExemptEncryption = true`.
+Yappitron uses custom end-to-end encryption (`openmls`, `opaque-ke`, `chacha20poly1305`, LiveKit E2EE). `Info.plist` intentionally omits `ITSAppUsesNonExemptEncryption` until you obtain an `ITSEncryptionExportComplianceCode` from App Store Connect (setting `true` without a compliance code triggers `ITMS-90592`), so you answer the Export Compliance prompt in App Store Connect when releasing builds.
 - [ ] **US EAR Open-Source Notice (15 CFR 742.15(b)):** Send the one-time public-source notification email containing `https://github.com/ProbAlex/yappitron` to `crypt@bis.doc.gov` and `enc@nsa.gov` (or complete ENC self-classification if applicable).
 - [ ] **France Storefront:** Either file an ANSSI encryption declaration for France or exclude France from App Store territories initially.
 - [ ] **China Mainland Storefront:** CallKit is restricted in China Mainland. `YapCallKitManager.swift` automatically bypasses CallKit when `Locale.current.region?.identifier == "CN"`, or you can exclude China Mainland in App Store Connect territories.

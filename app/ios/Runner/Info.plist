@@ -28,12 +28,12 @@
 	<key>FlutterDeepLinkingEnabled</key>
 	<false/>
 	<!--
-		Yappitron implements custom MLS + XChaCha20-Poly1305 end-to-end encryption (non-exempt under Apple
-		App Store export compliance). File the open-source BIS/NSA TSU public-availability notification
-		(EAR 742.15(b)) and, if distributing in France, the ANSSI declaration before App Store submission.
+		Yappitron implements custom MLS + XChaCha20-Poly1305 end-to-end encryption (non-exempt under
+		U.S. EAR unless covered by the open-source TSU notice 15 CFR 742.15(b)). Omit
+		ITSAppUsesNonExemptEncryption until an App Store Connect ITSEncryptionExportComplianceCode is
+		issued (setting true without a code triggers ITMS-90592), and answer Export Compliance in
+		App Store Connect per build.
 	-->
-	<key>ITSAppUsesNonExemptEncryption</key>
-	<true/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
