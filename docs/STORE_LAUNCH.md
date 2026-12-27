@@ -32,13 +32,13 @@ This guide covers every account, credential, server variable, and store-console 
 1. **Create a Firebase Project** in [Firebase Console](https://console.firebase.google.com) (Google Analytics is **not** needed and stays disabled in the manifest).
 2. **Enable Cloud Messaging API (V1)** under Project Settings -> Cloud Messaging.
 3. **Register Android App:** Package name `tech.leafyserver.yappitron`. Record:
-   - `YAP_FIREBASE_API_KEY_ANDROID`
-   - `YAP_FIREBASE_APP_ID_ANDROID`
+   - `YAP_FIREBASE_ANDROID_API_KEY`
+   - `YAP_FIREBASE_ANDROID_APP_ID`
    - `YAP_FIREBASE_SENDER_ID` (Project Number)
    - `YAP_FIREBASE_PROJECT_ID`
 4. **Register iOS App:** Bundle ID `tech.leafyserver.yappitron`. Upload your Apple **APNs Auth Key (`.p8`)**, Key ID, and Team ID under Project Settings -> Cloud Messaging -> Apple app configuration. Record:
-   - `YAP_FIREBASE_API_KEY_IOS`
-   - `YAP_FIREBASE_APP_ID_IOS`
+   - `YAP_FIREBASE_IOS_API_KEY`
+   - `YAP_FIREBASE_IOS_APP_ID`
 5. **Create Firebase Service Account for `yap-server`:**
    - In Google Cloud IAM -> Service Accounts, create an account with role **Firebase Cloud Messaging API Admin**.
    - Download its JSON key (`fcm-service-account.json`). Never commit it.
@@ -181,20 +181,21 @@ The workflow runs on manual `workflow_dispatch` only. Configure these repository
 |---|---|---|
 | `YAP_FIREBASE_PROJECT_ID` | Both | Firebase project ID |
 | `YAP_FIREBASE_SENDER_ID` | Both | Firebase sender ID (project number) |
-| `YAP_FIREBASE_API_KEY_ANDROID` | Android | Firebase Android Web API key |
-| `YAP_FIREBASE_APP_ID_ANDROID` | Android | Firebase Android App ID |
+| `YAP_FIREBASE_ANDROID_API_KEY` | Android | Firebase Android Web API key |
+| `YAP_FIREBASE_ANDROID_APP_ID` | Android | Firebase Android App ID |
 | `YAP_ANDROID_KEYSTORE_BASE64` | Android | Base64-encoded upload keystore `.jks` |
 | `YAP_ANDROID_KEYSTORE_PASSWORD` | Android | Keystore password |
 | `YAP_ANDROID_KEY_ALIAS` | Android | Key alias |
 | `YAP_ANDROID_KEY_PASSWORD` | Android | Key password |
-| `YAP_FIREBASE_API_KEY_IOS` | iOS | Firebase iOS API key |
-| `YAP_FIREBASE_APP_ID_IOS` | iOS | Firebase iOS App ID |
+| `YAP_FIREBASE_IOS_API_KEY` | iOS | Firebase iOS API key |
+| `YAP_FIREBASE_IOS_APP_ID` | iOS | Firebase iOS App ID |
 | `YAP_IOS_CERT_P12_BASE64` | iOS | Base64-encoded Apple Distribution `.p12` |
 | `YAP_IOS_CERT_PASSWORD` | iOS | `.p12` password |
-| `YAP_IOS_PROFILE_RUNNER_BASE64` | iOS | Base64 `.mobileprovision` for `tech.leafyserver.yappitron` |
-| `YAP_IOS_PROFILE_EXT_BASE64` | iOS | Base64 `.mobileprovision` for `tech.leafyserver.yappitron.BroadcastExtension` |
+| `YAP_IOS_KEYCHAIN_PASSWORD` | iOS | Optional ephemeral CI keychain password |
+| `YAP_IOS_PROVISIONING_PROFILE_BASE64` | iOS | Base64 `.mobileprovision` for `tech.leafyserver.yappitron` |
+| `YAP_IOS_BROADCAST_PROFILE_BASE64` | iOS | Base64 `.mobileprovision` for `tech.leafyserver.yappitron.BroadcastExtension` |
 | `YAP_APPLE_TEAM_ID` | iOS | 10-character Apple Team ID |
-| `YAP_ASC_API_KEY_ID` / `YAP_ASC_ISSUER_ID` / `YAP_ASC_API_KEY_P8` | iOS | Optional App Store Connect API Key for `altool` validation/upload |
+| `YAP_ASC_API_KEY_ID` / `YAP_ASC_ISSUER_ID` / `YAP_ASC_API_KEY_P8` | iOS | App Store Connect API Key for `altool` validation & TestFlight upload |
 
 ---
 
