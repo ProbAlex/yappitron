@@ -1,12 +1,19 @@
 // Call state with the real core and a fake media layer: key rotation order, removal, and rings.
 
+import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:yappitron/src/api/api_client.dart';
 import 'package:yappitron/src/calls/call_keys.dart';
+import 'package:yappitron/src/calls/livekit_media.dart';
 import 'package:yappitron/src/core/backend.dart';
 import 'package:yappitron/src/core/yap_core.dart';
 import 'package:yappitron/src/data/local_store.dart';
+import 'package:yappitron/src/platform/native_call_bridge.dart';
 import 'package:yappitron/src/state/app_state.dart';
 import 'package:yappitron/src/state/ids.dart';
 import 'package:yappitron/src/state/call_session.dart';
@@ -14,6 +21,52 @@ import 'package:yappitron/src/state/models.dart';
 import 'package:yappitron/src/state/settings.dart';
 
 import 'calls_fakes.dart';
+
+class _FakeNativeCallBridge extends NativeCallBridge {
+  final _incoming = StreamController<NativeIncomingCallEvent>.broadcast();
+  final _activated = StreamController<void>.broadcast();
+  final _deactivated = StreamController<void>.broadcast();
+  final List<String> dismissedUuids = [];
+  final List<String> outgoingCalls = [];
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  bool get callKitEnabled => true;
+
+  @override
+  Stream<NativeIncomingCallEvent> get onIncomingCall => _incoming.stream;
+
+  @override
+  Stream<void> get onAudioSessionActivated => _activated.stream;
+
+  @override
+  Stream<void> get onAudioSessionDeactivated => _deactivated.stream;
+
+  @override
+  Future<NativeLaunchCall?> init() async => null;
+
+  @override
+  Future<void> reportOutgoingCall({
+    required String uuid,
+    required String convId,
+    required String callId,
+    required String handle,
+    required bool video,
+  }) async {
+    outgoingCalls.add(uuid);
+  }
+
+  @override
+  Future<void> dismissIncomingCall({required String uuid}) async {
+    dismissedUuids.add(uuid);
+  }
+
+  void fireIncoming(NativeIncomingCallEvent e) => _incoming.add(e);
+  void fireAudioActivated() => _activated.add(null);
+  void fireAudioDeactivated() => _deactivated.add(null);
+}
 
 void main() {
   late YapCore core;
@@ -300,6 +353,153 @@ void main() {
       expect(app.ongoingCallFor(c.id)?.callId, id, reason: 'others may still be in the room');
       expect(app.callNameFor(id, 'dev-bob'), isNull);
       expect(app.calls.namesByCall[id], isNotNull);
+    });
+  });
+
+  group('CallKit audio races, cancelCall on failed connect, and native dismissal', () {
+    test('onAudioSessionDeactivated does not mute LiveKit once callKitModeActive is false', () async {
+      final app = appFor(1);
+      final bridge = _FakeNativeCallBridge();
+      app.calls.nativeBridge = bridge;
+      final audioEvents = <bool>[];
+      LiveKitCallMedia.debugOnExternalAudioActive = audioEvents.add;
+      addTearDown(() {
+        LiveKitCallMedia.debugOnExternalAudioActive = null;
+        app.dispose();
+      });
+
+      await app.initNativeCalls();
+
+      // While callKitModeActive is true, activation & deactivation both forward.
+      app.calls.callKitModeActive = true;
+      bridge.fireAudioActivated();
+      await Future<void>.delayed(Duration.zero);
+      expect(app.calls.nativeAudioActivated, isTrue);
+      expect(audioEvents, [true]);
+
+      bridge.fireAudioDeactivated();
+      await Future<void>.delayed(Duration.zero);
+      expect(app.calls.nativeAudioActivated, isFalse);
+      expect(audioEvents, [true, false]);
+
+      // After CallKit mode ends, late didDeactivate must NOT mute LiveKit again.
+      audioEvents.clear();
+      app.calls.callKitModeActive = false;
+      bridge.fireAudioDeactivated();
+      await Future<void>.delayed(Duration.zero);
+      expect(app.calls.nativeAudioActivated, isFalse);
+      expect(audioEvents, isEmpty);
+    });
+
+    test('onAudioSessionActivated retries enabling mic when call was connected without mic', () async {
+      final app = appFor(1);
+      final bridge = _FakeNativeCallBridge();
+      app.calls.nativeBridge = bridge;
+      addTearDown(app.dispose);
+      await app.initNativeCalls();
+
+      final media = FakeCallMedia();
+      final session = CallSession(
+        conversationId: 'c1',
+        callId: encodeCallId(Uint8List(16)),
+        callIdBytes: Uint8List(16),
+        groupId: Uint8List(16),
+        startedByMe: false,
+        media: media,
+      )
+        ..state = CallState.connected
+        ..mic = false;
+      app.calls.session = session;
+      app.settings.callsStartWithMic = true;
+
+      bridge.fireAudioActivated();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(session.mic, isTrue);
+      expect(media.log, contains('mic:true'));
+    });
+
+    test('joinCall fires cancelCall when startedByMe and media.connect throws', () async {
+      const convId = '00000000-0000-4000-8000-0000000000c9';
+      final gid = uuidBytes(convId);
+      final dev = core.deviceNew('alice/fail-connect');
+      core.convCreate(dev, gid);
+      final app = appFor(dev);
+      addTearDown(() {
+        app.dispose();
+        core.deviceFree(dev);
+      });
+
+      final cancelled = <String>[];
+      app.api = ApiClient(
+        'https://yap.test',
+        client: MockClient((req) async {
+          if (req.url.path.endsWith('/call')) {
+            return http.Response(jsonEncode({'token': 'tok', 'url': '/'}), 200);
+          }
+          if (req.url.path.endsWith('/call/cancel')) {
+            cancelled.add((jsonDecode(req.body) as Map)['call_id'] as String);
+            return http.Response('', 204);
+          }
+          return http.Response('', 204);
+        }),
+      );
+      app.calls.enabled = true;
+      app.calls.mediaFactory = () => FakeCallMedia()..failConnect = true;
+      final c = Conversation(id: convId, peer: 'bea', state: ConversationState.joined);
+      app.debugAddConversation(c);
+
+      final callId = encodeCallId(Uint8List.fromList(List.generate(16, (i) => i + 1)));
+      await expectLater(
+        () => app.joinCall(c, callId, video: true, startedByMe: true),
+        throwsA(isA<ApiException>()),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(cancelled, [callId]);
+      expect(app.activeCall, isNull);
+    });
+
+    test('native incoming call from blocked peer is dismissed and control end dismisses by callId', () async {
+      final app = appFor(1);
+      final bridge = _FakeNativeCallBridge();
+      app.calls.nativeBridge = bridge;
+      app.phase = Phase.signedIn;
+      addTearDown(app.dispose);
+      await app.initNativeCalls();
+
+      final c = Conversation(id: 'chat-blk', peer: 'mallory', state: ConversationState.joined);
+      app.debugAddConversation(c);
+      app.blockedUsernames = {'mallory'};
+
+      final callId = encodeCallId(Uint8List.fromList(List.generate(16, (i) => i + 3)));
+      bridge.fireIncoming(
+        NativeIncomingCallEvent(
+          uuid: 'native-uuid-1',
+          convId: c.id,
+          callId: callId,
+          caller: '',
+          video: false,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(c.incomingCall, isNull);
+      expect(bridge.dismissedUuids, ['native-uuid-1']);
+
+      // Control `end` dismisses by callId even when no local incomingCall.nativeUuid existed.
+      bridge.dismissedUuids.clear();
+      app.callsOnControl(
+        c,
+        ChatMessage(
+          seq: 12,
+          mine: false,
+          time: DateTime.now(),
+          text: '',
+          sender: 'mallory',
+          ctl: 'call',
+          data: {'id': callId, 'e': 'end'},
+        ),
+        live: true,
+      );
+      expect(bridge.dismissedUuids, [callId]);
     });
   });
 }

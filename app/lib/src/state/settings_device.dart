@@ -203,6 +203,8 @@ class DeviceSettings extends ChangeNotifier {
   static const _kDlFilesMb = 'device.dlFilesMb';
   static const _kDlImported = 'device.dlImported';
   static const _kPush = 'device.push';
+  static const _kPushPromptDismissed = 'device.pushPromptDismissed';
+  static const _kPushOptedOut = 'device.pushOptedOut';
   static const _kTerms = 'device.termsAccepted';
 
   /// Current version of Terms of Service & Privacy Policy required before sign-up/sign-in.
@@ -210,6 +212,10 @@ class DeviceSettings extends ChangeNotifier {
 
   String? _activeUser;
   String get _pushKey => _activeUser == null ? _kPush : '$_kPush.$_activeUser';
+  String get _pushPromptDismissedKey =>
+      _activeUser == null ? _kPushPromptDismissed : '$_kPushPromptDismissed.$_activeUser';
+  String get _pushOptedOutKey =>
+      _activeUser == null ? _kPushOptedOut : '$_kPushOptedOut.$_activeUser';
 
   /// Whether a PIN is set (cached, so the lock can be drawn without waiting for storage).
   bool hasPin = false;
@@ -220,6 +226,12 @@ class DeviceSettings extends ChangeNotifier {
   /// Push notifications are on for this device for the active account. Scoped per username so
   /// switching accounts on the same device never leaks push opt-in.
   bool pushOnHere = false;
+
+  /// True once the user dismissed or acted on the home notifications prompt for this account.
+  bool pushPromptDismissed = false;
+
+  /// True when the user explicitly disabled push notifications for this account on this device.
+  bool pushOptedOut = false;
 
   /// The persisted Terms version the person accepted on this device, or null if not yet accepted.
   String? termsAcceptedVersion;
@@ -253,6 +265,8 @@ class DeviceSettings extends ChangeNotifier {
     hideInSwitcher = (await _store.getString(_kHide)) != '0';
     blockScreenshots = (await _store.getString(_kNoCapture)) == '1';
     pushOnHere = (await _store.getString(_pushKey)) == '1';
+    pushPromptDismissed = (await _store.getString(_pushPromptDismissedKey)) == '1';
+    pushOptedOut = (await _store.getString(_pushOptedOutKey)) == '1';
     termsAcceptedVersion = await _store.getString(_kTerms);
     autoDownloadImages = (await _store.getString(_kDlImages)) != '0';
     autoDownloadVideos = (await _store.getString(_kDlVideos)) == '1';
@@ -268,8 +282,10 @@ class DeviceSettings extends ChangeNotifier {
   Future<void> setActiveUser(String? username) async {
     _activeUser = username;
     if (username == null) {
-      if (pushOnHere) {
+      if (pushOnHere || pushPromptDismissed || pushOptedOut) {
         pushOnHere = false;
+        pushPromptDismissed = false;
+        pushOptedOut = false;
         notifyListeners();
       }
       return;
@@ -285,13 +301,19 @@ class DeviceSettings extends ChangeNotifier {
       }
     }
     pushOnHere = val == '1';
+    pushPromptDismissed = (await _store.getString('$_kPushPromptDismissed.$username')) == '1';
+    pushOptedOut = (await _store.getString('$_kPushOptedOut.$username')) == '1';
     notifyListeners();
   }
 
   Future<void> clearPushForUser(String username) async {
     await _store.delete('$_kPush.$username');
+    await _store.delete('$_kPushPromptDismissed.$username');
+    await _store.delete('$_kPushOptedOut.$username');
     if (_activeUser == username) {
       pushOnHere = false;
+      pushPromptDismissed = false;
+      pushOptedOut = false;
       notifyListeners();
     }
   }
@@ -306,6 +328,18 @@ class DeviceSettings extends ChangeNotifier {
     pushOnHere = on;
     notifyListeners();
     await _store.putString(_pushKey, on ? '1' : '0');
+  }
+
+  Future<void> setPushPromptDismissed(bool dismissed) async {
+    pushPromptDismissed = dismissed;
+    notifyListeners();
+    await _store.putString(_pushPromptDismissedKey, dismissed ? '1' : '0');
+  }
+
+  Future<void> setPushOptedOut(bool optedOut) async {
+    pushOptedOut = optedOut;
+    notifyListeners();
+    await _store.putString(_pushOptedOutKey, optedOut ? '1' : '0');
   }
 
   Future<void> setLockTimeout(LockTimeout v) async {

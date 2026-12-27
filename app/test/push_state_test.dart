@@ -12,9 +12,67 @@ import 'package:yappitron/src/api/api_client.dart';
 import 'package:yappitron/src/core/backend.dart';
 import 'package:yappitron/src/core/yap_core.dart';
 import 'package:yappitron/src/data/local_store.dart';
+import 'package:yappitron/src/platform/native_call_bridge.dart';
 import 'package:yappitron/src/push/push_base.dart';
 import 'package:yappitron/src/state/app_state.dart';
 import 'package:yappitron/src/state/settings.dart';
+
+class FakeApnsRegistrar extends FakeRegistrar implements ApnsAwarePushRegistrar {
+  FakeApnsRegistrar({super.granted = true, this.allowFcm = false, this.allowApns = true});
+  bool allowFcm;
+  bool allowApns;
+  final List<String?> activeConversations = [];
+  int badgeClears = 0;
+  PushConfig? lastConfig;
+
+  @override
+  bool acceptsServerConfig({required bool fcm, required bool apns}) =>
+      (apns && allowApns) || (fcm && allowFcm);
+
+  @override
+  Future<PushRegistration?> subscribe(PushConfig cfg) async {
+    lastConfig = cfg;
+    if (!granted) return null;
+    if (cfg.apns && allowApns) {
+      return const ApnsRegistration(token: 'apns-tok-1', sandbox: true);
+    }
+    return super.subscribe(cfg);
+  }
+
+  @override
+  Future<void> setActiveConversation(String? conversationId) async {
+    activeConversations.add(conversationId);
+  }
+
+  @override
+  Future<void> clearBadge() async {
+    badgeClears++;
+  }
+}
+
+class _FakeCallKitBridge extends NativeCallBridge {
+  _FakeCallKitBridge({bool callKitEnabled = true, NativeVoipToken? initialToken})
+    : _enabled = callKitEnabled {
+    lastVoipToken = initialToken;
+  }
+
+  final bool _enabled;
+  final _voipCtrl = StreamController<NativeVoipToken>.broadcast();
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  bool get callKitEnabled => _enabled;
+
+  @override
+  Stream<NativeVoipToken> get onVoipToken => _voipCtrl.stream;
+
+  void emitVoipToken(NativeVoipToken token) {
+    lastVoipToken = token;
+    _voipCtrl.add(token);
+  }
+}
 
 class FakeRegistrar implements PushRegistrar {
   FakeRegistrar({this.granted = true});
@@ -93,11 +151,21 @@ void main() {
       PushServerConfig.fromJson({
         'web': {'vapid_public': 'AQ'},
         'fcm': false,
+        'apns': true,
+        'apns_voip': true,
       }).webVapid,
       'AQ',
     );
-    expect(PushServerConfig.fromJson({'web': null, 'fcm': true}).webVapid, isNull);
-    expect(PushServerConfig.fromJson({'web': null, 'fcm': true}).fcm, isTrue);
+    final cfg = PushServerConfig.fromJson({
+      'web': null,
+      'fcm': true,
+      'apns': true,
+      'apns_voip': true,
+    });
+    expect(cfg.webVapid, isNull);
+    expect(cfg.fcm, isTrue);
+    expect(cfg.apns, isTrue);
+    expect(cfg.apnsVoip, isTrue);
   });
 
   test('enabling sends the subscription with keys, show_sender and the mute map', () async {
@@ -227,5 +295,124 @@ void main() {
     registrar.isSupported = true;
     app.push.config = const PushServerConfig(fcm: false);
     expect(app.pushStatus, PushStatus.notSetUp);
+  });
+
+  test('ApnsAwarePushRegistrar negotiates apns config and forwards active conversation and badge clears', () async {
+    final sent = <Sent>[];
+    final app = YapApp(core: core, store: MemoryStore(), serverUrl: 'http://push.test');
+    app.api = ApiClient(
+      'http://push.test',
+      client: MockClient((req) async {
+        final body = req.body.isEmpty ? null : jsonDecode(req.body);
+        sent.add((method: req.method, path: req.url.path, body: body));
+        if (req.url.path == '/api/v1/push/config') {
+          return http.Response(
+            jsonEncode({'web': null, 'fcm': false, 'apns': true, 'apns_voip': true}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response('', 204);
+      }),
+    );
+    final registrar = FakeApnsRegistrar(allowFcm: false, allowApns: true);
+    app.push.registrar = registrar;
+    await app.debugActAs('alice');
+    await app.pushOnSignedIn();
+
+    expect(app.pushAvailable, isTrue);
+    expect(await app.enablePush(), PushResult.on);
+    expect(registrar.lastConfig?.apns, isTrue);
+    final body = puts(sent, '/api/v1/push/subscription').single.body as Map;
+    expect(body['kind'], 'apns');
+    expect(body['token'], 'apns-tok-1');
+    expect(body['sandbox'], isTrue);
+
+    app.openConversationId = 'chat-42';
+    app.syncPushActiveConversation();
+    expect(registrar.activeConversations.last, 'chat-42');
+
+    app.setForeground(false);
+    expect(registrar.activeConversations.last, isNull);
+    final clearsBefore = registrar.badgeClears;
+    app.setForeground(true);
+    expect(registrar.activeConversations.last, 'chat-42');
+    expect(registrar.badgeClears, clearsBefore + 1);
+    app.dispose();
+  });
+
+  test('iOS VoIP token auto-syncs even when pushOnHere is false, respects pushOptedOut, and cleans up on sign-out', () async {
+    final sent = <Sent>[];
+    final app = YapApp(core: core, store: MemoryStore(), serverUrl: 'http://push.test');
+    app.api = ApiClient(
+      'http://push.test',
+      client: MockClient((req) async {
+        final body = req.body.isEmpty ? null : jsonDecode(req.body);
+        sent.add((method: req.method, path: req.url.path, body: body));
+        if (req.url.path == '/api/v1/push/config') {
+          return http.Response(
+            jsonEncode({'web': null, 'fcm': false, 'apns': true, 'apns_voip': true}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response('', 204);
+      }),
+    );
+    final bridge = _FakeCallKitBridge(
+      callKitEnabled: true,
+      initialToken: const NativeVoipToken(token: 'voip-tok-1', sandbox: true),
+    );
+    app.calls.nativeBridge = bridge;
+    app.push.registrar = FakeApnsRegistrar();
+    await app.debugActAs('alice');
+    await app.updateSettings((s) => s.chatPrefs['c1'] = const ChatPref(muteUntil: -1));
+    sent.clear();
+
+    // pushOnHere is still false, yet VoIP syncs automatically because CallKit is enabled.
+    expect(app.device.pushOnHere, isFalse);
+    await app.pushOnSignedIn();
+    expect(puts(sent, '/api/v1/push/subscription'), isEmpty);
+    final voipPuts = puts(sent, '/api/v1/push/voip');
+    expect(voipPuts, hasLength(1));
+    expect(voipPuts.single.body, {
+      'token': 'voip-tok-1',
+      'sandbox': true,
+      'show_sender': false,
+      'muted': {'c1': -1},
+    });
+
+    // Updating show_sender while pushOnHere is false still re-syncs VoIP.
+    sent.clear();
+    await app.updateSettings((s) => s.notifyShowSender = true);
+    await wait(20);
+    expect(puts(sent, '/api/v1/push/voip'), hasLength(1));
+    expect((puts(sent, '/api/v1/push/voip').single.body as Map)['show_sender'], isTrue);
+
+    // Explicit disablePush sets pushOptedOut and prevents further VoIP auto-sync.
+    sent.clear();
+    await app.disablePush();
+    expect(app.device.pushOptedOut, isTrue);
+    expect(sent.where((s) => s.method == 'DELETE' && s.path == '/api/v1/push/voip'), hasLength(1));
+
+    sent.clear();
+    bridge.emitVoipToken(const NativeVoipToken(token: 'voip-tok-2', sandbox: false));
+    await wait(20);
+    expect(puts(sent, '/api/v1/push/voip'), isEmpty);
+
+    // Re-enabling clears pushOptedOut and force-syncs the latest VoIP token.
+    expect(await app.enablePush(), PushResult.on);
+    await wait(20);
+    expect(app.device.pushOptedOut, isFalse);
+    expect(app.device.pushPromptDismissed, isTrue);
+    expect(puts(sent, '/api/v1/push/voip'), hasLength(1));
+    expect((puts(sent, '/api/v1/push/voip').single.body as Map)['token'], 'voip-tok-2');
+
+    // Sign-out deletes VoIP row even if pushOnHere is false.
+    await app.device.setPushOnHere(false);
+    sent.clear();
+    await app.pushOnSignOut();
+    expect(sent.where((s) => s.method == 'DELETE' && s.path == '/api/v1/push/voip'), hasLength(1));
+    app.dispose();
   });
 }

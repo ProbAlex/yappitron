@@ -64,6 +64,7 @@ extension YapAppReceipts on YapApp {
   void setForeground(bool on) {
     if (foreground == on) return;
     foreground = on;
+    syncPushActiveConversation(clearBadge: on);
     if (_isMobilePlatform) {
       if (!on && calls.session == null) {
         _rt?.suspend();
@@ -77,6 +78,9 @@ extension YapAppReceipts on YapApp {
       if (c != null) scheduleReceipts(c);
       if (phase == Phase.signedIn && pushSupportedHere) {
         unawaited(pushRefreshPermission());
+      }
+      if (calls.session != null) {
+        _retryCallMediaOnForeground();
       }
     }
     _syncRingtoneState();

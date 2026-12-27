@@ -21,6 +21,7 @@ class CallSession {
     required this.groupId,
     required this.startedByMe,
     required this.media,
+    this.video = false,
     this.speakerphone = false,
     this.nativeUuid,
   });
@@ -35,6 +36,9 @@ class CallSession {
   final Uint8List groupId;
   final bool startedByMe;
   final CallMedia media;
+
+  /// Whether this call was started or joined as a video call.
+  final bool video;
 
   /// Native CallKit / Android CallService UUID tracking this call, if reported to the OS.
   String? nativeUuid;
@@ -54,6 +58,11 @@ class CallSession {
   bool mic = false;
   bool camera = false;
   bool screen = false;
+
+  /// Set when the user explicitly mutes their mic or turns off their camera so automatic
+  /// lock-screen/foreground recovery does not re-enable them unexpectedly.
+  bool userMutedMic = false;
+  bool userDisabledCamera = false;
 
   /// Whether audio is currently routed to the loudspeaker (mobile).
   bool speakerphone;

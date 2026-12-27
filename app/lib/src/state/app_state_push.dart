@@ -10,13 +10,21 @@ part of 'app_state.dart';
 
 /// The server's answer to GET /api/v1/push/config.
 class PushServerConfig {
-  const PushServerConfig({this.webVapid, this.fcm = false, this.apnsVoip = false});
+  const PushServerConfig({
+    this.webVapid,
+    this.fcm = false,
+    this.apns = false,
+    this.apnsVoip = false,
+  });
 
   /// The VAPID public key for browsers, or null when Web Push is off on this server.
   final String? webVapid;
 
   /// Native push through FCM is on on this server.
   final bool fcm;
+
+  /// Direct iOS APNs push is on on this server.
+  final bool apns;
 
   /// iOS PushKit VoIP call pushes through APNs are on on this server.
   final bool apnsVoip;
@@ -27,6 +35,7 @@ class PushServerConfig {
     return PushServerConfig(
       webVapid: vapid is String && vapid.isNotEmpty ? vapid : null,
       fcm: j['fcm'] == true,
+      apns: j['apns'] == true,
       apnsVoip: j['apns_voip'] == true,
     );
   }
@@ -61,6 +70,7 @@ class PushState {
   Timer? _subscriptionTimer;
   Timer? _expiryTimer;
   bool? _lastShowSender;
+  String? _lastSyncedVoipKey;
   void Function()? _settingsListener;
 
   /// The longest a timer may wait: browsers cap a timer at about 24 days, so longer mutes are
@@ -92,8 +102,22 @@ extension PushActions on YapApp {
   bool get pushAvailable {
     final c = push.config;
     if (c == null || !pushSupportedHere) return false;
-    return kIsWeb ? c.webVapid != null : c.fcm;
+    if (kIsWeb) return c.webVapid != null;
+    final r = push.registrar;
+    if (r is ApnsAwarePushRegistrar) {
+      return r.acceptsServerConfig(fcm: c.fcm, apns: c.apns);
+    }
+    return c.fcm || c.apns;
   }
+
+  /// Whether this device should register its iOS PushKit VoIP token with the server.
+  /// Decoupled from [device.pushOnHere] so iOS CallKit incoming calls work out of the box unless
+  /// the user explicitly opted out of notifications on this device.
+  bool get _shouldRegisterVoip =>
+      username != null &&
+      !device.pushOptedOut &&
+      (push.config?.apnsVoip ?? false) &&
+      (device.pushOnHere || calls.nativeBridge.callKitEnabled);
 
   PushStatus get pushStatus {
     if (!pushSupportedHere) return PushStatus.hidden;
@@ -126,7 +150,10 @@ extension PushActions on YapApp {
   /// permission only while the tap is fresh, so nothing awaits before the subscribe.
   Future<PushResult> enablePush() async {
     if (!pushAvailable) return PushResult.unavailable;
-    final reg = await push.registrar.subscribe(PushConfig(vapidPublic: push.config!.webVapid));
+    final c = push.config!;
+    final reg = await push.registrar.subscribe(
+      PushConfig(vapidPublic: c.webVapid, fcm: c.fcm, apns: c.apns),
+    );
     if (reg == null) {
       push.permission = await push.registrar.permission();
       _notifyStateChange(mlsChanged: false);
@@ -141,10 +168,12 @@ extension PushActions on YapApp {
       _notifyStateChange(mlsChanged: false);
       return PushResult.failed;
     }
+    await device.setPushOptedOut(false);
+    await device.setPushPromptDismissed(true);
     await device.setPushOnHere(true);
     await updateSettings((s) => s.notifyDesktop = true);
     _startPushListeners();
-    unawaited(_syncVoipToken());
+    unawaited(_syncVoipToken(force: true));
     return PushResult.on;
   }
 
@@ -166,6 +195,8 @@ extension PushActions on YapApp {
     } on ApiException {
       // Offline or VoIP not registered.
     }
+    push._lastSyncedVoipKey = null;
+    await device.setPushOptedOut(true);
     await device.setPushOnHere(false);
     await updateSettings((s) => s.notifyDesktop = false);
     push._cancelTimers();
@@ -178,16 +209,44 @@ extension PushActions on YapApp {
   Future<void> pushOnSignedIn() async {
     _startPushListeners();
     await pushRefresh();
-    await _resendRegistration();
-    await _syncVoipToken();
+    if (!kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.iOS &&
+        push.registrar is ApnsAwarePushRegistrar &&
+        !device.pushOnHere &&
+        !device.pushOptedOut &&
+        pushAvailable &&
+        push.permission == PushPermission.granted) {
+      final result = await enablePush();
+      if (result != PushResult.on) {
+        await _syncVoipToken();
+      }
+    } else {
+      await _resendRegistration();
+      await _syncVoipToken();
+    }
+    syncPushActiveConversation(clearBadge: foreground);
+  }
+
+  /// Informs direct-APNs native code which chat is open in the foreground and clears the app
+  /// badge on foreground resume.
+  void syncPushActiveConversation({bool clearBadge = false}) {
+    final r = push.registrar;
+    if (r is! ApnsAwarePushRegistrar) return;
+    unawaited(r.setActiveConversation(foreground ? openConversationId : null));
+    if (clearBadge && foreground) {
+      unawaited(r.clearBadge());
+    }
   }
 
   /// Sign-out or revocation: drop the platform subscription, remove server push & VoIP rows, and
   /// clear this account's local opt-in flag so the device receives nothing for a signed-out user.
   Future<void> pushOnSignOut() async {
     push._cancelTimers();
+    final hadVoip = push._lastSyncedVoipKey != null ||
+        calls.nativeBridge.lastVoipToken != null ||
+        calls.nativeBridge.callKitEnabled;
+    push._lastSyncedVoipKey = null;
     final wasOn = device.pushOnHere;
-    if (!wasOn && calls.nativeBridge.lastVoipToken == null) return;
     if (wasOn) {
       try {
         await push.registrar.unsubscribe();
@@ -198,7 +257,7 @@ extension PushActions on YapApp {
         // Offline or already revoked.
       }
     }
-    if (wasOn || calls.nativeBridge.lastVoipToken != null) {
+    if (wasOn || hadVoip) {
       try {
         await api.deleteVoipPush();
       } on ApiException {
@@ -217,7 +276,10 @@ extension PushActions on YapApp {
       _notifyStateChange(mlsChanged: false);
       return;
     }
-    final reg = await push.registrar.subscribe(PushConfig(vapidPublic: push.config!.webVapid));
+    final c = push.config!;
+    final reg = await push.registrar.subscribe(
+      PushConfig(vapidPublic: c.webVapid, fcm: c.fcm, apns: c.apns),
+    );
     if (reg != null) await _putRegistration(reg);
     await _syncVoipToken();
   }
@@ -233,19 +295,21 @@ extension PushActions on YapApp {
     }
   }
 
-  /// Uploads the iOS PushKit VoIP token when push is enabled on this device and the server
-  /// supports APNs VoIP pushes.
-  Future<void> _syncVoipToken([NativeVoipToken? explicit]) async {
+  /// Uploads the iOS PushKit VoIP token when VoIP registration is eligible and the server
+  /// supports APNs VoIP pushes. Deduplicated by token/sandbox/user/showSender unless [force].
+  Future<void> _syncVoipToken({NativeVoipToken? explicit, bool force = false}) async {
     final tok = explicit ?? calls.nativeBridge.lastVoipToken;
-    if (tok == null || !device.pushOnHere || username == null) return;
-    final cfg = push.config;
-    if (cfg != null && !cfg.apnsVoip) return;
+    if (tok == null || !_shouldRegisterVoip) return;
+    final key = '$username|${tok.token}|${tok.sandbox}|${settings.notifyShowSender}';
+    if (!force && push._lastSyncedVoipKey == key) return;
     try {
       await api.putVoipPush(
         token: tok.token,
         sandbox: tok.sandbox,
         showSender: settings.notifyShowSender,
+        muted: pushMuteMap(),
       );
+      push._lastSyncedVoipKey = key;
     } on ApiException {
       // Offline or server does not have APNs VoIP enabled.
     }
@@ -262,7 +326,7 @@ extension PushActions on YapApp {
       if (device.pushOnHere && username != null) unawaited(_putRegistration(reg));
     });
     push._voipSub = calls.nativeBridge.onVoipToken.listen((tok) {
-      if (device.pushOnHere && username != null) unawaited(_syncVoipToken(tok));
+      if (username != null) unawaited(_syncVoipToken(explicit: tok));
     });
     push._lastShowSender = settings.notifyShowSender;
     push._settingsListener = _pushSettingsChanged;
@@ -275,7 +339,12 @@ extension PushActions on YapApp {
     final now = settings.notifyShowSender;
     if (now == push._lastShowSender) return;
     push._lastShowSender = now;
-    if (device.pushOnHere && username != null) _scheduleSubscription();
+    if (username == null) return;
+    if (device.pushOnHere) {
+      _scheduleSubscription();
+    } else if (_shouldRegisterVoip) {
+      unawaited(_syncVoipToken());
+    }
   }
 
   void _scheduleSubscription() {
@@ -291,7 +360,7 @@ extension PushActions on YapApp {
   }
 
   Future<void> _sendPushMuted() async {
-    if (!device.pushOnHere || username == null) return;
+    if ((!device.pushOnHere && push._lastSyncedVoipKey == null) || username == null) return;
     try {
       await api.putPushMuted(pushMuteMap());
     } on ApiException {

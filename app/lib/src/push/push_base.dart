@@ -5,14 +5,18 @@
 /// What the platform says about notifications for this app or browser.
 enum PushPermission { granted, denied, prompt, unavailable }
 
-/// The settings the app needs before it can subscribe: the server's public VAPID key (web only).
+/// The settings the app needs before it can subscribe: the server's public VAPID key (web) and
+/// whether native FCM or direct iOS APNs push is enabled on the server.
 class PushConfig {
-  const PushConfig({this.vapidPublic});
+  const PushConfig({this.vapidPublic, this.fcm = false, this.apns = false});
   final String? vapidPublic;
+  final bool fcm;
+  final bool apns;
 }
 
 /// A subscription this device can hand to the server. The server takes a [WebPushRegistration]
-/// as `kind: "web"` and a [FcmRegistration] as `kind: "fcm"`.
+/// as `kind: "web"`, an [FcmRegistration] as `kind: "fcm"`, and an [ApnsRegistration] as
+/// `kind: "apns"`.
 sealed class PushRegistration {
   const PushRegistration();
 }
@@ -34,6 +38,13 @@ class FcmRegistration extends PushRegistration {
   final String platform;
 }
 
+/// A direct Apple Push Notification service device token from the iOS app.
+class ApnsRegistration extends PushRegistration {
+  const ApnsRegistration({required this.token, required this.sandbox});
+  final String token;
+  final bool sandbox;
+}
+
 /// The platform side. [supported] is false wherever pushes cannot work here (phones and tablets
 /// in a browser, unconfigured native builds, tests), and then the settings row is not shown.
 abstract interface class PushRegistrar {
@@ -53,6 +64,15 @@ abstract interface class PushRegistrar {
 
   /// A subscription the platform replaced by itself (native token refresh). Empty on web.
   Stream<PushRegistration> get onRefresh;
+}
+
+/// Optional platform capabilities for native registrars that know whether the server's FCM /
+/// direct APNs flags work on this OS, and can coordinate foreground conversation suppression and
+/// badge clearing.
+abstract interface class ApnsAwarePushRegistrar implements PushRegistrar {
+  bool acceptsServerConfig({required bool fcm, required bool apns});
+  Future<void> setActiveConversation(String? conversationId);
+  Future<void> clearBadge();
 }
 
 /// Desktop browsers get notifications. Phones and tablets do not: the setting is not offered
@@ -96,6 +116,13 @@ Map<String, Object?> pushSubscriptionBody(
     'kind': 'fcm',
     'token': r.token,
     'platform': r.platform,
+    'show_sender': showSender,
+    'muted': muted,
+  },
+  ApnsRegistration r => {
+    'kind': 'apns',
+    'token': r.token,
+    'sandbox': r.sandbox,
     'show_sender': showSender,
     'muted': muted,
   },

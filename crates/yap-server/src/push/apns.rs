@@ -1,10 +1,13 @@
-//! Direct Apple Push Notification service (APNs) HTTP/2 VoIP push client for iOS CallKit.
+//! Direct Apple Push Notification service (APNs) HTTP/2 push client for iOS (`alert`, `background`,
+//! and PushKit `voip`).
 //!
 //! Off unless `YAP_APNS_KEY_FILE`, `YAP_APNS_KEY_ID`, and `YAP_APNS_TEAM_ID` are set.
 //! Uses `reqwest` with HTTP/2 (ALPN over TLS to Apple) and `ring::signature::EcdsaKeyPair`
 //! (ES256 PKCS#8 `.p8` key) with an in-memory JWT cached for 50 minutes (Apple allows 60).
 //!
-//! No-logging posture: nothing here logs device tokens, URLs, or response errors.
+//! No-logging posture: only non-PII delivery diagnostics (`push_type`, `sandbox`, HTTP status and
+//! Apple reason code, or transport timeout/connect flags) are logged on failure — never device
+//! tokens, URLs, usernames, conversation IDs, or raw error text.
 
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -25,6 +28,7 @@ pub const PRODUCTION_BASE: &str = "https://api.push.apple.com";
 pub const SANDBOX_BASE: &str = "https://api.sandbox.push.apple.com";
 /// Apple rejects provider JWTs older than 60 minutes; rotate every 50 minutes.
 const JWT_TTL: Duration = Duration::from_secs(50 * 60);
+const MESSAGE_EXPIRATION_SECS: u64 = 3600;
 const CALL_EXPIRATION_SECS: u64 = 30;
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -37,6 +41,43 @@ pub struct VoipPayload<'a> {
     pub video: bool,
 }
 
+/// Kind of direct APNs `alert` push.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlertKind {
+    Message,
+    CallFallback,
+}
+
+/// Payload for a direct APNs `alert` push (new message, or time-sensitive call fallback).
+pub struct AlertPayload<'a> {
+    pub kind: AlertKind,
+    pub title: &'a str,
+    pub body: &'a str,
+    pub conversation: &'a str,
+    pub call_id: Option<&'a str>,
+    pub call_uuid: Option<&'a str>,
+    pub caller: Option<&'a str>,
+    pub video: bool,
+}
+
+/// Payload for a direct APNs `background` push cancelling a ringing call.
+pub struct CallCancelPayload<'a> {
+    pub conversation: &'a str,
+    pub call_id: &'a str,
+    pub call_uuid: &'a str,
+}
+
+struct ApnsRequest<'a> {
+    token: &'a str,
+    sandbox: bool,
+    topic: &'a str,
+    push_type: &'static str,
+    priority: &'static str,
+    expiration_secs: u64,
+    collapse_id: Option<&'a str>,
+    body: String,
+}
+
 #[derive(Debug)]
 pub enum LoadError {
     Read,
@@ -46,7 +87,8 @@ pub enum LoadError {
 pub struct Apns {
     key_id: String,
     team_id: String,
-    topic: String,
+    bundle_id: String,
+    voip_topic: String,
     /// Optional dev/test override URL (e.g. local mock server). `None` uses real Apple endpoints.
     base_override: Option<String>,
     key: EcdsaKeyPair,
@@ -90,7 +132,8 @@ impl Apns {
         Ok(Self {
             key_id: key_id.to_string(),
             team_id: team_id.to_string(),
-            topic: format!("{bundle_id}.voip"),
+            bundle_id: bundle_id.to_string(),
+            voip_topic: format!("{bundle_id}.voip"),
             base_override: base_override.map(|u| u.trim_end_matches('/').to_string()),
             key,
             client,
@@ -155,6 +198,54 @@ impl Apns {
         })
     }
 
+    /// JSON body sent to APNs for a direct `alert` push.
+    pub fn alert_body(payload: &AlertPayload<'_>) -> Value {
+        match payload.kind {
+            AlertKind::Message => json!({
+                "aps": {
+                    "alert": {
+                        "title": payload.title,
+                        "body": payload.body,
+                    },
+                    "sound": "default",
+                    "thread-id": payload.conversation,
+                },
+                "t": "msg",
+                "c": payload.conversation,
+            }),
+            AlertKind::CallFallback => json!({
+                "aps": {
+                    "alert": {
+                        "title": payload.title,
+                        "body": payload.body,
+                    },
+                    "sound": "default",
+                    "interruption-level": "time-sensitive",
+                    "thread-id": payload.conversation,
+                },
+                "t": "call",
+                "c": payload.conversation,
+                "call_id": payload.call_id.unwrap_or_default(),
+                "uuid": payload.call_uuid.unwrap_or_default(),
+                "caller": payload.caller.unwrap_or(payload.title),
+                "video": payload.video,
+            }),
+        }
+    }
+
+    /// JSON body sent to APNs for a `background` call-cancel push.
+    pub fn call_cancel_body(payload: &CallCancelPayload<'_>) -> Value {
+        json!({
+            "aps": {
+                "content-available": 1,
+            },
+            "t": "call_cancel",
+            "c": payload.conversation,
+            "call_id": payload.call_id,
+            "uuid": payload.call_uuid,
+        })
+    }
+
     /// Deliver one VoIP push. Retries once on 5xx, network failure, or expired provider token.
     /// Returns `Outcome::Gone` on `410` or `400 BadDeviceToken`/`Unregistered`.
     pub async fn send_voip(
@@ -163,47 +254,123 @@ impl Apns {
         sandbox: bool,
         payload: &VoipPayload<'_>,
     ) -> Outcome {
-        let url = self.device_url(token, sandbox);
-        let body = Self::body(payload).to_string();
+        self.send_raw(ApnsRequest {
+            token,
+            sandbox,
+            topic: &self.voip_topic,
+            push_type: "voip",
+            priority: "10",
+            expiration_secs: CALL_EXPIRATION_SECS,
+            collapse_id: None,
+            body: Self::body(payload).to_string(),
+        })
+        .await
+    }
+
+    /// Deliver one direct APNs `alert` push (new message or time-sensitive call fallback).
+    pub async fn send_alert(
+        &self,
+        token: &str,
+        sandbox: bool,
+        payload: &AlertPayload<'_>,
+    ) -> Outcome {
+        let expiration_secs = match payload.kind {
+            AlertKind::Message => MESSAGE_EXPIRATION_SECS,
+            AlertKind::CallFallback => CALL_EXPIRATION_SECS,
+        };
+        self.send_raw(ApnsRequest {
+            token,
+            sandbox,
+            topic: &self.bundle_id,
+            push_type: "alert",
+            priority: "10",
+            expiration_secs,
+            collapse_id: Some(payload.conversation),
+            body: Self::alert_body(payload).to_string(),
+        })
+        .await
+    }
+
+    /// Deliver one direct APNs `background` push cancelling a ringing call.
+    pub async fn send_call_cancel(
+        &self,
+        token: &str,
+        sandbox: bool,
+        payload: &CallCancelPayload<'_>,
+    ) -> Outcome {
+        self.send_raw(ApnsRequest {
+            token,
+            sandbox,
+            topic: &self.bundle_id,
+            push_type: "background",
+            priority: "5",
+            expiration_secs: CALL_EXPIRATION_SECS,
+            collapse_id: None,
+            body: Self::call_cancel_body(payload).to_string(),
+        })
+        .await
+    }
+
+    /// Unified HTTP/2 APNs delivery with 1x retry on transport failure, 5xx, or
+    /// `403 ExpiredProviderToken`, and `Outcome::Gone` on `410` or `400 BadDeviceToken`/`Unregistered`.
+    async fn send_raw(&self, req: ApnsRequest<'_>) -> Outcome {
+        let url = self.device_url(req.token, req.sandbox);
         for attempt in 0..2 {
             let Some(jwt) = self.bearer_jwt().await else {
                 return Outcome::Failed;
             };
             let expiration = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs() + CALL_EXPIRATION_SECS)
+                .map(|d| d.as_secs() + req.expiration_secs)
                 .unwrap_or(0);
-            let sent = self
+            let mut builder = self
                 .client
                 .post(&url)
                 .header("authorization", format!("bearer {jwt}"))
-                .header("apns-topic", &self.topic)
-                .header("apns-push-type", "voip")
-                .header("apns-priority", "10")
+                .header("apns-topic", req.topic)
+                .header("apns-push-type", req.push_type)
+                .header("apns-priority", req.priority)
                 .header("apns-expiration", expiration.to_string())
-                .header("content-type", "application/json")
-                .body(body.clone())
-                .send()
-                .await;
+                .header("content-type", "application/json");
+            if let Some(collapse_id) = req.collapse_id {
+                builder = builder.header("apns-collapse-id", collapse_id);
+            }
+            let sent = builder.body(req.body.clone()).send().await;
             let resp = match sent {
                 Ok(resp) => resp,
-                Err(_) if attempt == 0 => continue,
-                Err(_) => return Outcome::Failed,
+                Err(err) => {
+                    if attempt == 0 {
+                        continue;
+                    }
+                    tracing::warn!(
+                        push_type = req.push_type,
+                        sandbox = req.sandbox,
+                        timeout = err.is_timeout(),
+                        connect = err.is_connect(),
+                        "apns push transport failed"
+                    );
+                    return Outcome::Failed;
+                }
             };
             let status = resp.status();
             if status.is_success() {
                 return Outcome::Delivered;
             }
-            if status == reqwest::StatusCode::GONE {
-                return Outcome::Gone;
-            }
             let text = resp.text().await.unwrap_or_default();
             let reason = serde_json::from_str::<Value>(&text)
                 .ok()
                 .and_then(|v| v["reason"].as_str().map(str::to_owned));
-            if status == reqwest::StatusCode::BAD_REQUEST
-                && matches!(reason.as_deref(), Some("BadDeviceToken" | "Unregistered"))
+            if status == reqwest::StatusCode::GONE
+                || (status == reqwest::StatusCode::BAD_REQUEST
+                    && matches!(reason.as_deref(), Some("BadDeviceToken" | "Unregistered")))
             {
+                tracing::warn!(
+                    push_type = req.push_type,
+                    sandbox = req.sandbox,
+                    status = status.as_u16(),
+                    reason = reason.as_deref().unwrap_or("unknown"),
+                    "apns device token invalid or unregistered"
+                );
                 return Outcome::Gone;
             }
             if status == reqwest::StatusCode::FORBIDDEN
@@ -222,6 +389,13 @@ impl Apns {
             if status.is_server_error() && attempt == 0 {
                 continue;
             }
+            tracing::warn!(
+                push_type = req.push_type,
+                sandbox = req.sandbox,
+                status = status.as_u16(),
+                reason = reason.as_deref().unwrap_or("unknown"),
+                "apns push rejected"
+            );
             return Outcome::Failed;
         }
         Outcome::Failed
@@ -426,5 +600,231 @@ mod tests {
                 &B64.decode(parts[2]).unwrap(),
             )
             .expect("signature matches derived public key");
+    }
+
+    #[test]
+    fn alert_and_call_cancel_bodies_match_apns_schema() {
+        let msg = Apns::alert_body(&AlertPayload {
+            kind: AlertKind::Message,
+            title: "alice",
+            body: "New message",
+            conversation: "conv-1",
+            call_id: None,
+            call_uuid: None,
+            caller: None,
+            video: false,
+        });
+        assert_eq!(
+            msg,
+            json!({
+                "aps": {
+                    "alert": {
+                        "title": "alice",
+                        "body": "New message",
+                    },
+                    "sound": "default",
+                    "thread-id": "conv-1",
+                },
+                "t": "msg",
+                "c": "conv-1",
+            })
+        );
+
+        let call = Apns::alert_body(&AlertPayload {
+            kind: AlertKind::CallFallback,
+            title: "Yappitron",
+            body: "Incoming call",
+            conversation: "conv-2",
+            call_id: Some("cid-9"),
+            call_uuid: Some("uuid-9"),
+            caller: Some("Yappitron"),
+            video: true,
+        });
+        assert_eq!(
+            call,
+            json!({
+                "aps": {
+                    "alert": {
+                        "title": "Yappitron",
+                        "body": "Incoming call",
+                    },
+                    "sound": "default",
+                    "interruption-level": "time-sensitive",
+                    "thread-id": "conv-2",
+                },
+                "t": "call",
+                "c": "conv-2",
+                "call_id": "cid-9",
+                "uuid": "uuid-9",
+                "caller": "Yappitron",
+                "video": true,
+            })
+        );
+
+        let cancel = Apns::call_cancel_body(&CallCancelPayload {
+            conversation: "conv-2",
+            call_id: "cid-9",
+            call_uuid: "uuid-9",
+        });
+        assert_eq!(
+            cancel,
+            json!({
+                "aps": {
+                    "content-available": 1,
+                },
+                "t": "call_cancel",
+                "c": "conv-2",
+                "call_id": "cid-9",
+                "uuid": "uuid-9",
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn send_alert_and_call_cancel_emit_expected_headers_and_bodies() {
+        use std::collections::HashMap;
+        use std::sync::{Arc, Mutex};
+
+        use axum::Router;
+        use axum::body::Bytes;
+        use axum::extract::State;
+        use axum::http::{HeaderMap, StatusCode, Uri};
+
+        #[derive(Clone)]
+        struct Req {
+            path: String,
+            headers: HashMap<String, String>,
+            body: Value,
+        }
+
+        let captured: Arc<Mutex<Vec<Req>>> = Arc::default();
+        let app = Router::new()
+            .fallback(
+                |State(cap): State<Arc<Mutex<Vec<Req>>>>,
+                 uri: Uri,
+                 headers: HeaderMap,
+                 body: Bytes| async move {
+                    let hdrs = headers
+                        .iter()
+                        .map(|(k, v)| {
+                            (
+                                k.as_str().to_string(),
+                                v.to_str().unwrap_or_default().to_string(),
+                            )
+                        })
+                        .collect();
+                    let json_body: Value = serde_json::from_slice(&body).unwrap();
+                    cap.lock().unwrap().push(Req {
+                        path: uri.path().to_string(),
+                        headers: hdrs,
+                        body: json_body,
+                    });
+                    StatusCode::OK
+                },
+            )
+            .with_state(captured.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let rng = SystemRandom::new();
+        let doc = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+        let pem = der_to_pem(doc.as_ref());
+        let apns = Apns::from_pkcs8_pem(
+            &pem,
+            "KEY1234567",
+            "TEAM123456",
+            "tech.leafyserver.yappitron",
+            Some(base),
+        )
+        .unwrap();
+
+        let out = apns
+            .send_alert(
+                "tok-msg",
+                true,
+                &AlertPayload {
+                    kind: AlertKind::Message,
+                    title: "alice",
+                    body: "New message",
+                    conversation: "conv-1",
+                    call_id: None,
+                    call_uuid: None,
+                    caller: None,
+                    video: false,
+                },
+            )
+            .await;
+        assert_eq!(out, Outcome::Delivered);
+
+        let out = apns
+            .send_alert(
+                "tok-call",
+                false,
+                &AlertPayload {
+                    kind: AlertKind::CallFallback,
+                    title: "alice",
+                    body: "Incoming call",
+                    conversation: "conv-2",
+                    call_id: Some("cid-1"),
+                    call_uuid: Some("uuid-1"),
+                    caller: Some("alice"),
+                    video: true,
+                },
+            )
+            .await;
+        assert_eq!(out, Outcome::Delivered);
+
+        let out = apns
+            .send_call_cancel(
+                "tok-cancel",
+                true,
+                &CallCancelPayload {
+                    conversation: "conv-2",
+                    call_id: "cid-1",
+                    call_uuid: "uuid-1",
+                },
+            )
+            .await;
+        assert_eq!(out, Outcome::Delivered);
+
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 3);
+
+        // 1. AlertKind::Message
+        assert_eq!(reqs[0].path, "/3/device/tok-msg");
+        assert_eq!(reqs[0].headers["apns-topic"], "tech.leafyserver.yappitron");
+        assert_eq!(reqs[0].headers["apns-push-type"], "alert");
+        assert_eq!(reqs[0].headers["apns-priority"], "10");
+        assert_eq!(reqs[0].headers["apns-collapse-id"], "conv-1");
+        assert!(reqs[0].headers["apns-expiration"].parse::<u64>().is_ok());
+        assert_eq!(reqs[0].body["t"], "msg");
+        assert_eq!(reqs[0].body["c"], "conv-1");
+        assert_eq!(reqs[0].body["aps"]["thread-id"], "conv-1");
+        assert_eq!(reqs[0].body["aps"]["sound"], "default");
+
+        // 2. AlertKind::CallFallback
+        assert_eq!(reqs[1].path, "/3/device/tok-call");
+        assert_eq!(reqs[1].headers["apns-topic"], "tech.leafyserver.yappitron");
+        assert_eq!(reqs[1].headers["apns-push-type"], "alert");
+        assert_eq!(reqs[1].headers["apns-priority"], "10");
+        assert_eq!(reqs[1].headers["apns-collapse-id"], "conv-2");
+        assert_eq!(reqs[1].body["t"], "call");
+        assert_eq!(reqs[1].body["aps"]["interruption-level"], "time-sensitive");
+        assert_eq!(reqs[1].body["call_id"], "cid-1");
+        assert_eq!(reqs[1].body["uuid"], "uuid-1");
+        assert_eq!(reqs[1].body["caller"], "alice");
+        assert_eq!(reqs[1].body["video"], true);
+
+        // 3. CallCancel
+        assert_eq!(reqs[2].path, "/3/device/tok-cancel");
+        assert_eq!(reqs[2].headers["apns-topic"], "tech.leafyserver.yappitron");
+        assert_eq!(reqs[2].headers["apns-push-type"], "background");
+        assert_eq!(reqs[2].headers["apns-priority"], "5");
+        assert!(!reqs[2].headers.contains_key("apns-collapse-id"));
+        assert_eq!(reqs[2].body["aps"]["content-available"], 1);
+        assert_eq!(reqs[2].body["t"], "call_cancel");
+        assert_eq!(reqs[2].body["call_id"], "cid-1");
+        assert_eq!(reqs[2].body["uuid"], "uuid-1");
     }
 }

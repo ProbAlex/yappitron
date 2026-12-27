@@ -241,6 +241,15 @@ class NativeCallBridge {
       if (map.containsKey('audioSessionActivated')) {
         _audioSessionActivated = _bool(map['audioSessionActivated']);
       }
+      final voipToken = _str(map['voipToken']);
+      if (voipToken.isNotEmpty) {
+        final event = NativeVoipToken(
+          token: voipToken,
+          sandbox: _bool(map['voipSandbox']),
+        );
+        lastVoipToken = event;
+        if (!_voipTokens.isClosed) _voipTokens.add(event);
+      }
       final nested = map['launchCall'] ?? map['pendingCall'] ?? map['launch'];
       if (nested is Map) {
         return NativeLaunchCall.tryFromMap(nested.cast<Object?, Object?>());

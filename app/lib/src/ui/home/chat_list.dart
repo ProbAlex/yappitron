@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../api/realtime.dart';
+import '../../push/push_base.dart';
 import '../../state/app_state.dart';
 import '../../state/models.dart';
 import '../../state/receipt_policy.dart';
@@ -15,6 +16,7 @@ import '../groups/group_tiles.dart';
 import '../settings/settings_screen.dart';
 import '../strings/chat_actions.dart';
 import '../strings/home.dart';
+import '../strings/notifications.dart';
 import '../strings/settings.dart';
 import '../theme/theme.dart';
 import '../theme/skeleton.dart';
@@ -239,6 +241,27 @@ class _ChatListState extends State<ChatList> {
             title: Text(HomeStrings.title, style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700)),
           ),
           SliverToBoxAdapter(child: _toolbar(context, requestCount)),
+          SliverToBoxAdapter(
+            child: ListenableBuilder(
+              listenable: Listenable.merge([
+                app.rootChanges,
+                app.chatListChanges,
+                app.device,
+              ]),
+              builder: (context, _) {
+                final showPrompt =
+                    app.phase == Phase.signedIn &&
+                    app.recoveryKeyToShow == null &&
+                    app.push.configLoaded &&
+                    app.pushAvailable &&
+                    !app.device.pushOnHere &&
+                    !app.device.pushPromptDismissed &&
+                    app.push.permission == PushPermission.prompt;
+                if (!showPrompt) return const SizedBox.shrink();
+                return _PushPromptBanner(app: app);
+              },
+            ),
+          ),
           body,
           const SliverSafeArea(
             top: false,
@@ -531,6 +554,131 @@ class _AccountButton extends StatelessWidget {
             child: Text(HomeStrings.menuLogOut),
           ),
         ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Dismissible opt-in prompt shown once near the top of the chat list when push is available
+/// on this device and OS permission has not yet been requested.
+class _PushPromptBanner extends StatefulWidget {
+  const _PushPromptBanner({required this.app});
+  final YapApp app;
+
+  @override
+  State<_PushPromptBanner> createState() => _PushPromptBannerState();
+}
+
+class _PushPromptBannerState extends State<_PushPromptBanner> {
+  bool _busy = false;
+
+  void _turnOn() {
+    if (_busy) return;
+    setState(() => _busy = true);
+    unawaited(_runEnable());
+  }
+
+  Future<void> _runEnable() async {
+    final app = widget.app;
+    PushResult result;
+    try {
+      result = await app.enablePush();
+    } catch (_) {
+      result = PushResult.failed;
+    }
+    if (result == PushResult.declined) {
+      await app.device.setPushPromptDismissed(true);
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    final message = switch (result) {
+      PushResult.blocked => NotificationsStrings.blocked,
+      PushResult.declined => NotificationsStrings.declined,
+      PushResult.failed => NotificationsStrings.failed,
+      _ => null,
+    };
+    if (message != null) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.yap;
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        YapSpace.md,
+        YapSpace.xs,
+        YapSpace.md,
+        YapSpace.sm,
+      ),
+      child: Card(
+        color: colors.accentSoft,
+        child: Padding(
+          padding: const EdgeInsets.all(YapSpace.md),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Icon(
+                      Icons.notifications_outlined,
+                      color: colors.onAccentSoft,
+                    ),
+                  ),
+                  const SizedBox(width: YapSpace.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          NotificationsStrings.promptTitle,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            color: colors.onAccentSoft,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: YapSpace.xxs),
+                        Text(
+                          NotificationsStrings.promptSubtitle,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.onAccentSoft,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: YapSpace.sm),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: YapSpace.sm,
+                runSpacing: YapSpace.xs,
+                children: [
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => unawaited(widget.app.device.setPushPromptDismissed(true)),
+                    style: TextButton.styleFrom(
+                      foregroundColor: colors.onAccentSoft,
+                    ),
+                    child: const Text(NotificationsStrings.promptDismiss),
+                  ),
+                  FilledButton(
+                    onPressed: _busy ? null : _turnOn,
+                    child: const Text(NotificationsStrings.promptAction),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

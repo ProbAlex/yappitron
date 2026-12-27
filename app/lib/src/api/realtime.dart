@@ -40,6 +40,7 @@ class Realtime {
   void suspend() {
     if (_closed || _suspended) return;
     _suspended = true;
+    final wasAuthed = _authed;
     _authed = false;
     _retry?.cancel();
     _retry = null;
@@ -49,7 +50,14 @@ class Realtime {
     _pongTimeout = null;
     final ch = _channel;
     _channel = null;
-    if (ch != null) unawaited(ch.sink.close().catchError((Object _) {}));
+    if (ch != null) {
+      if (wasAuthed) {
+        try {
+          ch.sink.add(jsonEncode({'t': 'bg'}));
+        } catch (_) {}
+      }
+      unawaited(ch.sink.close().catchError((Object _) {}));
+    }
     if (!_status.isClosed) _status.add(RealtimeStatus.offline);
   }
 

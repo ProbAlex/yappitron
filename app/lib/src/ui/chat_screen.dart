@@ -193,6 +193,7 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
 
   void _initConversation() {
     app.openConversationId = widget.conversationId;
+    app.syncPushActiveConversation();
     unawaited(app.ensureMessagesLoaded(widget.conversationId));
     _timelineCacheKey = null;
     _pinsCacheKey = null;
@@ -246,6 +247,7 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
       _detachListeners(oldWidget.app, oldWidget.conversationId);
       if (oldWidget.app.openConversationId == oldWidget.conversationId) {
         oldWidget.app.openConversationId = null;
+        oldWidget.app.syncPushActiveConversation();
       }
       _voicePlayback.dispose();
       _voicePlayback = VoicePlayback(app, widget.conversationId);
@@ -283,6 +285,7 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
     _metaSignal.dispose();
     if (app.openConversationId == widget.conversationId) {
       app.openConversationId = null;
+      app.syncPushActiveConversation();
     }
     _highlightTimer?.cancel();
     _undoTimer?.cancel();

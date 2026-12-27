@@ -31,4 +31,9 @@ abstract final class NotificationsStrings {
   static const openSettings = 'Open Settings';
   static const declined = 'Notifications stayed off.';
   static const failed = 'Could not turn on notifications. Check your connection and try again.';
+
+  static const promptTitle = 'Turn on notifications';
+  static const promptSubtitle = 'Get alerted for new messages and incoming calls.';
+  static const promptAction = 'Turn on';
+  static const promptDismiss = 'Not now';
 }

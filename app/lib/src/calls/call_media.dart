@@ -42,7 +42,15 @@ enum CallMediaStatus { idle, connecting, connected, reconnecting, disconnected }
 
 abstract interface class CallMedia {
   /// Connects to [url] with [token]. [key] is installed at [keyIndex] before the first frame.
-  Future<void> connect({required Uri url, required String token, required Uint8List key, required int keyIndex});
+  /// [initialSpeaker] sets the preferred speakerphone route before connecting (without forcing
+  /// over Bluetooth/headsets).
+  Future<void> connect({
+    required Uri url,
+    required String token,
+    required Uint8List key,
+    required int keyIndex,
+    bool initialSpeaker = false,
+  });
 
   /// Makes [key] decodable under [index] (receive side). Keys already installed stay installed.
   Future<void> installKey(Uint8List key, int index);

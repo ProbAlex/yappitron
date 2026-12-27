@@ -3,6 +3,10 @@ import CallKit
 import Flutter
 import Foundation
 import PushKit
+import UIKit
+#if canImport(livekit_client)
+import livekit_client
+#endif
 
 /// Native iOS PushKit (VoIP) + CallKit bridge for `tech.leafyserver.yappitron/callkit`.
 ///
@@ -26,6 +30,18 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
     let isOutgoing: Bool
   }
 
+  private static var isSandbox: Bool {
+    #if DEBUG
+    return true
+    #else
+    return false
+    #endif
+  }
+
+  /// Invoked on the main thread when a killed/locked-state VoIP push or CallKit answer needs
+  /// the shared `FlutterEngine` booted immediately.
+  var onNeedsFlutterEngine: (() -> Void)?
+
   private var channel: FlutterMethodChannel?
   private var provider: CXProvider?
   private let callController = CXCallController()
@@ -35,11 +51,13 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
   private var externalToNativeUuid: [String: UUID] = [:]
   private var appInitiatedAnswers: Set<UUID> = []
   private var appInitiatedEnds: Set<UUID> = []
-  private var appInitiatedMutes: [UUID: Bool] = [:]
+  private var appInitiatedMutes: [UUID: [Bool]] = [:]
+  private var ringTimers: [UUID: DispatchSourceTimer] = [:]
 
   private var cachedVoipTokenHex: String?
   private var pendingLaunchCall: [String: Any]?
   private var isPrepared = false
+  private var isDartReady = false
   private var isAudioSessionActivated = false
 
   private let callKitUnavailableInRegion: Bool
@@ -71,8 +89,29 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
     }
   }
 
+  /// Called from `SceneDelegate.sceneDidBecomeActive` so a first-time CallKit call answered on
+  /// the Lock Screen immediately prompts for microphone access and enables audio input once unlocked.
+  func onSceneDidBecomeActive() {
+    guard isAudioSessionActivated, !activeCalls.isEmpty else { return }
+    let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+    guard micStatus == .notDetermined else { return }
+    AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+      DispatchQueue.main.async {
+        guard let self = self, self.isAudioSessionActivated else { return }
+        self.setLiveKitAudioEngine(inputAvailable: granted, outputAvailable: true)
+        if granted, self.channel != nil && self.isDartReady {
+          self.invokeOnMain("onAudioSessionActivated", arguments: nil)
+        }
+      }
+    }
+  }
+
   /// Dismisses an active or ringing incoming CallKit call (e.g. from a background `call_cancel` push).
-  func dismissIncomingCall(externalUuid: String, reason: CXCallEndedReason = .remoteEnded) {
+  func dismissIncomingCall(
+    externalUuid: String,
+    reason: CXCallEndedReason = .remoteEnded,
+    notifyDart: Bool = true
+  ) {
     guard !externalUuid.isEmpty else { return }
     let work = {
       self.clearPendingIfMatching(externalUuid: externalUuid)
@@ -82,13 +121,27 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
       else {
         return
       }
-      if let record = self.activeCalls.removeValue(forKey: nativeUuid) {
+      let record = self.activeCalls.removeValue(forKey: nativeUuid)
+      if let record = record {
         self.externalToNativeUuid.removeValue(forKey: record.externalUuid)
         self.clearPendingIfMatching(externalUuid: record.externalUuid)
       }
+      self.cancelRingTimer(for: nativeUuid)
       self.externalToNativeUuid.removeValue(forKey: externalUuid)
       self.appInitiatedAnswers.remove(nativeUuid)
+      self.appInitiatedEnds.remove(nativeUuid)
+      self.appInitiatedMutes.removeValue(forKey: nativeUuid)
+      if self.activeCalls.isEmpty && !self.isAudioSessionActivated {
+        self.setLiveKitAudioEngine(available: true)
+      }
       self.provider?.reportCall(with: nativeUuid, endedAt: Date(), reason: reason)
+      if notifyDart, let record = record, self.channel != nil && self.isDartReady {
+        self.invokeOnMain("onEndCall", arguments: [
+          "uuid": record.externalUuid,
+          "convId": record.convId,
+          "callId": record.callId,
+        ])
+      }
     }
     if Thread.isMainThread {
       work()
@@ -104,14 +157,17 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
 
     switch call.method {
     case "init":
+      isDartReady = true
       prepareEarly()
-      if let tokenHex = cachedVoipTokenHex {
-        emitVoipToken(tokenHex)
-      }
       var response: [String: Any] = [
         "callKitEnabled": !callKitUnavailableInRegion,
         "audioSessionActivated": isAudioSessionActivated,
       ]
+      if let tokenHex = cachedVoipTokenHex {
+        response["voipToken"] = tokenHex
+        response["voipSandbox"] = Self.isSandbox
+        emitVoipToken(tokenHex)
+      }
       if let launchPayload = pendingLaunchCall {
         pendingLaunchCall = nil
         for (key, value) in launchPayload {
@@ -156,8 +212,19 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
 
       let transaction = CXTransaction(action: startAction)
       callController.request(transaction) { [weak self] error in
-        if error == nil {
-          self?.provider?.reportOutgoingCall(with: nativeUuid, startedConnectingAt: Date())
+        guard error == nil else { return }
+        DispatchQueue.main.async {
+          guard let self = self, let provider = self.provider else { return }
+          let update = CXCallUpdate()
+          update.remoteHandle = handle
+          update.localizedCallerName = handleName
+          update.hasVideo = video
+          update.supportsHolding = false
+          update.supportsGrouping = false
+          update.supportsUngrouping = false
+          update.supportsDTMF = false
+          provider.reportCall(with: nativeUuid, updated: update)
+          provider.reportOutgoingCall(with: nativeUuid, startedConnectingAt: Date())
         }
       }
       result(nil)
@@ -173,11 +240,14 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
       }
       if let nativeUuid = lookupUuid(for: uuidStr) ?? lookupUuidByCallId(uuidStr),
          activeCalls[nativeUuid] != nil {
+        cancelRingTimer(for: nativeUuid)
         appInitiatedAnswers.insert(nativeUuid)
         let answerAction = CXAnswerCallAction(call: nativeUuid)
         callController.request(CXTransaction(action: answerAction)) { [weak self] error in
           if error != nil {
-            self?.appInitiatedAnswers.remove(nativeUuid)
+            DispatchQueue.main.async {
+              self?.appInitiatedAnswers.remove(nativeUuid)
+            }
           }
         }
       }
@@ -209,11 +279,21 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
       }
       let muted = args["muted"] as? Bool ?? false
       if let nativeUuid = lookupUuid(for: uuidStr) {
-        appInitiatedMutes[nativeUuid] = muted
+        appInitiatedMutes[nativeUuid, default: []].append(muted)
         let action = CXSetMutedCallAction(call: nativeUuid, muted: muted)
         callController.request(CXTransaction(action: action)) { [weak self] error in
           if error != nil {
-            self?.appInitiatedMutes.removeValue(forKey: nativeUuid)
+            DispatchQueue.main.async {
+              guard let self = self else { return }
+              if var queue = self.appInitiatedMutes[nativeUuid], !queue.isEmpty {
+                queue.removeLast()
+                if queue.isEmpty {
+                  self.appInitiatedMutes.removeValue(forKey: nativeUuid)
+                } else {
+                  self.appInitiatedMutes[nativeUuid] = queue
+                }
+              }
+            }
           }
         }
       }
@@ -228,7 +308,7 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
         result(nil)
         return
       }
-      dismissIncomingCall(externalUuid: uuidStr, reason: .answeredElsewhere)
+      dismissIncomingCall(externalUuid: uuidStr, reason: .answeredElsewhere, notifyDart: false)
       result(nil)
 
     default:
@@ -238,21 +318,38 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
 
   private func endCall(externalUuid: String, reason: String) {
     clearPendingIfMatching(externalUuid: externalUuid)
-    guard let nativeUuid = lookupUuid(for: externalUuid) else { return }
+    guard let nativeUuid = lookupUuid(for: externalUuid) ?? lookupUuidByCallId(externalUuid) else {
+      return
+    }
 
-    activeCalls.removeValue(forKey: nativeUuid)
+    cancelRingTimer(for: nativeUuid)
+    if let record = activeCalls.removeValue(forKey: nativeUuid) {
+      externalToNativeUuid.removeValue(forKey: record.externalUuid)
+      clearPendingIfMatching(externalUuid: record.externalUuid)
+    }
     externalToNativeUuid.removeValue(forKey: externalUuid)
+    appInitiatedAnswers.remove(nativeUuid)
+    appInitiatedMutes.removeValue(forKey: nativeUuid)
 
     if reason == "localEnded" {
       appInitiatedEnds.insert(nativeUuid)
       let endAction = CXEndCallAction(call: nativeUuid)
       callController.request(CXTransaction(action: endAction)) { [weak self] error in
         if error != nil {
-          self?.appInitiatedEnds.remove(nativeUuid)
-          self?.provider?.reportCall(with: nativeUuid, endedAt: Date(), reason: .remoteEnded)
+          DispatchQueue.main.async {
+            guard let self = self else { return }
+            self.appInitiatedEnds.remove(nativeUuid)
+            if self.activeCalls.isEmpty && !self.isAudioSessionActivated {
+              self.setLiveKitAudioEngine(available: true)
+            }
+            self.provider?.reportCall(with: nativeUuid, endedAt: Date(), reason: .remoteEnded)
+          }
         }
       }
     } else {
+      if activeCalls.isEmpty && !isAudioSessionActivated {
+        setLiveKitAudioEngine(available: true)
+      }
       let cxReason: CXCallEndedReason
       switch reason {
       case "remoteEnded":
@@ -315,9 +412,9 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
 
     let nativeUuid = uuidCandidate.flatMap(UUID.init(uuidString:)) ?? UUID()
     let externalUuid = uuidCandidate ?? nativeUuid.uuidString.lowercased()
-    let effectiveCallId = callId.isEmpty ? externalUuid : callId
+    let effectiveCallId = callId.isEmpty ? (uuidCandidate ?? "") : callId
 
-    let isMalformedOrCancel = (pushType == "call_cancel") || (convId.isEmpty && callId.isEmpty && uuidCandidate == nil)
+    let isMalformedOrCancel = (pushType == "call_cancel") || convId.isEmpty || effectiveCallId.isEmpty
 
     let update = CXCallUpdate()
     update.remoteHandle = CXHandle(type: .generic, value: caller)
@@ -338,6 +435,8 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
       return
     }
 
+    setLiveKitAudioEngine(available: false)
+
     let record = CallRecord(
       uuid: nativeUuid,
       externalUuid: externalUuid,
@@ -351,19 +450,33 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
     externalToNativeUuid[externalUuid] = nativeUuid
 
     provider.reportNewIncomingCall(with: nativeUuid, update: update) { [weak self] error in
-      if error != nil {
-        self?.activeCalls.removeValue(forKey: nativeUuid)
-        self?.externalToNativeUuid.removeValue(forKey: externalUuid)
-      } else {
-        self?.deliverIncomingCall(record)
+      let finish = {
+        if error != nil {
+          self?.cancelRingTimer(for: nativeUuid)
+          self?.activeCalls.removeValue(forKey: nativeUuid)
+          self?.externalToNativeUuid.removeValue(forKey: externalUuid)
+          if self?.activeCalls.isEmpty == true && self?.isAudioSessionActivated == false {
+            self?.setLiveKitAudioEngine(available: true)
+          }
+        } else {
+          self?.startRingTimer(for: nativeUuid)
+          self?.deliverIncomingCall(record)
+          self?.requestFlutterEngine()
+        }
+        completion()
       }
-      completion()
+      if Thread.isMainThread {
+        finish()
+      } else {
+        DispatchQueue.main.async(execute: finish)
+      }
     }
   }
 
   // MARK: - CXProviderDelegate
 
   func providerDidReset(_ provider: CXProvider) {
+    cancelAllRingTimers()
     isAudioSessionActivated = false
     activeCalls.removeAll()
     externalToNativeUuid.removeAll()
@@ -371,29 +484,38 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
     appInitiatedEnds.removeAll()
     appInitiatedMutes.removeAll()
     pendingLaunchCall = nil
+    setLiveKitAudioEngine(available: true)
   }
 
   func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
     let isVideo = activeCalls[action.callUUID]?.video ?? action.isVideo
+    setLiveKitAudioEngine(available: false)
     configureAudioSession(video: isVideo)
     action.fulfill()
   }
 
   func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
+    cancelRingTimer(for: action.callUUID)
     let wasAppInitiated = appInitiatedAnswers.remove(action.callUUID) != nil
     guard let record = activeCalls[action.callUUID] else {
       action.fail()
       return
     }
+    if !isAudioSessionActivated {
+      setLiveKitAudioEngine(available: false)
+    }
     configureAudioSession(video: record.video)
     if !wasAppInitiated {
       deliverAnswerCall(record)
     }
+    requestFlutterEngine()
     action.fulfill()
   }
 
   func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
+    cancelRingTimer(for: action.callUUID)
     appInitiatedAnswers.remove(action.callUUID)
+    appInitiatedMutes.removeValue(forKey: action.callUUID)
     let wasAppInitiated = appInitiatedEnds.remove(action.callUUID) != nil
     let record = activeCalls.removeValue(forKey: action.callUUID)
     if let record = record {
@@ -407,11 +529,22 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
         ])
       }
     }
+    if activeCalls.isEmpty && !isAudioSessionActivated {
+      setLiveKitAudioEngine(available: true)
+    }
     action.fulfill()
   }
 
   func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
-    let expected = appInitiatedMutes.removeValue(forKey: action.callUUID)
+    var expected: Bool?
+    if var queue = appInitiatedMutes[action.callUUID], !queue.isEmpty {
+      expected = queue.removeFirst()
+      if queue.isEmpty {
+        appInitiatedMutes.removeValue(forKey: action.callUUID)
+      } else {
+        appInitiatedMutes[action.callUUID] = queue
+      }
+    }
     if expected != action.isMuted {
       let externalUuid = activeCalls[action.callUUID]?.externalUuid ?? action.callUUID.uuidString.lowercased()
       invokeOnMain("onMuteChanged", arguments: [
@@ -424,12 +557,34 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
 
   func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
     isAudioSessionActivated = true
-    invokeOnMain("onAudioSessionActivated", arguments: nil)
+    let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+    if micStatus == .notDetermined,
+       UIApplication.shared.applicationState == .active {
+      // Enable output immediately while prompting for microphone so remote audio starts without delay.
+      setLiveKitAudioEngine(inputAvailable: false, outputAvailable: true)
+      AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+        DispatchQueue.main.async {
+          guard let self = self, self.isAudioSessionActivated else { return }
+          self.setLiveKitAudioEngine(inputAvailable: granted, outputAvailable: true)
+          if self.channel != nil && self.isDartReady {
+            self.invokeOnMain("onAudioSessionActivated", arguments: nil)
+          }
+        }
+      }
+      return
+    }
+    setLiveKitAudioEngine(inputAvailable: micStatus == .authorized, outputAvailable: true)
+    if channel != nil && isDartReady {
+      invokeOnMain("onAudioSessionActivated", arguments: nil)
+    }
   }
 
   func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
     isAudioSessionActivated = false
-    invokeOnMain("onAudioSessionDeactivated", arguments: nil)
+    setLiveKitAudioEngine(available: false)
+    if channel != nil && isDartReady {
+      invokeOnMain("onAudioSessionDeactivated", arguments: nil)
+    }
   }
 
   // MARK: - Helpers
@@ -462,20 +617,82 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
     }
   }
 
-  private func emitVoipToken(_ tokenHex: String) {
-    #if DEBUG
-    let isSandbox = true
-    #else
-    let isSandbox = false
+  private func setLiveKitAudioEngine(available: Bool) {
+    setLiveKitAudioEngine(inputAvailable: available, outputAvailable: available)
+  }
+
+  private func setLiveKitAudioEngine(inputAvailable: Bool, outputAvailable: Bool) {
+    #if canImport(livekit_client)
+    LiveKitPlugin.setEngineAvailability(
+      isInputAvailable: inputAvailable,
+      isOutputAvailable: outputAvailable
+    )
     #endif
+  }
+
+  private func requestFlutterEngine() {
+    let notify = { [weak self] in
+      self?.onNeedsFlutterEngine?()
+    }
+    if Thread.isMainThread {
+      notify()
+    } else {
+      DispatchQueue.main.async(execute: notify)
+    }
+  }
+
+  private func startRingTimer(for nativeUuid: UUID) {
+    cancelRingTimer(for: nativeUuid)
+    let timer = DispatchSource.makeTimerSource(queue: .main)
+    timer.schedule(deadline: .now() + 60.0)
+    timer.setEventHandler { [weak self] in
+      guard let self = self else { return }
+      self.cancelRingTimer(for: nativeUuid)
+      guard let record = self.activeCalls.removeValue(forKey: nativeUuid) else { return }
+      self.externalToNativeUuid.removeValue(forKey: record.externalUuid)
+      self.clearPendingIfMatching(externalUuid: record.externalUuid)
+      self.appInitiatedAnswers.remove(nativeUuid)
+      self.appInitiatedEnds.remove(nativeUuid)
+      self.appInitiatedMutes.removeValue(forKey: nativeUuid)
+      if self.activeCalls.isEmpty && !self.isAudioSessionActivated {
+        self.setLiveKitAudioEngine(available: true)
+      }
+      self.provider?.reportCall(with: nativeUuid, endedAt: Date(), reason: .unanswered)
+      if self.channel != nil && self.isDartReady {
+        self.invokeOnMain("onEndCall", arguments: [
+          "uuid": record.externalUuid,
+          "convId": record.convId,
+          "callId": record.callId,
+        ])
+      }
+    }
+    ringTimers[nativeUuid] = timer
+    timer.resume()
+  }
+
+  private func cancelRingTimer(for nativeUuid: UUID) {
+    if let timer = ringTimers.removeValue(forKey: nativeUuid) {
+      timer.cancel()
+    }
+  }
+
+  private func cancelAllRingTimers() {
+    for timer in ringTimers.values {
+      timer.cancel()
+    }
+    ringTimers.removeAll()
+  }
+
+  private func emitVoipToken(_ tokenHex: String) {
+    guard channel != nil && isDartReady else { return }
     invokeOnMain("onVoipToken", arguments: [
       "token": tokenHex,
-      "sandbox": isSandbox,
+      "sandbox": Self.isSandbox,
     ])
   }
 
   private func deliverIncomingCall(_ record: CallRecord) {
-    if channel != nil {
+    if channel != nil && isDartReady {
       invokeOnMain("onIncomingCall", arguments: [
         "uuid": record.externalUuid,
         "convId": record.convId,
@@ -496,7 +713,7 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
   }
 
   private func deliverAnswerCall(_ record: CallRecord) {
-    if channel != nil {
+    if channel != nil && isDartReady {
       clearPendingIfMatching(externalUuid: record.externalUuid)
       invokeOnMain("onAnswerCall", arguments: [
         "uuid": record.externalUuid,
@@ -518,7 +735,8 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
 
   private func invokeOnMain(_ method: String, arguments: Any?) {
     DispatchQueue.main.async { [weak self] in
-      self?.channel?.invokeMethod(method, arguments: arguments)
+      guard let self = self, self.isDartReady, let channel = self.channel else { return }
+      channel.invokeMethod(method, arguments: arguments)
     }
   }
 

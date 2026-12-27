@@ -87,6 +87,30 @@ class MessageSounds {
 
   bool get isRinging => _ringing;
 
+  static final AudioContext _ambientAudioContext = AudioContext(
+    // On iOS, `.ambient` mixes with other audio automatically (and audioplayers asserts against
+    // passing `mixWithOthers` explicitly with `.ambient`), so tones never clobber CallKit/WebRTC's
+    // `.playAndRecord` audio session.
+    iOS: AudioContextIOS(category: AVAudioSessionCategory.ambient),
+  );
+
+  Future<AudioPlayer> _ensurePlayer({required bool ring}) async {
+    final existing = ring ? _ringPlayer : _player;
+    if (existing != null) return existing;
+    final player = AudioPlayer();
+    if (ring) {
+      _ringPlayer = player;
+    } else {
+      _player = player;
+    }
+    try {
+      await player.setAudioContext(_ambientAudioContext);
+    } catch (_) {
+      // Best effort: tests or platforms without audio session configuration.
+    }
+    return player;
+  }
+
   static bool _hasServicesBinding() {
     try {
       ServicesBinding.instance;
@@ -109,7 +133,8 @@ class MessageSounds {
     _starting = true;
     final generation = _generation;
     try {
-      final player = _player ??= AudioPlayer();
+      final player = await _ensurePlayer(ring: false);
+      if (_disposed || generation != _generation) return;
       await player.stop();
       if (!_disposed && generation == _generation) {
         final managed = incoming
@@ -131,7 +156,8 @@ class MessageSounds {
     if (!_hasServicesBinding()) return;
     final gen = ++_ringGeneration;
     try {
-      final player = _ringPlayer ??= AudioPlayer();
+      final player = await _ensurePlayer(ring: true);
+      if (_disposed || !_ringing || gen != _ringGeneration) return;
       await player.setReleaseMode(ReleaseMode.loop);
       if (_disposed || !_ringing || gen != _ringGeneration) return;
       final managed = _ringSource ??= ManagedSoundSource(callRingtone());

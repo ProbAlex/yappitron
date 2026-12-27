@@ -88,6 +88,15 @@ final List<SettingsSectionInfo> settingsSections = [
     build: (app, t) => AppearanceSection(app: app, largeTitle: t),
   ),
   SettingsSectionInfo(
+    id: 'notifications',
+    title: NotificationsStrings.navTitle,
+    help: NotificationsStrings.navHelp,
+    icon: Icons.notifications_outlined,
+    tone: SettingsTone.accent,
+    visible: (app) => app.pushSupportedHere,
+    build: (app, t) => NotificationsSection(app: app, largeTitle: t),
+  ),
+  SettingsSectionInfo(
     id: 'security',
     title: SettingsStrings.security,
     help: SettingsStrings.securityNav,
@@ -118,15 +127,6 @@ final List<SettingsSectionInfo> settingsSections = [
     icon: Icons.info_outline,
     tone: SettingsTone.muted,
     build: (app, t) => AboutSection(app: app, largeTitle: t),
-  ),
-  SettingsSectionInfo(
-    id: 'notifications',
-    title: NotificationsStrings.navTitle,
-    help: NotificationsStrings.navHelp,
-    icon: Icons.notifications_outlined,
-    tone: SettingsTone.accent,
-    visible: (app) => app.pushSupportedHere,
-    build: (app, t) => NotificationsSection(app: app, largeTitle: t),
   ),
 ];
 

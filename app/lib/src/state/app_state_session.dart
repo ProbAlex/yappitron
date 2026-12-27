@@ -117,6 +117,7 @@ extension YapAppSession on YapApp {
     _notifyStateChange();
     _armExpiry();
     if (!_multiTabConflict) {
+      _startPushListeners();
       if (_rt == null) _startRealtime();
       unawaited(loadCallsConfig());
       unawaited(
@@ -401,6 +402,7 @@ extension YapAppSession on YapApp {
     _pushSessionInit[this] = false;
     push.configLoaded = false;
     push.config = null;
+    push._lastSyncedVoipKey = null;
     settings = AppSettings();
     _lookupCache.clear();
     _sync.reset();
@@ -427,6 +429,7 @@ extension YapAppSession on YapApp {
     recoveryKeyToShow = null;
     linkFingerprint = null;
     openConversationId = null;
+    syncPushActiveConversation();
     link = RealtimeStatus.offline;
   }
 
@@ -522,6 +525,8 @@ extension YapAppSession on YapApp {
       'archive_erase.$name',
       'pending_delete.$name',
       'device.push.$name',
+      'device.pushPromptDismissed.$name',
+      'device.pushOptedOut.$name',
     ]) {
       await store.delete(k);
     }

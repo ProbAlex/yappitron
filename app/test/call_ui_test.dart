@@ -1395,6 +1395,37 @@ void main() {
     },
   );
 
+  testWidgets('IncomingCallBanner shows Video call and preserves video: true when accepting', (tester) async {
+    const convId = '00000000-0000-4000-8000-0000000000e9';
+    final api = _JoinApi(callId);
+    final h = joinHarness('incoming-video', convId, api);
+    h.chat.incomingCall = IncomingCall(
+      callId: callId,
+      from: 'bea',
+      at: DateTime.now(),
+      video: true,
+    );
+    final sem = await pumpAt(
+      tester,
+      phone,
+      Scaffold(
+        body: IncomingCallBanner(app: h.app, conversation: h.chat),
+      ),
+    );
+    expect(find.text('Incoming call from bea'), findsOneWidget);
+    expect(find.text(CallText.videoCallTitle), findsOneWidget);
+
+    await tester.tap(find.text(CallText.accept));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(h.app.activeCall?.callId, callId);
+    expect(h.app.activeCall?.video, isTrue);
+    expect(h.app.activeCall?.camera, isTrue);
+    await tester.pumpWidget(const SizedBox());
+    sem!.dispose();
+    h.app.dispose();
+  });
+
   test('the grid: one or two people split, three or four in two columns, five or more in three', () {
     expect(callGridColumns(1, wide: false), 1);
     expect(callGridColumns(2, wide: false), 1);

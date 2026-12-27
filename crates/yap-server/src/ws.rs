@@ -2,7 +2,7 @@
 //!
 //! Protocol (JSON text frames):
 //! - client -> server: `{"t":"auth","token":...}` (must be first), `{"t":"typing","c":conv,"f":b64}`,
-//!   `{"t":"ack","c":conv,"seq":n}`, `{"t":"ping"}`
+//!   `{"t":"ack","c":conv,"seq":n}`, `{"t":"ping"}`, `{"t":"bg"}` (app backgrounding: close now)
 //! - server -> client: `{"t":"ready"}`, `{"t":"synced"}` (replay finished), `{"t":"msg","c","seq","k","d"}`, `{"t":"welcome","id","c","join_seq","d"}`,
 //!   `{"t":"member","c","u","s"}`, `{"t":"typing","c","f"}`, `{"t":"pong"}`
 //!
@@ -27,9 +27,9 @@ use crate::hub::MemberState;
 use crate::state::AppState;
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
-/// Clients ping every 25 s; drop silent zombie connections after 75 s so push notifications
+/// Clients ping every 25 s; drop silent zombie connections after 45 s so push notifications
 /// deliver cleanly to backgrounded phones.
-pub const WS_IDLE_TIMEOUT: Duration = Duration::from_secs(75);
+pub const WS_IDLE_TIMEOUT: Duration = Duration::from_secs(45);
 /// Periodically re-check that the session is still active, the device is not revoked, and the
 /// account has not been suspended (covers out-of-band DB suspension/expiry).
 pub const WS_REVALIDATE_INTERVAL: Duration = Duration::from_secs(30);
@@ -111,8 +111,12 @@ pub async fn serve_with_timeouts(
     }
     if ok {
         let mut typing = (Instant::now(), 0u32);
+        let half_idle = idle_timeout / 2;
         let idle = tokio::time::sleep(idle_timeout);
         tokio::pin!(idle);
+        let keepalive = tokio::time::sleep(half_idle);
+        tokio::pin!(keepalive);
+        let mut ping_sent = false;
         let mut revalidate = tokio::time::interval(revalidate_interval);
         revalidate.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         revalidate.tick().await;
@@ -120,16 +124,32 @@ pub async fn serve_with_timeouts(
             tokio::select! {
                 incoming = socket.recv() => match incoming {
                     Some(Ok(Message::Text(text))) => {
-                        idle.as_mut().reset(tokio::time::Instant::now() + idle_timeout);
-                        if let Some(reply) = client_frame(&st, account, device, approved, &text, &mut typing).await
-                            && send(&mut socket, reply).await.is_err()
-                        {
-                            break;
+                        let now = tokio::time::Instant::now();
+                        idle.as_mut().reset(now + idle_timeout);
+                        keepalive.as_mut().reset(now + half_idle);
+                        ping_sent = false;
+                        match client_frame(&st, account, device, approved, &text, &mut typing).await {
+                            ClientAction::Reply(reply) => {
+                                if send(&mut socket, reply).await.is_err() {
+                                    break;
+                                }
+                            }
+                            ClientAction::Close => {
+                                let _ = socket.send(Message::Close(None)).await;
+                                break;
+                            }
+                            ClientAction::None => {}
                         }
                     }
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
-                    Some(Ok(_)) => {
+                    Some(Ok(Message::Pong(_))) => {
                         idle.as_mut().reset(tokio::time::Instant::now() + idle_timeout);
+                    }
+                    Some(Ok(_)) => {
+                        let now = tokio::time::Instant::now();
+                        idle.as_mut().reset(now + idle_timeout);
+                        keepalive.as_mut().reset(now + half_idle);
+                        ping_sent = false;
                     }
                 },
                 outgoing = rx.recv() => match outgoing {
@@ -157,6 +177,12 @@ pub async fn serve_with_timeouts(
                         }
                     }
                 },
+                () = &mut keepalive, if !ping_sent => {
+                    ping_sent = true;
+                    if socket.send(Message::Ping(axum::body::Bytes::new())).await.is_err() {
+                        break;
+                    }
+                },
                 () = &mut idle => {
                     let _ = socket.send(Message::Close(None)).await;
                     break;
@@ -165,6 +191,12 @@ pub async fn serve_with_timeouts(
         }
     }
     st.hub.disconnect(device, conn_id);
+}
+
+enum ClientAction {
+    None,
+    Reply(Value),
+    Close,
 }
 
 /// First frame must be `{"t":"auth","token":...}` within a few seconds.
@@ -186,7 +218,7 @@ async fn authenticate(st: &AppState, socket: &mut WebSocket) -> Option<(Uuid, Uu
     Some((session.account, session.device?, session.token_hash))
 }
 
-/// Handle one client frame; `Some(reply)` is sent straight back.
+/// Handle one client frame.
 async fn client_frame(
     st: &AppState,
     account: Uuid,
@@ -194,28 +226,41 @@ async fn client_frame(
     approved: bool,
     text: &str,
     typing_window: &mut (Instant, u32),
-) -> Option<Value> {
-    let v: Value = serde_json::from_str(text).ok()?;
-    match v["t"].as_str()? {
-        "ping" => Some(json!({ "t": "pong" })),
+) -> ClientAction {
+    let Ok(v) = serde_json::from_str::<Value>(text) else {
+        return ClientAction::None;
+    };
+    let Some(t) = v["t"].as_str() else {
+        return ClientAction::None;
+    };
+    match t {
+        "ping" => ClientAction::Reply(json!({ "t": "pong" })),
+        "bg" => ClientAction::Close,
         "ack" => {
             if !approved {
-                return None;
+                return ClientAction::None;
             }
-            let conv: Uuid = v["c"].as_str()?.parse().ok()?;
-            ack_cursor(st, device, conv, v["seq"].as_i64()?)
-                .await
-                .ok()?;
-            None
+            let Some(conv) = v["c"].as_str().and_then(|s| s.parse::<Uuid>().ok()) else {
+                return ClientAction::None;
+            };
+            let Some(seq) = v["seq"].as_i64() else {
+                return ClientAction::None;
+            };
+            let _ = ack_cursor(st, device, conv, seq).await;
+            ClientAction::None
         }
         "typing" => {
             if !approved {
-                return None;
+                return ClientAction::None;
             }
-            let conv: Uuid = v["c"].as_str()?.parse().ok()?;
-            let frame = v["f"].as_str()?;
+            let Some(conv) = v["c"].as_str().and_then(|s| s.parse::<Uuid>().ok()) else {
+                return ClientAction::None;
+            };
+            let Some(frame) = v["f"].as_str() else {
+                return ClientAction::None;
+            };
             if frame.len() > MAX_TYPING_B64 || B64.decode(frame).is_err() {
-                return None;
+                return ClientAction::None;
             }
             // Fixed one-second window; excess frames are silently dropped.
             if typing_window.0.elapsed() >= Duration::from_secs(1) {
@@ -223,14 +268,16 @@ async fn client_frame(
             }
             typing_window.1 += 1;
             if typing_window.1 > MAX_TYPING_PER_SECOND {
-                return None;
+                return ClientAction::None;
             }
-            let members = load_members(st, conv).await.ok()?;
+            let Ok(members) = load_members(st, conv).await else {
+                return ClientAction::None;
+            };
             if !members
                 .iter()
                 .any(|m| m.device == device && m.state == MemberState::Joined)
             {
-                return None;
+                return ClientAction::None;
             }
             // Only people who have accepted the conversation see live typing.
             let targets: Vec<Uuid> = members
@@ -242,9 +289,9 @@ async fn client_frame(
                 .to_string()
                 .into();
             st.hub.send_to(&targets, &relay);
-            None
+            ClientAction::None
         }
-        _ => None,
+        _ => ClientAction::None,
     }
 }
 

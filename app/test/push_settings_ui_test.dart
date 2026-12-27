@@ -8,6 +8,7 @@ import 'package:yappitron/src/core/yap_core.dart';
 import 'package:yappitron/src/data/local_store.dart';
 import 'package:yappitron/src/push/push_base.dart';
 import 'package:yappitron/src/state/app_state.dart';
+import 'package:yappitron/src/ui/home/chat_list.dart';
 import 'package:yappitron/src/ui/settings/notifications_section.dart';
 import 'package:yappitron/src/ui/strings/notifications.dart';
 
@@ -93,4 +94,32 @@ void main() {
       }
     });
   }
+
+  testWidgets('ChatList shows dismissible push prompt banner when permission is prompt', (tester) async {
+    final app = await appFor(
+      supported: true,
+      fcm: true,
+      permission: PushPermission.prompt,
+      onHere: false,
+    );
+    app.phase = Phase.signedIn;
+    app.username = 'alice';
+    await pumpAt(
+      tester,
+      phone,
+      ChatList(app: app, selectedId: null, onOpen: (_) {}),
+    );
+    expect(find.text(NotificationsStrings.promptTitle), findsOneWidget);
+    expect(find.text(NotificationsStrings.promptAction), findsOneWidget);
+    expect(find.text(NotificationsStrings.promptDismiss), findsOneWidget);
+
+    await tester.tap(find.text(NotificationsStrings.promptDismiss));
+    await tester.pump();
+    expect(app.device.pushPromptDismissed, isTrue);
+    expect(find.text(NotificationsStrings.promptTitle), findsNothing);
+    // Advance past ChatList.loadingLimit timer so no pending timer remains.
+    await tester.pump(ChatList.loadingLimit);
+    await tester.pumpWidget(const SizedBox());
+    app.dispose();
+  });
 }

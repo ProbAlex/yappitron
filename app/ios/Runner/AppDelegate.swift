@@ -2,23 +2,35 @@ import Flutter
 import UIKit
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+@objc class AppDelegate: FlutterAppDelegate {
 
-  override func application(
-    _ application: UIApplication,
-    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
-  ) -> Bool {
-    Self.anchorYapFfiSymbols()
-    // Prepare PushKit + CallKit early so killed-state VoIP pushes are handled synchronously
-    // even before a UIScene connects and starts the Flutter engine.
-    YapCallKitManager.shared.prepareEarly()
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  private(set) var sharedEngine: FlutterEngine?
+
+  /// Lazily creates and starts the single shared `FlutterEngine` on the main thread, registers
+  /// all Flutter plugins, and attaches Yappitron's native MethodChannels.
+  ///
+  /// Used by both `SceneDelegate` (foreground UI) and `YapCallKitManager` (killed-state VoIP
+  /// push / lock-screen answer wake) so only one engine ever exists in the process.
+  @discardableResult
+  func ensureSharedEngine() -> FlutterEngine {
+    if Thread.isMainThread {
+      return ensureSharedEngineOnMain()
+    }
+    return DispatchQueue.main.sync {
+      ensureSharedEngineOnMain()
+    }
   }
 
-  func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
-    GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+  private func ensureSharedEngineOnMain() -> FlutterEngine {
+    if let existing = sharedEngine {
+      return existing
+    }
 
-    let messenger = engineBridge.applicationRegistrar.messenger()
+    let engine = FlutterEngine(name: "yappitron_main")
+    _ = engine.run()
+    GeneratedPluginRegistrant.register(with: engine)
+
+    let messenger = engine.binaryMessenger
 
     let callkitChannel = FlutterMethodChannel(
       name: "tech.leafyserver.yappitron/callkit",
@@ -31,6 +43,46 @@ import UIKit
       binaryMessenger: messenger
     )
     YapPhotoEncoder.register(channel: mediaChannel)
+
+    let apnsChannel = FlutterMethodChannel(
+      name: "tech.leafyserver.yappitron/apns_push",
+      binaryMessenger: messenger
+    )
+    YapApnsPushManager.shared.attach(channel: apnsChannel)
+
+    self.sharedEngine = engine
+    return engine
+  }
+
+  override func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+  ) -> Bool {
+    Self.anchorYapFfiSymbols()
+    YapCallKitManager.shared.onNeedsFlutterEngine = { [weak self] in
+      _ = self?.ensureSharedEngine()
+    }
+    // Prepare PushKit + CallKit and UNUserNotificationCenter early so killed-state VoIP pushes
+    // and cold-start notification taps are handled synchronously before a UIScene connects.
+    YapCallKitManager.shared.prepareEarly()
+    YapApnsPushManager.shared.prepareEarly()
+    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  override func application(
+    _ application: UIApplication,
+    didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+  ) {
+    YapApnsPushManager.shared.didRegisterForRemoteNotifications(deviceToken: deviceToken)
+    super.application(application, didRegisterForRemoteNotificationsWithDeviceToken: deviceToken)
+  }
+
+  override func application(
+    _ application: UIApplication,
+    didFailToRegisterForRemoteNotificationsWithError error: Error
+  ) {
+    YapApnsPushManager.shared.didFailToRegisterForRemoteNotifications(error: error)
+    super.application(application, didFailToRegisterForRemoteNotificationsWithError: error)
   }
 
   override func application(
@@ -57,12 +109,10 @@ import UIKit
           }
         }
       }
+      completionHandler(.newData)
+      return
     }
-    super.application(
-      application,
-      didReceiveRemoteNotification: userInfo,
-      fetchCompletionHandler: completionHandler
-    )
+    completionHandler(.noData)
   }
 
   /// Dead-strip-proof reference to Rust FFI C entry points so `DynamicLibrary.process()` in Dart

@@ -56,15 +56,15 @@ class IncomingCallBanner extends StatelessWidget {
               textAlign: TextAlign.center,
               overflow: TextOverflow.ellipsis,
             ),
-            if (group) ...[
-              const SizedBox(height: YapSpace.xxs),
-              Text(
-                c.title,
-                style: TextStyle(color: colors.textMuted),
-                textAlign: TextAlign.center,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
+            const SizedBox(height: YapSpace.xxs),
+            Text(
+              group
+                  ? '${ring.video ? CallText.videoCallTitle : CallText.voiceCallTitle} · ${c.title}'
+                  : (ring.video ? CallText.videoCallTitle : CallText.voiceCallTitle),
+              style: TextStyle(color: colors.textMuted),
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+            ),
             const SizedBox(height: YapSpace.xl),
             Row(
               children: [
@@ -85,7 +85,7 @@ class IncomingCallBanner extends StatelessWidget {
                 Expanded(
                   child: FilledButton(
                     onPressed: () =>
-                        joinRingingCallFromUi(context, app, c, video: false),
+                        joinRingingCallFromUi(context, app, c, video: ring.video),
                     style: FilledButton.styleFrom(
                       backgroundColor: colors.success,
                       foregroundColor: colors.onSuccess,

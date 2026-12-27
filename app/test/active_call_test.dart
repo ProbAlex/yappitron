@@ -117,10 +117,17 @@ class _GatedCallMedia extends FakeCallMedia {
     required String token,
     required Uint8List key,
     required int keyIndex,
+    bool initialSpeaker = false,
   }) async {
     connectStarted = true;
     await connectGate.future;
-    return super.connect(url: url, token: token, key: key, keyIndex: keyIndex);
+    return super.connect(
+      url: url,
+      token: token,
+      key: key,
+      keyIndex: keyIndex,
+      initialSpeaker: initialSpeaker,
+    );
   }
 }
 

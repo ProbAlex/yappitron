@@ -52,11 +52,23 @@ extension YapAppCalls on YapApp {
       ..add(bridge.onMuteChanged.listen(_onNativeMuteChanged))
       ..add(bridge.onAudioSessionActivated.listen((_) {
         calls.nativeAudioActivated = true;
-        unawaited(LiveKitCallMedia.setExternalAudioActive(true));
+        if (calls.callKitModeActive) {
+          unawaited(LiveKitCallMedia.setExternalAudioActive(true));
+        }
+        final s = calls.session;
+        if (s != null &&
+            s.state == CallState.connected &&
+            settings.callsStartWithMic &&
+            !s.mic &&
+            !s.userMutedMic) {
+          unawaited(_setMic(s, want: true, notifyNative: true));
+        }
       }))
       ..add(bridge.onAudioSessionDeactivated.listen((_) {
         calls.nativeAudioActivated = false;
-        unawaited(LiveKitCallMedia.setExternalAudioActive(false));
+        if (calls.callKitModeActive) {
+          unawaited(LiveKitCallMedia.setExternalAudioActive(false));
+        }
       }));
     final launch = await bridge.init();
     if (_disposed) return;
@@ -118,7 +130,11 @@ extension YapAppCalls on YapApp {
       return;
     }
     final c = _convs[e.convId];
-    if (c == null || calls.session != null || isMuted(c.id) || isBlocked(e.caller)) {
+    final blocked = isBlocked(e.caller) || (c != null && isBlocked(c.peer));
+    if (c == null || calls.session != null || isMuted(c.id) || blocked) {
+      if (e.uuid.isNotEmpty) {
+        unawaited(calls.nativeBridge.dismissIncomingCall(uuid: e.uuid));
+      }
       return;
     }
     _markOngoing(c.id, e.callId, startedBy: e.caller.isNotEmpty ? e.caller : null);
@@ -163,7 +179,7 @@ extension YapAppCalls on YapApp {
     if (s.nativeUuid != null && s.nativeUuid != e.uuid) return;
     final wantMic = !e.muted;
     if (s.mic == wantMic) return;
-    unawaited(_setMic(s, want: wantMic, notifyNative: false));
+    unawaited(_setMic(s, want: wantMic, notifyNative: false, userInitiated: true));
   }
 
   /// Joins a call directly from an iOS CallKit or Android incoming-call Accept action.
@@ -185,14 +201,12 @@ extension YapAppCalls on YapApp {
       );
       return;
     }
+    _rt?.resume();
     if (calls.enabled == null) {
       await loadCallsConfig(force: true);
     }
-    var c = _convs[convId];
-    if (c == null) {
-      await _enqueue(_refresh);
-      c = _convs[convId];
-    }
+    await _enqueue(_refresh);
+    final c = _convs[convId];
     if (c == null || !callsEnabled || c.stale || c.state != ConversationState.joined) {
       if (uuid != null && uuid.isNotEmpty) {
         unawaited(calls.nativeBridge.reportCallEnded(uuid: uuid, reason: 'failed'));
@@ -422,7 +436,8 @@ extension YapAppCalls on YapApp {
     }
 
     final useNativeCallSystem = calls.nativeBridge.isSupported && calls.mediaFactory == null;
-    final effectiveNativeUuid = inheritedNativeUuid ?? (useNativeCallSystem ? newUuid() : null);
+    final reportOutgoing = useNativeCallSystem && startedByMe && inheritedNativeUuid == null;
+    final effectiveNativeUuid = inheritedNativeUuid ?? (reportOutgoing ? newUuid() : null);
 
     final media = (calls.mediaFactory ?? () => LiveKitCallMedia())();
     final session = CallSession(
@@ -432,6 +447,7 @@ extension YapAppCalls on YapApp {
       groupId: gid,
       startedByMe: startedByMe,
       media: media,
+      video: video,
       speakerphone: video,
       nativeUuid: effectiveNativeUuid,
     );
@@ -440,8 +456,37 @@ extension YapAppCalls on YapApp {
     _syncRingtoneState();
     _notifyCallOnly();
 
+    await _messageSounds.stopRingtone();
+    if (_joinAbandoned(session)) {
+      await _disposeMedia(session);
+      return;
+    }
+
+    final hasCallKitCall =
+        useNativeCallSystem &&
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.iOS &&
+        calls.nativeBridge.callKitEnabled &&
+        (startedByMe || inheritedNativeUuid != null);
+    if (hasCallKitCall) {
+      calls.callKitModeActive = true;
+      await LiveKitCallMedia.prepareForCallKit(alreadyActivated: calls.nativeAudioActivated);
+      if (_joinAbandoned(session)) {
+        _endNativeCallIfNeeded(session, reason: 'localEnded', fromNative: true);
+        await _disposeMedia(session);
+        return;
+      }
+    } else if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      calls.callKitModeActive = false;
+      await LiveKitCallMedia.releaseCallKitAudio();
+      if (_joinAbandoned(session)) {
+        await _disposeMedia(session);
+        return;
+      }
+    }
+
     if (effectiveNativeUuid != null) {
-      if (useNativeCallSystem && inheritedNativeUuid == null) {
+      if (reportOutgoing) {
         unawaited(
           calls.nativeBridge.reportOutgoingCall(
             uuid: effectiveNativeUuid,
@@ -464,14 +509,6 @@ extension YapAppCalls on YapApp {
       }
     }
 
-    if (useNativeCallSystem &&
-        !kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.iOS &&
-        calls.nativeBridge.callKitEnabled) {
-      calls.callKitModeActive = true;
-      await LiveKitCallMedia.prepareForCallKit(alreadyActivated: calls.nativeAudioActivated);
-    }
-
     final String token;
     try {
       final t = await api.callToken(c.id, callId, video: video);
@@ -490,6 +527,9 @@ extension YapAppCalls on YapApp {
       throw ApiException(0, CallText.errConnect, cause: e);
     }
     if (_joinAbandoned(session)) {
+      if (startedByMe) {
+        unawaited(api.cancelCall(c.id, callId).catchError((Object _) {}));
+      }
       await _disposeMedia(session);
       return;
     }
@@ -500,6 +540,7 @@ extension YapAppCalls on YapApp {
         token: token,
         key: key,
         keyIndex: callKeyIndex(epoch),
+        initialSpeaker: session.speakerphone,
       );
     } catch (e) {
       final owner = identical(calls.session, session) && !_disposed;
@@ -510,6 +551,9 @@ extension YapAppCalls on YapApp {
         calls.session = null;
         calls.failed = session;
       }
+      if (startedByMe) {
+        unawaited(api.cancelCall(c.id, callId).catchError((Object _) {}));
+      }
       _endNativeCallIfNeeded(session, reason: 'failed');
       await _disposeMedia(session);
       if (!owner) return;
@@ -517,6 +561,9 @@ extension YapAppCalls on YapApp {
       throw ApiException(0, CallText.errConnect, cause: e);
     }
     if (_joinAbandoned(session)) {
+      if (startedByMe) {
+        unawaited(api.cancelCall(c.id, callId).catchError((Object _) {}));
+      }
       await _disposeMedia(session);
       return;
     }
@@ -535,17 +582,6 @@ extension YapAppCalls on YapApp {
       unawaited(calls.nativeBridge.reportCallConnected(uuid: session.nativeUuid!));
     }
     _notifyCallOnly();
-
-    // Route loudspeaker on mobile according to voice vs video call.
-    if (useNativeCallSystem) {
-      try {
-        await media.setSpeakerphoneOn(session.speakerphone);
-      } catch (_) {}
-      if (_joinAbandoned(session)) {
-        await _disposeMedia(session);
-        return;
-      }
-    }
 
     // Devices in the call learn who is who from this message, which MLS authenticates.
     final hello = _deviceId;
@@ -714,10 +750,15 @@ extension YapAppCalls on YapApp {
   Future<void> toggleMic() async {
     final s = calls.session;
     if (s == null || !s.live) return;
-    await _setMic(s, notifyNative: true);
+    await _setMic(s, notifyNative: true, userInitiated: true);
   }
 
-  Future<void> _setMic(CallSession s, {bool? want, required bool notifyNative}) async {
+  Future<void> _setMic(
+    CallSession s, {
+    bool? want,
+    required bool notifyNative,
+    bool userInitiated = false,
+  }) async {
     final done = Completer<void>();
     s.micQueue = s.micQueue.then((_) async {
       try {
@@ -727,6 +768,7 @@ extension YapAppCalls on YapApp {
           await s.media.setMicrophone(target);
           if (calls.session != s) return;
           s.mic = target;
+          if (userInitiated) s.userMutedMic = !target;
           s.notice = null;
           if (notifyNative && s.nativeUuid != null && calls.nativeBridge.isSupported) {
             unawaited(calls.nativeBridge.setMuted(uuid: s.nativeUuid!, muted: !target));
@@ -745,18 +787,27 @@ extension YapAppCalls on YapApp {
   Future<void> toggleCamera() async {
     final s = calls.session;
     if (s == null || !s.live) return;
+    await _setCamera(s, userInitiated: true);
+  }
+
+  Future<void> _setCamera(
+    CallSession s, {
+    bool? want,
+    bool userInitiated = false,
+  }) async {
     final done = Completer<void>();
     s.cameraQueue = s.cameraQueue.then((_) async {
       try {
         if (calls.session != s || !s.live) return;
-        final want = !s.camera;
+        final target = want ?? !s.camera;
         try {
-          await s.media.setCamera(want);
+          await s.media.setCamera(target);
           if (calls.session != s) return;
-          s.camera = want;
+          s.camera = target;
+          if (userInitiated) s.userDisabledCamera = !target;
           s.notice = null;
         } catch (_) {
-          if (calls.session == s) s.notice = CallFailure.unknown;
+          if (userInitiated && calls.session == s) s.notice = CallFailure.unknown;
         }
         if (calls.session == s) _notifyCallOnly();
       } finally {
@@ -764,6 +815,19 @@ extension YapAppCalls on YapApp {
       }
     });
     await done.future;
+  }
+
+  /// Retries enabling mic and camera when returning to the foreground (for calls answered from
+  /// the Lock Screen where iOS temporarily blocked audio/camera capture).
+  void _retryCallMediaOnForeground() {
+    final s = calls.session;
+    if (s == null || s.state != CallState.connected) return;
+    if (settings.callsStartWithMic && !s.mic && !s.userMutedMic) {
+      unawaited(_setMic(s, want: true, notifyNative: true));
+    }
+    if ((s.video || settings.callsStartWithCamera) && !s.camera && !s.userDisabledCamera) {
+      unawaited(_setCamera(s, want: true));
+    }
   }
 
   /// Toggles loudspeaker vs earpiece audio output during an active call (mobile).
@@ -987,8 +1051,8 @@ extension YapAppCalls on YapApp {
           changed = true;
         }
         calls.namesByCall.remove(callId);
-        if (nativeUuid != null && calls.nativeBridge.isSupported) {
-          unawaited(calls.nativeBridge.dismissIncomingCall(uuid: nativeUuid));
+        if (calls.nativeBridge.isSupported) {
+          unawaited(calls.nativeBridge.dismissIncomingCall(uuid: nativeUuid ?? callId));
         }
         if (changed) {
           calls.ringTimers[c.id]?.cancel();

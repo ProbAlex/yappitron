@@ -805,11 +805,13 @@ class ApiClient {
     required String token,
     required bool sandbox,
     required bool showSender,
+    Map<String, int>? muted,
   }) =>
       _send('PUT', '/api/v1/push/voip', {
         'token': token,
         'sandbox': sandbox,
         'show_sender': showSender,
+        'muted': ?muted,
       });
 
   /// Remove this iOS device's PushKit VoIP token (`DELETE /api/v1/push/voip`).

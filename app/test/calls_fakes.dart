@@ -29,8 +29,17 @@ class FakeCallMedia implements CallMedia {
   @override
   List<CallPeer> get peers => peerList;
 
+  bool? lastInitialSpeaker;
+
   @override
-  Future<void> connect({required Uri url, required String token, required Uint8List key, required int keyIndex}) async {
+  Future<void> connect({
+    required Uri url,
+    required String token,
+    required Uint8List key,
+    required int keyIndex,
+    bool initialSpeaker = false,
+  }) async {
+    lastInitialSpeaker = initialSpeaker;
     if (failConnect) throw StateError('no route to the server');
     installed[keyIndex] = key;
     log.add('connect:$keyIndex');

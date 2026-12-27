@@ -56,50 +56,94 @@ class LiveKitCallMedia implements CallMedia {
     }
   }
 
-  /// Coordinates iOS CallKit audio session activation with LiveKit's WebRTC audio engine.
-  static Future<void> prepareForCallKit({required bool alreadyActivated}) async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
-    try {
-      // ignore: experimental_member_use
-      await lk.AudioManager.instance.setAudioSessionManagementMode(
-        // ignore: experimental_member_use
-        lk.AudioSessionManagementMode.externalCallSystem,
-      );
-      // ignore: experimental_member_use
-      await lk.AudioManager.instance.setEngineAvailability(
-        alreadyActivated
-            // ignore: experimental_member_use
-            ? lk.AudioEngineAvailability.defaultAvailability
-            // ignore: experimental_member_use
-            : lk.AudioEngineAvailability.none,
-      );
-    } catch (_) {}
+  static Future<void>? _lkInitialized;
+
+  static Future<void> _ensureLiveKitInitialized() {
+    if (kIsWeb) return Future.value();
+    return _lkInitialized ??= () async {
+      try {
+        await lk.LiveKitClient.initialize();
+      } catch (_) {
+        _lkInitialized = null;
+      }
+    }();
   }
 
-  /// Called when CallKit fires `onAudioSessionActivated` / `onAudioSessionDeactivated`.
-  static Future<void> setExternalAudioActive(bool active) async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
-    try {
-      // ignore: experimental_member_use
-      await lk.AudioManager.instance.setEngineAvailability(
-        active
-            // ignore: experimental_member_use
-            ? lk.AudioEngineAvailability.defaultAvailability
-            // ignore: experimental_member_use
-            : lk.AudioEngineAvailability.none,
-      );
-    } catch (_) {}
-  }
-
-  /// Hands audio session management back to LiveKit after a CallKit call ends.
-  static Future<void> releaseCallKitAudio() async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
+  static Future<void> _setEngineAvailable() async {
     try {
       // ignore: experimental_member_use
       await lk.AudioManager.instance.setEngineAvailability(
         // ignore: experimental_member_use
         lk.AudioEngineAvailability.defaultAvailability,
       );
+    } catch (_) {
+      // If microphone permission is not yet granted (e.g. first-time Lock Screen answer),
+      // still enable output playout so remote audio is heard immediately.
+      try {
+        // ignore: experimental_member_use
+        await lk.AudioManager.instance.setEngineAvailability(
+          // ignore: experimental_member_use
+          const lk.AudioEngineAvailability(
+            isInputAvailable: false,
+            isOutputAvailable: true,
+          ),
+        );
+      } catch (_) {}
+    }
+  }
+
+  /// Coordinates iOS CallKit audio session activation with LiveKit's WebRTC audio engine.
+  static Future<void> prepareForCallKit({required bool alreadyActivated}) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
+    await _ensureLiveKitInitialized();
+    try {
+      // ignore: experimental_member_use
+      await lk.AudioManager.instance.setAudioSessionManagementMode(
+        // ignore: experimental_member_use
+        lk.AudioSessionManagementMode.externalCallSystem,
+      );
+    } catch (_) {}
+    if (alreadyActivated) {
+      await _setEngineAvailable();
+    } else {
+      try {
+        // ignore: experimental_member_use
+        await lk.AudioManager.instance.setEngineAvailability(
+          // ignore: experimental_member_use
+          lk.AudioEngineAvailability.none,
+        );
+      } catch (_) {}
+    }
+  }
+
+  /// Test hook: observes `setExternalAudioActive` calls on any platform.
+  @visibleForTesting
+  static void Function(bool active)? debugOnExternalAudioActive;
+
+  /// Called when CallKit fires `onAudioSessionActivated` / `onAudioSessionDeactivated`.
+  static Future<void> setExternalAudioActive(bool active) async {
+    debugOnExternalAudioActive?.call(active);
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
+    await _ensureLiveKitInitialized();
+    if (active) {
+      await _setEngineAvailable();
+    } else {
+      try {
+        // ignore: experimental_member_use
+        await lk.AudioManager.instance.setEngineAvailability(
+          // ignore: experimental_member_use
+          lk.AudioEngineAvailability.none,
+        );
+      } catch (_) {}
+    }
+  }
+
+  /// Hands audio session management back to LiveKit after a CallKit call ends.
+  static Future<void> releaseCallKitAudio() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
+    await _ensureLiveKitInitialized();
+    await _setEngineAvailable();
+    try {
       // ignore: experimental_member_use
       await lk.AudioManager.instance.setAudioSessionManagementMode(
         // ignore: experimental_member_use
@@ -114,7 +158,19 @@ class LiveKitCallMedia implements CallMedia {
     required String token,
     required Uint8List key,
     required int keyIndex,
+    bool initialSpeaker = false,
   }) async {
+    await _ensureLiveKitInitialized();
+    if (!kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS)) {
+      try {
+        await lk.AudioManager.instance.setSpeakerOutputPreferred(
+          initialSpeaker,
+          force: false,
+        );
+      } catch (_) {}
+    }
     _status = CallMediaStatus.connecting;
     final kp = await lk.BaseKeyProvider.create(sharedKey: true);
     await kp.setRawKey(key, keyIndex: keyIndex);
@@ -359,7 +415,13 @@ class LiveKitCallMedia implements CallMedia {
       await room.disconnect();
       await room.dispose();
     }
+    final keys = _keys;
     _keys = null;
+    if (keys != null) {
+      try {
+        await keys.keyProvider.dispose();
+      } catch (_) {}
+    }
     await _changes.close();
   }
 }

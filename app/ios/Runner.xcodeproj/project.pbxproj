@@ -18,6 +18,7 @@
 		7A1000020000000000000003 /* YapPhotoEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1000010000000000000004 /* YapPhotoEncoder.swift */; };
 		7A1000020000000000000004 /* YapFfi in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1000070000000000000002 /* YapFfi */; };
 		7A1000020000000000000005 /* BroadcastExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 7A1000030000000000000008 /* BroadcastExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		7A1000020000000000000006 /* YapApnsPushManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1000010000000000000006 /* YapApnsPushManager.swift */; };
 		7A1000040000000000000001 /* SampleHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1000030000000000000001 /* SampleHandler.swift */; };
 		7A1000040000000000000002 /* SampleUploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1000030000000000000002 /* SampleUploader.swift */; };
 		7A1000040000000000000003 /* SocketConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1000030000000000000003 /* SocketConnection.swift */; };
@@ -84,6 +85,7 @@
 		7A1000010000000000000002 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		7A1000010000000000000003 /* YapCallKitManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YapCallKitManager.swift; sourceTree = "<group>"; };
 		7A1000010000000000000004 /* YapPhotoEncoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YapPhotoEncoder.swift; sourceTree = "<group>"; };
+		7A1000010000000000000006 /* YapApnsPushManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YapApnsPushManager.swift; sourceTree = "<group>"; };
 		7A1000030000000000000001 /* SampleHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>"; };
 		7A1000030000000000000002 /* SampleUploader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleUploader.swift; sourceTree = "<group>"; };
 		7A1000030000000000000003 /* SocketConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SocketConnection.swift; sourceTree = "<group>"; };
@@ -194,6 +196,7 @@
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				7A1000010000000000000003 /* YapCallKitManager.swift */,
 				7A1000010000000000000004 /* YapPhotoEncoder.swift */,
+				7A1000010000000000000006 /* YapApnsPushManager.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
 			path = Runner;
@@ -404,6 +407,7 @@
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				7A1000020000000000000002 /* YapCallKitManager.swift in Sources */,
 				7A1000020000000000000003 /* YapPhotoEncoder.swift in Sources */,
+				7A1000020000000000000006 /* YapApnsPushManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -788,6 +792,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = tech.leafyserver.yappitron;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRIP_STYLE = "non-global";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;

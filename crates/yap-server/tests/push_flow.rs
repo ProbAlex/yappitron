@@ -385,6 +385,7 @@ async fn config_and_subscription_routes_are_checked() {
     assert_eq!(public.len(), 65);
     assert_eq!(public[0], 0x04);
     assert_eq!(v["fcm"], false);
+    assert_eq!(v["apns"], false);
     assert_eq!(v["apns_voip"], false);
 
     let browser = Browser::new();
@@ -403,6 +404,7 @@ async fn config_and_subscription_routes_are_checked() {
         json!({"kind": "web", "endpoint": "https://push.example.test/x", "p256dh": B64.encode([4u8; 65]), "auth": B64.encode([0u8; 16])}),
         json!({"kind": "web", "endpoint": "https://push.example.test/x", "p256dh": B64.encode(&browser.public), "auth": B64.encode([0u8; 8])}),
         json!({"kind": "fcm", "token": "abc", "platform": "ios"}),
+        json!({"kind": "apns", "token": "aabbcc"}),
         json!({"kind": "carrier-pigeon"}),
     ];
     for body in refused {
@@ -1474,5 +1476,403 @@ async fn message_requests_and_group_invites_push_to_offline_devices() {
     assert!(
         fake.captured("/carol").is_empty(),
         "already-joined members do not get a push when someone else is invited"
+    );
+}
+
+#[tokio::test]
+async fn apns_only_message_voip_call_cancel_and_cleanup() {
+    let (p8_pem, p256_pub) = apns_key();
+    let fake = Fake::new(vec![]);
+    let base = serve_fake(fake.clone()).await;
+    let apns = Apns::from_pkcs8_pem(
+        &p8_pem,
+        "KEY1234567",
+        "TEAM123456",
+        "tech.leafyserver.yappitron",
+        Some(base),
+    )
+    .expect("apns loads");
+    let calls = Calls::new(&CallsConfig {
+        key: "APItest".into(),
+        secret: "test-livekit-secret-0123456789abcdef".into(),
+        internal: url::Url::parse("http://127.0.0.1:9").unwrap(),
+    });
+    // APNs ONLY — no FCM configured!
+    let Some(h) = push_harness(
+        PushOptions {
+            allow_http: true,
+            fcm: None,
+            apns: Some(apns),
+        },
+        Some(calls),
+    )
+    .await
+    else {
+        return;
+    };
+    let (alice, bob, conv) = pair(&h).await;
+
+    let (_, cfg) = bob.get(&h, "/api/v1/push/config").await;
+    assert_eq!(cfg["fcm"], false);
+    assert_eq!(cfg["apns"], true);
+    assert_eq!(cfg["apns_voip"], true);
+
+    // Invalid APNs tokens are refused.
+    for bad in ["", "has space", "../etc/passwd", "a?b=1"] {
+        let (s, _) = h
+            .authed(
+                Method::PUT,
+                "/api/v1/push/subscription",
+                &bob.token,
+                Some(json!({"kind": "apns", "token": bad, "sandbox": true})),
+            )
+            .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad:?}");
+    }
+
+    // Bob registers an APNs alert token (muted initially) and then a VoIP token (omitting muted
+    // so it seeds from push_subscriptions).
+    subscribe(
+        &h,
+        &bob,
+        json!({
+            "kind": "apns",
+            "token": "apnsalert01",
+            "sandbox": true,
+            "show_sender": true,
+            "muted": { conv.to_string(): -1 }
+        }),
+    )
+    .await;
+    let (s, v) = h
+        .authed(
+            Method::PUT,
+            "/api/v1/push/voip",
+            &bob.token,
+            Some(json!({"token": "apnsvoip01", "sandbox": true, "show_sender": true})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
+
+    // While muted, neither message nor call pushes fire.
+    say(&h, &alice, conv, "muted msg", Some(true)).await;
+    settle().await;
+    assert!(fake.captured("/3/device/apnsalert01").is_empty());
+
+    // Unmuting via PUT /api/v1/push/subscription clears muted for BOTH alert and VoIP (no stale
+    // vs.muted shadowing).
+    subscribe(
+        &h,
+        &bob,
+        json!({
+            "kind": "apns",
+            "token": "apnsalert01",
+            "sandbox": true,
+            "show_sender": true,
+            "muted": {}
+        }),
+    )
+    .await;
+
+    // 1. Direct APNs message alert.
+    say(&h, &alice, conv, "hello apns", Some(true)).await;
+    let msg_hits = wait_for(&fake, "/3/device/apnsalert01", 1, 5000).await;
+    assert_eq!(msg_hits.len(), 1);
+    let req = &msg_hits[0];
+    assert_eq!(req.headers["apns-topic"], "tech.leafyserver.yappitron");
+    assert_eq!(req.headers["apns-push-type"], "alert");
+    assert_eq!(req.headers["apns-priority"], "10");
+    assert_eq!(req.headers["apns-collapse-id"], conv.to_string());
+    assert!(req.headers["apns-expiration"].parse::<u64>().is_ok());
+
+    let jwt = req.headers["authorization"]
+        .strip_prefix("bearer ")
+        .expect("bearer jwt");
+    let parts: Vec<&str> = jwt.split('.').collect();
+    UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &p256_pub)
+        .verify(
+            format!("{}.{}", parts[0], parts[1]).as_bytes(),
+            &B64.decode(parts[2]).unwrap(),
+        )
+        .expect("valid ES256 signature");
+
+    let body: Value = serde_json::from_slice(&req.body).unwrap();
+    assert_eq!(
+        body,
+        json!({
+            "aps": {
+                "alert": {
+                    "title": alice.username,
+                    "body": "New message",
+                },
+                "sound": "default",
+                "thread-id": conv.to_string(),
+            },
+            "t": "msg",
+            "c": conv.to_string(),
+        })
+    );
+
+    // 2. Call start: VoIP push ONLY, no duplicate APNs alert.
+    let call_id = B64.encode([51u8; 16]);
+    let expected_uuid = yap_server::push::call_uuid(conv, &call_id).to_string();
+    let (s, v) = alice
+        .post(
+            &h,
+            &format!("/api/v1/conversations/{conv}/call"),
+            json!({"call_id": call_id, "video": true}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let voip_hits = wait_for(&fake, "/3/device/apnsvoip01", 1, 5000).await;
+    assert_eq!(voip_hits.len(), 1);
+    assert_eq!(
+        voip_hits[0].headers["apns-topic"],
+        "tech.leafyserver.yappitron.voip"
+    );
+    assert_eq!(voip_hits[0].headers["apns-push-type"], "voip");
+    settle().await;
+    assert_eq!(
+        fake.captured("/3/device/apnsalert01").len(),
+        1,
+        "VoIP-capable iOS device must not receive a duplicate APNs alert on call start"
+    );
+
+    // 3. Call cancel: APNs background push on the alert token with matching UUID, NEVER VoIP.
+    let (s, v) = alice
+        .post(
+            &h,
+            &format!("/api/v1/conversations/{conv}/call/cancel"),
+            json!({"call_id": call_id}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
+    let hits = wait_for(&fake, "/3/device/apnsalert01", 2, 5000).await;
+    assert_eq!(hits.len(), 2);
+    let cancel_req = &hits[1];
+    assert_eq!(
+        cancel_req.headers["apns-topic"],
+        "tech.leafyserver.yappitron"
+    );
+    assert_eq!(cancel_req.headers["apns-push-type"], "background");
+    assert_eq!(cancel_req.headers["apns-priority"], "5");
+    assert!(!cancel_req.headers.contains_key("apns-collapse-id"));
+    let cancel_body: Value = serde_json::from_slice(&cancel_req.body).unwrap();
+    assert_eq!(
+        cancel_body,
+        json!({
+            "aps": { "content-available": 1 },
+            "t": "call_cancel",
+            "c": conv.to_string(),
+            "call_id": call_id,
+            "uuid": expected_uuid,
+        })
+    );
+    settle().await;
+    assert_eq!(
+        fake.captured("/3/device/apnsvoip01").len(),
+        1,
+        "call_cancel must never send a second VoIP push"
+    );
+
+    // 4. Without a VoIP token, call falls back to APNs time-sensitive CallFallback alert.
+    let (s, _) = h
+        .authed(Method::DELETE, "/api/v1/push/voip", &bob.token, None)
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    tokio::time::sleep(Duration::from_millis(3100)).await;
+    let call_id2 = B64.encode([52u8; 16]);
+    let expected_uuid2 = yap_server::push::call_uuid(conv, &call_id2).to_string();
+    let (s, v) = alice
+        .post(
+            &h,
+            &format!("/api/v1/conversations/{conv}/call"),
+            json!({"call_id": call_id2, "video": false}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let hits = wait_for(&fake, "/3/device/apnsalert01", 3, 5000).await;
+    assert_eq!(hits.len(), 3);
+    let fb_req = &hits[2];
+    assert_eq!(fb_req.headers["apns-topic"], "tech.leafyserver.yappitron");
+    assert_eq!(fb_req.headers["apns-push-type"], "alert");
+    assert_eq!(fb_req.headers["apns-priority"], "10");
+    assert_eq!(fb_req.headers["apns-collapse-id"], conv.to_string());
+    let fb_body: Value = serde_json::from_slice(&fb_req.body).unwrap();
+    assert_eq!(
+        fb_body,
+        json!({
+            "aps": {
+                "alert": {
+                    "title": alice.username,
+                    "body": "Incoming call",
+                },
+                "sound": "default",
+                "interruption-level": "time-sensitive",
+                "thread-id": conv.to_string(),
+            },
+            "t": "call",
+            "c": conv.to_string(),
+            "call_id": call_id2,
+            "uuid": expected_uuid2,
+            "caller": alice.username,
+            "video": false,
+        })
+    );
+
+    // 5. APNs 410 Gone deletes the APNs push_subscriptions row.
+    fake.script(
+        "/3/device/apnsdead410",
+        &[(410, r#"{"reason":"Unregistered"}"#)],
+    );
+    subscribe(
+        &h,
+        &bob,
+        json!({"kind": "apns", "token": "apnsdead410", "sandbox": false, "show_sender": false}),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(3100)).await;
+    say(&h, &alice, conv, "gone 410", Some(true)).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while subscription_rows(&h, &bob).await != 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "APNs 410 did not delete push_subscriptions row"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // 6. APNs 400 BadDeviceToken also deletes the APNs push_subscriptions row.
+    fake.script(
+        "/3/device/apnsbad400",
+        &[(400, r#"{"reason":"BadDeviceToken"}"#)],
+    );
+    subscribe(
+        &h,
+        &bob,
+        json!({"kind": "apns", "token": "apnsbad400", "sandbox": false, "show_sender": false}),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(3100)).await;
+    say(&h, &alice, conv, "bad 400", Some(true)).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while subscription_rows(&h, &bob).await != 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "APNs 400 BadDeviceToken did not delete push_subscriptions row"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn call_push_gates_on_device_cursors_and_ws_bg_disconnects_immediately() {
+    let (p8_pem, _) = apns_key();
+    let fake = Fake::new(vec![]);
+    let base = serve_fake(fake.clone()).await;
+    let apns = Apns::from_pkcs8_pem(
+        &p8_pem,
+        "KEY1234567",
+        "TEAM123456",
+        "tech.leafyserver.yappitron",
+        Some(base),
+    )
+    .expect("apns loads");
+    let calls = Calls::new(&CallsConfig {
+        key: "APItest".into(),
+        secret: "test-livekit-secret-0123456789abcdef".into(),
+        internal: url::Url::parse("http://127.0.0.1:9").unwrap(),
+    });
+    let Some(h) = push_harness(
+        PushOptions {
+            allow_http: true,
+            fcm: None,
+            apns: Some(apns),
+        },
+        Some(calls),
+    )
+    .await
+    else {
+        return;
+    };
+    let (alice, bob, conv) = pair(&h).await;
+
+    // Second approved device for Bob that has NOT been added to `conv` (no device_cursors row).
+    let bob_unjoined = h.add_device(&bob, "bob-ipad").await;
+
+    // Register APNs + VoIP tokens for both devices.
+    subscribe(
+        &h,
+        &bob,
+        json!({"kind": "apns", "token": "bob-main-alert", "sandbox": false}),
+    )
+    .await;
+    let (s, v) = h
+        .authed(
+            Method::PUT,
+            "/api/v1/push/voip",
+            &bob.token,
+            Some(json!({"token": "bob-main-voip", "sandbox": false})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
+
+    subscribe(
+        &h,
+        &bob_unjoined,
+        json!({"kind": "apns", "token": "bob-unjoined-alert", "sandbox": false}),
+    )
+    .await;
+    let (s, v) = h
+        .authed(
+            Method::PUT,
+            "/api/v1/push/voip",
+            &bob_unjoined.token,
+            Some(json!({"token": "bob-unjoined-voip", "sandbox": false})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
+
+    // Connect Bob's main device over WebSocket, then send {"t":"bg"} as the mobile client does
+    // when backgrounding. The server must close and disconnect immediately.
+    let addr = h.serve().await;
+    let mut ws = Ws::connect(addr, &bob.token).await;
+    let started = tokio::time::Instant::now();
+    ws.send(json!({"t": "bg"})).await;
+    assert!(
+        ws.next(500).await.is_none(),
+        "server must close the socket immediately upon {{\"t\":\"bg\"}}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(300),
+        "bg disconnect should complete promptly"
+    );
+
+    // Immediately start a call: Bob's main device (disconnected via bg AND MLS-joined) gets the
+    // VoIP push; Bob's unjoined device (no device_cursors row) gets nothing at all.
+    let call_id = B64.encode([61u8; 16]);
+    let (s, v) = alice
+        .post(
+            &h,
+            &format!("/api/v1/conversations/{conv}/call"),
+            json!({"call_id": call_id, "video": false}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+
+    let main_voip = wait_for(&fake, "/3/device/bob-main-voip", 1, 5000).await;
+    assert_eq!(
+        main_voip.len(),
+        1,
+        "device disconnected via bg must receive push immediately"
+    );
+    settle().await;
+    assert!(
+        fake.captured("/3/device/bob-unjoined-voip").is_empty(),
+        "device without device_cursors row must not receive VoIP push"
+    );
+    assert!(
+        fake.captured("/3/device/bob-unjoined-alert").is_empty(),
+        "device without device_cursors row must not receive APNs alert push"
     );
 }

@@ -79,6 +79,21 @@ void main() {
       );
       expect(body, {'kind': 'fcm', 'token': 'tok', 'platform': 'ios', 'show_sender': true, 'muted': {}});
     });
+
+    test('an APNs token has kind apns, token, sandbox, show_sender and muted', () {
+      final body = pushSubscriptionBody(
+        const ApnsRegistration(token: 'aabbccdd', sandbox: true),
+        showSender: true,
+        muted: {'c2': -1},
+      );
+      expect(body, {
+        'kind': 'apns',
+        'token': 'aabbccdd',
+        'sandbox': true,
+        'show_sender': true,
+        'muted': {'c2': -1},
+      });
+    });
   });
 
   group('web/sw.js', () {

@@ -380,9 +380,11 @@ extension YapAppSync on YapApp {
         _notifyStateChange(mlsChanged: false);
         if (s == RealtimeStatus.online && phase == Phase.signedIn) {
           if (calls.enabled == null) unawaited(loadCallsConfig());
-          if (_pushSessionInit[this] != true) {
+          if (_pushSessionInit[this] != true || push.config == null) {
             _pushSessionInit[this] = true;
             unawaited(pushOnSignedIn());
+          } else if (push._lastSyncedVoipKey == null) {
+            unawaited(_syncVoipToken());
           }
           unawaited(_ensureKeyPackages());
           _enqueue(_refresh);
