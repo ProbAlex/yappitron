@@ -155,7 +155,10 @@ class _ChatComposerState extends State<ChatComposer> {
       return;
     }
     final bytes = content.data;
-    if (bytes == null || bytes.isEmpty) return;
+    if (bytes == null || bytes.isEmpty) {
+      setState(() => _error = ChatStrings.couldNotAttach);
+      return;
+    }
     if (bytes.length > maxAttachmentBytes) {
       setState(() => _error = ChatStrings.fileTooLarge);
       return;
@@ -331,11 +334,11 @@ class _ChatComposerState extends State<ChatComposer> {
   /// Opens the file dialog straight from the tap (the browser allows it only then), then stages
   /// what was chosen on the message bar.
   Future<void> _attach(AttachKind kind) async {
-    if (_attaching || _sending) return;
+    if (_attaching || _sending || widget.editing != null) return;
     _attaching = true;
     try {
       final files = await widget.pickFiles(kind);
-      if (!mounted) return;
+      if (!mounted || widget.editing != null) return;
       _stageFiles(files);
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -347,7 +350,7 @@ class _ChatComposerState extends State<ChatComposer> {
   }
 
   void _stageFiles(List<OutgoingFile> files) {
-    if (!mounted || files.isEmpty || _sending) return;
+    if (!mounted || files.isEmpty || _sending || widget.editing != null) return;
     if (_staged.length + files.length > maxAttachmentsPerMessage) {
       setState(() => _error = ChatStrings.tooManyAttachments);
       return;
@@ -506,7 +509,11 @@ class _ChatComposerState extends State<ChatComposer> {
                   builder: (context, microphone) => Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      _PlusButton(enabled: enabled && !_sending, onSelected: _attach),
+                      _PlusButton(
+                        enabled: enabled && !_sending && widget.editing == null,
+                        showPaste: clipboardReadSupported && widget.editing == null,
+                        onSelected: _attach,
+                      ),
                       const SizedBox(width: YapSpace.xs),
                       Expanded(
                         child: _Field(
@@ -514,6 +521,7 @@ class _ChatComposerState extends State<ChatComposer> {
                           focus: widget.focus,
                           enabled: enabled,
                           hint: widget.hint,
+                          allowMediaInsertion: widget.editing == null,
                           onContentInserted: _onKeyboardContentInserted,
                           onChanged: (v) {
                             if (widget.editing == null) widget.onChanged(v);
@@ -631,6 +639,7 @@ class _Field extends StatelessWidget {
     required this.focus,
     required this.enabled,
     required this.hint,
+    required this.allowMediaInsertion,
     required this.onChanged,
     required this.onContentInserted,
   });
@@ -638,6 +647,7 @@ class _Field extends StatelessWidget {
   final FocusNode focus;
   final bool enabled;
   final String hint;
+  final bool allowMediaInsertion;
   final ValueChanged<String> onChanged;
   final ValueChanged<KeyboardInsertedContent> onContentInserted;
 
@@ -660,15 +670,18 @@ class _Field extends StatelessWidget {
         style: text.bodyLarge,
         onChanged: onChanged,
         onTapOutside: (_) {},
-        contentInsertionConfiguration: ContentInsertionConfiguration(
-          allowedMimeTypes: const <String>[
-            'image/gif',
-            'image/png',
-            'image/jpeg',
-            'image/webp',
-          ],
-          onContentInserted: onContentInserted,
-        ),
+        contentInsertionConfiguration: allowMediaInsertion
+            ? ContentInsertionConfiguration(
+                allowedMimeTypes: const <String>[
+                  'image/gif',
+                  'image/png',
+                  'image/jpeg',
+                  'image/webp',
+                  'image/*',
+                ],
+                onContentInserted: onContentInserted,
+              )
+            : null,
         decoration: InputDecoration(
           filled: true,
           fillColor: c.surfaceRaised,
@@ -704,8 +717,13 @@ class _Field extends StatelessWidget {
 }
 
 class _PlusButton extends StatelessWidget {
-  const _PlusButton({required this.enabled, required this.onSelected});
+  const _PlusButton({
+    required this.enabled,
+    required this.showPaste,
+    required this.onSelected,
+  });
   final bool enabled;
+  final bool showPaste;
   final ValueChanged<AttachKind> onSelected;
 
   @override
@@ -714,18 +732,31 @@ class _PlusButton extends StatelessWidget {
     return PopupMenuButton<AttachKind>(
       tooltip: ChatStrings.attachTooltip,
       enabled: enabled,
+      borderRadius: BorderRadius.circular(YapRadius.pill),
       onSelected: onSelected,
       itemBuilder: (context) => [
         const PopupMenuItem(
           value: AttachKind.photo,
           child: Text(MediaStrings.attachPhotoOrVideo),
         ),
+        const PopupMenuItem(
+          value: AttachKind.gif,
+          child: Text(MediaStrings.attachGif),
+        ),
         if (isTouchPlatform || (kIsWeb && ScreenClass.of(context) != ScreenClass.expanded))
-          const PopupMenuItem(value: AttachKind.camera, child: Text(MediaStrings.attachCamera)),
+          const PopupMenuItem(
+            value: AttachKind.camera,
+            child: Text(MediaStrings.attachCamera),
+          ),
         const PopupMenuItem(
           value: AttachKind.file,
           child: Text(MediaStrings.attachFile),
         ),
+        if (showPaste)
+          const PopupMenuItem(
+            value: AttachKind.paste,
+            child: Text(MediaStrings.attachPasteFromClipboard),
+          ),
       ],
       child: SizedBox(
         width: YapSpace.tapTarget,

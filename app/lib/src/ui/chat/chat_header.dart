@@ -109,7 +109,12 @@ class ChatHeader extends StatelessWidget {
           );
           return Row(
             children: [
-              YapAvatar(name: c.title, size: 36, live: typing),
+              YapAvatar(
+                name: c.isGroup ? c.title : c.peer,
+                size: 36,
+                live: typing,
+                showPhoto: !c.isGroup,
+              ),
               const SizedBox(width: YapSpace.sm),
               Expanded(child: title),
             ],
@@ -128,61 +133,66 @@ class ChatHeader extends StatelessWidget {
             YapSpace.xs,
             YapSpace.xs,
           ),
-          child: Row(
-            children: [
-              if (!embedded)
-                IconButton(
-                  tooltip: ChatStrings.back,
-                  icon: const Icon(Icons.arrow_back),
-                  onPressed: () {
-                    FocusManager.instance.primaryFocus?.unfocus();
-                    resetWebViewport();
-                    Navigator.of(context).maybePop();
-                  },
-                ),
-              Expanded(
-                child: c.isGroup
-                    ? Semantics(
-                        button: true,
-                        label: '${c.title}. ${GroupStrings.groupInfo}',
-                        child: Material(
-                          type: MaterialType.transparency,
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(YapRadius.md),
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => GroupInfoScreen(
-                                  app: app,
-                                  conversationId: c.id,
-                                  onOpenChatSettings: (ctx) =>
-                                      showChatSettingsSheet(
-                                        ctx,
-                                        app,
-                                        app.conversation(c.id) ?? c,
-                                      ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: YapSpace.tapTarget),
+            child: Row(
+              children: [
+                if (!embedded)
+                  IconButton(
+                    tooltip: ChatStrings.back,
+                    icon: const Icon(Icons.arrow_back),
+                    onPressed: () {
+                      FocusManager.instance.primaryFocus?.unfocus();
+                      resetWebViewport();
+                      Navigator.of(context).maybePop();
+                    },
+                  ),
+                Expanded(
+                  child: c.isGroup
+                      ? Semantics(
+                          button: true,
+                          label: '${c.title}. ${GroupStrings.groupInfo}',
+                          child: Material(
+                            type: MaterialType.transparency,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(YapRadius.md),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => GroupInfoScreen(
+                                    app: app,
+                                    conversationId: c.id,
+                                    onOpenChatSettings: (ctx) =>
+                                        showChatSettingsSheet(
+                                          ctx,
+                                          app,
+                                          app.conversation(c.id) ?? c,
+                                        ),
+                                  ),
                                 ),
                               ),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                vertical: YapSpace.xxs,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: YapSpace.xxs,
+                                ),
+                                child: identity,
                               ),
-                              child: identity,
                             ),
                           ),
-                        ),
-                      )
-                    : identity,
-              ),
-              CallHeaderActions(app: app, conversation: c),
-              ChatMenuButton(
-                app: app,
-                conversation: c,
-                onDeleted: embedded ? null : () {
-                  if (context.mounted) Navigator.of(context).maybePop();
-                },
-              ),
-            ],
+                        )
+                      : identity,
+                ),
+                CallHeaderActions(app: app, conversation: c),
+                ChatMenuButton(
+                  app: app,
+                  conversation: c,
+                  onDeleted: embedded
+                      ? null
+                      : () {
+                          if (context.mounted) Navigator.of(context).maybePop();
+                        },
+                ),
+              ],
+            ),
           ),
         ),
       ),

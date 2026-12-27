@@ -103,6 +103,27 @@ class SettingsConflict extends SettingsWrite {
   final Uint8List? data;
 }
 
+/// The result of fetching an account's encrypted avatar blob.
+sealed class AvatarDownload {
+  const AvatarDownload();
+}
+
+final class AvatarDownloaded extends AvatarDownload {
+  const AvatarDownloaded({required this.version, required this.bytes, this.etag});
+  final int version;
+  final Uint8List bytes;
+  final String? etag;
+}
+
+final class AvatarNotModified extends AvatarDownload {
+  const AvatarNotModified({required this.version});
+  final int version;
+}
+
+final class AvatarNotFound extends AvatarDownload {
+  const AvatarNotFound();
+}
+
 class ApiClient {
   ApiClient(String baseUrl, {http.Client? client})
       : base = Uri.parse(baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl),
@@ -235,6 +256,88 @@ class ApiClient {
   }
 
   Future<void> deleteBlob(String id) => _send('DELETE', '/api/v1/blobs/$id');
+
+  // ----- encrypted profile avatars -----
+
+  /// Upload this account's already-encrypted avatar blob. Returns the new monotonic server version.
+  Future<int> putAvatar(Uint8List sealed) async {
+    for (var attempt = 0;; attempt++) {
+      final request = http.Request('PUT', base.replace(path: '/api/v1/account/avatar'))
+        ..bodyBytes = sealed;
+      request.headers['content-type'] = 'application/octet-stream';
+      if (token != null) request.headers['authorization'] = 'Bearer $token';
+      final int status;
+      final String text;
+      try {
+        final streamed = await _http.send(request).timeout(_blobTimeout);
+        status = streamed.statusCode;
+        text = await streamed.stream.bytesToString().timeout(_blobTimeout);
+      } catch (e) {
+        if (attempt == 0) continue; // stale keep-alive socket: retry once
+        throw ApiException(0, 'Cannot reach the server', cause: e);
+      }
+      Map<String, dynamic> json = const {};
+      if (text.isNotEmpty) {
+        try {
+          json = jsonDecode(text) as Map<String, dynamic>;
+        } catch (_) {}
+      }
+      if (status >= 400) {
+        throw ApiException(status, (json['error'] as String?) ?? 'Avatar upload failed ($status)');
+      }
+      final version = json['version'];
+      if (version is! int || version <= 0) {
+        throw ApiException(status, 'Invalid avatar version from server');
+      }
+      return version;
+    }
+  }
+
+  /// Remove this account's encrypted avatar blob from the server. Returns the server version (or 0).
+  Future<int> deleteAvatar() async {
+    final r = await _send('DELETE', '/api/v1/account/avatar');
+    return (r['version'] as int?) ?? 0;
+  }
+
+  /// Download [username]'s encrypted avatar blob (still ciphertext). Supports conditional GET via
+  /// [ifNoneMatch].
+  Future<AvatarDownload> downloadAvatar(String username, {String? ifNoneMatch}) async {
+    final path = '/api/v1/users/${Uri.encodeComponent(username)}/avatar';
+    for (var attempt = 0;; attempt++) {
+      final request = http.Request('GET', base.replace(path: path));
+      if (token != null) request.headers['authorization'] = 'Bearer $token';
+      if (ifNoneMatch != null && ifNoneMatch.isNotEmpty) {
+        request.headers['if-none-match'] = ifNoneMatch;
+      }
+      try {
+        final streamed = await _http.send(request).timeout(_blobTimeout);
+        final status = streamed.statusCode;
+        final version = int.tryParse(streamed.headers['x-avatar-version'] ?? '') ?? 0;
+        if (status == 404) {
+          await streamed.stream.drain<void>().timeout(_defaultTimeout);
+          return const AvatarNotFound();
+        }
+        if (status == 304) {
+          await streamed.stream.drain<void>().timeout(_defaultTimeout);
+          return AvatarNotModified(version: version);
+        }
+        final bytes = await streamed.stream.toBytes().timeout(_blobTimeout);
+        if (status >= 400) {
+          throw ApiException(status, 'Avatar download failed ($status)');
+        }
+        return AvatarDownloaded(
+          version: version,
+          bytes: bytes,
+          etag: streamed.headers['etag'],
+        );
+      } on ApiException {
+        rethrow;
+      } catch (e) {
+        if (attempt == 0) continue; // stale keep-alive socket: retry once
+        throw ApiException(0, 'Cannot reach the server', cause: e);
+      }
+    }
+  }
 
   // ----- link previews -----
 

@@ -118,6 +118,7 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
   double _pinsBarHeight = 0;
   bool _measuringPinsBar = false;
   double? _lastMeasureWidth;
+  double? _lastTopPadding;
   double? _lastMeasureTextScale;
   bool _lastShowPins = false;
   int _lastPinsCount = 0;
@@ -661,11 +662,15 @@ class _ChatScreenState extends State<ChatScreen> implements ChatActions {
     // unmeasured top for a frame, and the list padding includes the bar exactly when it shows.
     final showPins = pins.isNotEmpty && _headerHeight > 0;
     final viewportWidth = MediaQuery.sizeOf(context).width;
+    final topPadding = MediaQuery.paddingOf(context).top;
     final textScale = MediaQuery.textScalerOf(context).scale(14.0);
     final layoutMetricsChanged =
-        viewportWidth != _lastMeasureWidth || textScale != _lastMeasureTextScale;
+        viewportWidth != _lastMeasureWidth ||
+        topPadding != _lastTopPadding ||
+        textScale != _lastMeasureTextScale;
     if (_headerHeight == 0 || layoutMetricsChanged) {
       _lastMeasureWidth = viewportWidth;
+      _lastTopPadding = topPadding;
       _lastMeasureTextScale = textScale;
       _measureHeader();
     }
@@ -929,7 +934,7 @@ class _LiveTypersStrip extends StatelessWidget {
               YapSpace.md,
               0,
               YapSpace.md,
-              YapSpace.xs,
+              YapSpace.sm,
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,

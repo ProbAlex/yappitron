@@ -479,6 +479,7 @@ class Conversation {
     List<GroupMember>? members,
     this.timerSeconds = 0,
     this.timerSeq = 0,
+    this.sharedAvatarVersion = 0,
     this.stale = false,
     this.archiveUntil = 0,
     this.archiveSeq = 0,
@@ -530,6 +531,9 @@ class Conversation {
   /// Disappearing-message timer set for the whole chat by a `timer` control message (0 = off).
   int timerSeconds;
   int timerSeq;
+
+  /// Highest version of this account's own avatar pointer already shared into this chat.
+  int sharedAvatarVersion;
 
   bool get isGroup => kind == 'group';
 
@@ -933,6 +937,7 @@ class Conversation {
         if (members.isNotEmpty) 'members': [for (final m in members) m.toJson()],
         if (timerSeconds != 0) 'timer': timerSeconds,
         if (timerSeq != 0) 'timerSeq': timerSeq,
+        if (sharedAvatarVersion != 0) 'av': sharedAvatarVersion,
         if (receipts.isNotEmpty) 'receipts': {for (final e in receipts.entries) e.key: [e.value.delivered, e.value.read]},
         if (!chat.isDefault) 'chat': chat.toJson(),
         if (recvSeq != 0) 'recv': recvSeq,
@@ -967,6 +972,7 @@ class Conversation {
         members: [for (final m in (j['members'] as List?) ?? const []) ?GroupMember.tryFromJson(m)],
         timerSeconds: (j['timer'] as int?) ?? 0,
         timerSeq: (j['timerSeq'] as int?) ?? 0,
+        sharedAvatarVersion: j['av'] is int && (j['av'] as int) > 0 ? j['av'] as int : 0,
         stale: (j['stale'] as bool?) ?? false,
         archiveUntil: (j['archiveUntil'] as int?) ?? 0,
         archiveSeq: (j['archiveSeq'] as int?) ?? 0,

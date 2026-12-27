@@ -69,10 +69,13 @@ extension YapAppConversations on YapApp {
   Future<void> accept(Conversation c) async {
     await api.accept(c.id);
     c.state = ConversationState.joined;
+    final me = username;
+    if (me != null) _setMember(c, me, 'joined');
     c.touch();
     await _saveConvs();
     _notifyStateChange(mlsChanged: false);
     scheduleReceipts(c);
+    unawaited(_shareOwnAvatarTo(c));
   }
 
   Future<void> decline(Conversation c) async {

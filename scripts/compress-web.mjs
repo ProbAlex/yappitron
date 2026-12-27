@@ -5,6 +5,7 @@
 //
 // Usage: node scripts/compress-web.mjs [dir]   (defaults to app/build/web)
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -42,6 +43,72 @@ async function removeIfExists(p) {
     await fsp.unlink(p);
   } catch (err) {
     if (err.code !== 'ENOENT') throw err;
+  }
+}
+
+async function fingerprintFonts(dir) {
+  const manifestPath = path.join(dir, 'assets', 'FontManifest.json');
+  let rawManifest;
+  try {
+    rawManifest = await fsp.readFile(manifestPath, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return;
+    throw err;
+  }
+
+  const manifest = JSON.parse(rawManifest);
+  if (!Array.isArray(manifest)) return;
+
+  const renamed = new Map();
+  let fingerprintedCount = 0;
+
+  for (const family of manifest) {
+    if (!Array.isArray(family?.fonts)) continue;
+    for (const font of family.fonts) {
+      if (typeof font?.asset !== 'string' || !font.asset) continue;
+      const originalAsset = font.asset.replace(/\\/g, '/');
+
+      if (renamed.has(originalAsset)) {
+        font.asset = renamed.get(originalAsset);
+        continue;
+      }
+
+      const srcPath = path.join(dir, 'assets', ...originalAsset.split('/'));
+      let bytes;
+      try {
+        bytes = await fsp.readFile(srcPath);
+      } catch (err) {
+        if (err.code === 'ENOENT') continue;
+        throw err;
+      }
+
+      const hash = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 8);
+      const assetDir = path.posix.dirname(originalAsset);
+      const base = path.posix.basename(originalAsset);
+      const ext = path.posix.extname(base);
+      const rawStem = base.slice(0, base.length - ext.length);
+      const stem = rawStem.replace(/\.[0-9a-f]{8}$/, '');
+      const targetBase = `${stem}.${hash}${ext}`;
+      const targetRel = assetDir === '.' ? targetBase : `${assetDir}/${targetBase}`;
+
+      if (targetRel !== originalAsset) {
+        const dstPath = path.join(dir, 'assets', ...targetRel.split('/'));
+        await fsp.rename(srcPath, dstPath);
+        await Promise.all([removeIfExists(`${srcPath}.br`), removeIfExists(`${srcPath}.gz`)]);
+        fingerprintedCount++;
+      }
+
+      renamed.set(originalAsset, targetRel);
+      font.asset = targetRel;
+    }
+  }
+
+  const nextManifest = JSON.stringify(manifest);
+  if (nextManifest !== rawManifest) {
+    await fsp.writeFile(manifestPath, nextManifest, 'utf8');
+  }
+  if (fingerprintedCount > 0) {
+    console.log(`Fingerprinted ${fingerprintedCount} font files in FontManifest.json`);
   }
 }
 
@@ -98,6 +165,7 @@ async function compressFile(filePath) {
 
 async function main() {
   const t0 = Date.now();
+  await fingerprintFonts(rootDir);
   const files = await collectFiles(rootDir);
   // Process largest files first so parallel workers finish together without a straggler tail.
   const sized = await Promise.all(

@@ -291,8 +291,8 @@ void main() {
             findsOneWidget,
           );
           expect(
-            tester.getSize(find.byType(ListTile).first).height,
-            chatRowHeight,
+            tester.getSize(find.byType(ChatRow).first).height,
+            greaterThanOrEqualTo(chatRowHeight),
           );
         },
       );

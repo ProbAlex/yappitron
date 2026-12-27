@@ -17,9 +17,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yappitron/src/api/api_client.dart';
 import 'package:yappitron/src/state/app_state.dart';
 import 'package:yappitron/src/state/models.dart';
 import 'package:yappitron/src/ui/attachments.dart';
+import 'package:yappitron/src/ui/chat/composer.dart';
+import 'package:yappitron/src/ui/chat/paste_naming.dart';
 import 'package:yappitron/src/ui/media/attachment_image_provider.dart';
 import 'package:yappitron/src/ui/media/classify.dart';
 import 'package:yappitron/src/ui/media/document_card.dart';
@@ -28,6 +31,7 @@ import 'package:yappitron/src/ui/media/image_tile.dart';
 import 'package:yappitron/src/ui/media/image_viewer.dart';
 import 'package:yappitron/src/ui/media/links.dart';
 import 'package:yappitron/src/ui/media/media_host.dart';
+import 'package:yappitron/src/ui/strings/chat.dart';
 import 'package:yappitron/src/ui/strings/media.dart';
 import 'package:yappitron/src/ui/theme/theme.dart';
 import 'package:yappitron/src/ui/web_history.dart';
@@ -449,4 +453,188 @@ void main() {
       expect(debugLinkSplitCacheLength, 256);
     });
   });
+
+  group('wildcard/JPG MIME, same-origin blob HTML, extensionless picks & composer polish', () {
+    test('pastedFileMime handles wildcards, malformed types, image/jpg normalization, and extensionless bytes', () {
+      expect(
+        pastedFileMime(rawType: 'image/*', rawName: '', bytes: _gif1x1),
+        'image/gif',
+      );
+      expect(
+        pastedFileMime(rawType: '*/*', rawName: '1000048291', bytes: _png2x2),
+        'image/png',
+      );
+      expect(
+        pastedFileMime(rawType: 'image/*', rawName: '1000048291', bytes: _gif1x1),
+        'image/gif',
+      );
+      expect(
+        pastedFileMime(rawType: 'image/jpg', rawName: '', bytes: Uint8List(0)),
+        'image/jpeg',
+      );
+      expect(
+        pastedFileMime(rawType: 'IMAGE/JPG; charset=binary', rawName: '', bytes: Uint8List(0)),
+        'image/jpeg',
+      );
+      expect(
+        pastedFileMime(rawType: 'not-a-mime', rawName: '', bytes: _png2x2),
+        'image/png',
+      );
+      expect(
+        pastedFileMime(rawType: '', rawName: '1000048291', bytes: _gif1x1),
+        'image/gif',
+      );
+    });
+
+    test('prepareOutgoingFile sniffs extensionless Android picks with empty or wildcard MIME', () async {
+      final gif = await prepareOutgoingFile('1000048291', _gif1x1, mime: '');
+      expect(gif.mime, 'image/gif');
+      expect(gif.name, '1000048291');
+
+      final png = await prepareOutgoingFile('', _png2x2, mime: 'image/*');
+      expect(png.mime, 'image/png');
+      expect(png.name, 'image.png');
+
+      final jpg = await prepareOutgoingFile('photo.jpg', _png2x2, mime: 'image/jpg');
+      expect(jpg.mime, 'image/jpeg');
+    });
+
+    test('extractDataUriImagesFromHtml accepts data:image/jpg and normalizes to image/jpeg', () {
+      final jpegBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]);
+      final html = '<img src="data:image/jpg;base64,${base64Encode(jpegBytes)}">';
+      final extracted = extractDataUriImagesFromHtml(html);
+      expect(extracted, hasLength(1));
+      expect(extracted.single.mime, 'image/jpeg');
+      expect(extracted.single.bytes, jpegBytes);
+    });
+
+    test('extractSameOriginBlobUrlsFromHtml accepts same-origin blobs and rejects cross-origin/http/javascript', () {
+      const origin = 'https://yap.leafyserver.tech';
+      const html = '''
+        <img src="blob:https://yap.leafyserver.tech/550e8400-e29b-41d4-a716-446655440000">
+        <img src='blob:https://yap.leafyserver.tech/second-blob-id'>
+        <img src="blob:https://evil.example/550e8400-e29b-41d4-a716-446655440000">
+        <img src="blob:https://yap.leafyserver.tech.evil.example/sneaky">
+        <img src="https://yap.leafyserver.tech/normal.gif">
+        <img src="http://yap.leafyserver.tech/insecure.png">
+        <img src="javascript:alert(1)">
+      ''';
+      final urls = extractSameOriginBlobUrlsFromHtml(html, origin);
+      expect(urls, [
+        'blob:https://yap.leafyserver.tech/550e8400-e29b-41d4-a716-446655440000',
+        'blob:https://yap.leafyserver.tech/second-blob-id',
+      ]);
+      expect(extractSameOriginBlobUrlsFromHtml(html, 'null'), isEmpty);
+      expect(extractSameOriginBlobUrlsFromHtml(html, ''), isEmpty);
+
+      // Capped at maxAttachmentsPerMessage.
+      final many = [
+        for (var i = 0; i < maxAttachmentsPerMessage + 5; i++)
+          '<img src="blob:https://yap.leafyserver.tech/id-$i">',
+      ].join();
+      expect(
+        extractSameOriginBlobUrlsFromHtml(many, origin),
+        hasLength(maxAttachmentsPerMessage),
+      );
+    });
+
+    testWidgets(
+      'ChatComposer configures contentInsertionConfiguration by edit state, reports null data errors, and styles _PlusButton',
+      (tester) async {
+        final app = _StubComposerApp();
+        final conv = Conversation(id: 'conv-1', peer: 'bob', state: ConversationState.joined);
+        final controller = TextEditingController();
+        final focus = FocusNode();
+        addTearDown(controller.dispose);
+        addTearDown(focus.dispose);
+
+        AttachKind? pickedKind;
+        Widget buildComposer({ChatMessage? editing, PickFiles? pickFiles}) => _hostApp(
+          ChatComposer(
+            app: app,
+            conversation: conv,
+            controller: controller,
+            focus: focus,
+            enabled: true,
+            hint: 'Message bob',
+            replyTo: null,
+            editing: editing,
+            onCancelReply: () {},
+            onCancelEdit: () {},
+            onChanged: (_) {},
+            onFailed: (_, _) {},
+            onSentUndoable: (_) {},
+            pickFiles: pickFiles ??
+                (kind) async {
+                  pickedKind = kind;
+                  return const [];
+                },
+          ),
+        );
+
+        await tester.pumpWidget(buildComposer());
+        await tester.pump();
+
+        // When editing == null: contentInsertionConfiguration is enabled with 'image/*' LAST.
+        final field = tester.widget<TextField>(find.byType(TextField));
+        final cfg = field.contentInsertionConfiguration;
+        expect(cfg, isNotNull);
+        expect(
+          cfg!.allowedMimeTypes,
+          const <String>['image/gif', 'image/png', 'image/jpeg', 'image/webp', 'image/*'],
+        );
+
+        // Null content.data surfaces ChatStrings.couldNotAttach instead of failing silently.
+        cfg.onContentInserted(
+          const KeyboardInsertedContent(uri: 'content://keyboard/123', mimeType: 'image/gif'),
+        );
+        await tester.pump();
+        expect(find.text(ChatStrings.couldNotAttach), findsOneWidget);
+
+        // _PlusButton uses pill borderRadius and exposes the GIF menu item.
+        final menuBtn = tester.widget<PopupMenuButton<AttachKind>>(
+          find.byType(PopupMenuButton<AttachKind>),
+        );
+        expect(menuBtn.borderRadius, BorderRadius.circular(YapRadius.pill));
+
+        await tester.tap(find.byTooltip(ChatStrings.attachTooltip));
+        await tester.pumpAndSettle();
+        expect(find.text(MediaStrings.attachPhotoOrVideo), findsOneWidget);
+        expect(find.text(MediaStrings.attachGif), findsOneWidget);
+        expect(find.text(MediaStrings.attachFile), findsOneWidget);
+
+        await tester.tap(find.text(MediaStrings.attachGif));
+        await tester.pumpAndSettle();
+        expect(pickedKind, AttachKind.gif);
+
+        // ApiException from pickFiles (e.g. clipboard empty) surfaces cleanly in the composer error slot.
+        await tester.pumpWidget(
+          buildComposer(
+            pickFiles: (_) async => throw ApiException(0, MediaStrings.clipboardNoImage),
+          ),
+        );
+        await tester.pump();
+        await tester.tap(find.byTooltip(ChatStrings.attachTooltip));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(MediaStrings.attachGif));
+        await tester.pumpAndSettle();
+        expect(find.text(MediaStrings.clipboardNoImage), findsOneWidget);
+
+        // When editing != null: contentInsertionConfiguration is disabled (null).
+        final editable = ChatMessage(
+          seq: 1,
+          mine: true,
+          time: DateTime.now(),
+          text: 'hello',
+          sender: 'alice',
+        );
+        await tester.pumpWidget(buildComposer(editing: editable));
+        await tester.pump();
+        final editingField = tester.widget<TextField>(find.byType(TextField));
+        expect(editingField.contentInsertionConfiguration, isNull);
+      },
+    );
+  });
 }
+
+class _StubComposerApp extends Fake implements YapApp {}

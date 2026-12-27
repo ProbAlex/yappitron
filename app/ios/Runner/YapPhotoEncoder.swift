@@ -37,6 +37,8 @@ final class YapPhotoEncoder {
       let rawQuality = (args["quality"] as? NSNumber)?.intValue ?? 85
       let quality = max(1, min(100, rawQuality))
       let stripMetadata = (args["stripMetadata"] as? Bool) ?? true
+      let squareCrop = (args["squareCrop"] as? Bool) ?? false
+      let forceJpeg = (args["forceJpeg"] as? Bool) ?? false
 
       workQueue.async {
         do {
@@ -44,7 +46,9 @@ final class YapPhotoEncoder {
             data: typedBytes.data,
             maxEdge: maxEdge,
             quality: quality,
-            stripMetadata: stripMetadata
+            stripMetadata: stripMetadata,
+            squareCrop: squareCrop,
+            forceJpeg: forceJpeg
           )
           DispatchQueue.main.async {
             result(encoded)
@@ -103,7 +107,9 @@ final class YapPhotoEncoder {
     data: Data,
     maxEdge: Int?,
     quality: Int,
-    stripMetadata: Bool
+    stripMetadata: Bool,
+    squareCrop: Bool,
+    forceJpeg: Bool
   ) throws -> [String: Any] {
     return try autoreleasepool {
       let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
@@ -111,35 +117,66 @@ final class YapPhotoEncoder {
         throw EncodeError.invalidSource
       }
 
-      let cgImage = try decodeOrientedImage(source: source, maxEdge: maxEdge)
+      var cgImage = try decodeOrientedImage(source: source, maxEdge: maxEdge, squareCrop: squareCrop)
+
+      if squareCrop {
+        let side = min(cgImage.width, cgImage.height)
+        let cropRect = CGRect(
+          x: (cgImage.width - side) / 2,
+          y: (cgImage.height - side) / 2,
+          width: side,
+          height: side
+        )
+        let cropped = cgImage.cropping(to: cropRect) ?? cgImage
+        let dstEdge = (maxEdge != nil && maxEdge! > 0) ? min(maxEdge!, side) : side
+        cgImage = renderImage(cropped, size: CGSize(width: dstEdge, height: dstEdge), opaqueWhite: forceJpeg)
+      } else if forceJpeg {
+        cgImage = renderImage(
+          cgImage,
+          size: CGSize(width: cgImage.width, height: cgImage.height),
+          opaqueWhite: true
+        )
+      }
+
+      if forceJpeg {
+        let maxAvatarBytes = 200 * 1024
+        let startQ = Double(quality) / 100.0
+        var qualities: [Double] = [startQ]
+        for q in [0.85, 0.72, 0.55] where q < startQ - 0.005 {
+          qualities.append(q)
+        }
+        var bestData = Data()
+        for q in qualities {
+          let encoded = try encodeDestination(
+            cgImage: cgImage,
+            usePng: false,
+            quality: q,
+            stripMetadata: stripMetadata
+          )
+          bestData = encoded
+          if encoded.count <= maxAvatarBytes {
+            break
+          }
+        }
+        return [
+          "bytes": FlutterStandardTypedData(bytes: bestData),
+          "mime": "image/jpeg",
+          "width": cgImage.width,
+          "height": cgImage.height,
+        ]
+      }
+
       let usePng = hasRealTransparency(cgImage)
-      let targetType: CFString = (usePng ? UTType.png.identifier : UTType.jpeg.identifier) as CFString
       let mime = usePng ? "image/png" : "image/jpeg"
-
-      let outputData = NSMutableData()
-      guard let destination = CGImageDestinationCreateWithData(outputData, targetType, 1, nil) else {
-        throw EncodeError.destinationFailed
-      }
-
-      // Intentionally pass no source EXIF/GPS/TIFF/XMP dictionaries so all metadata is stripped.
-      var destProps: [CFString: Any] = [:]
-      if !usePng {
-        destProps[kCGImageDestinationLossyCompressionQuality] = Double(quality) / 100.0
-      }
-      if stripMetadata {
-        destProps[kCGImagePropertyExifDictionary] = kCFNull
-        destProps[kCGImagePropertyGPSDictionary] = kCFNull
-        destProps[kCGImagePropertyIPTCDictionary] = kCFNull
-        destProps[kCGImagePropertyTIFFDictionary] = kCFNull
-      }
-
-      CGImageDestinationAddImage(destination, cgImage, destProps as CFDictionary)
-      guard CGImageDestinationFinalize(destination) else {
-        throw EncodeError.finalizeFailed
-      }
+      let outputData = try encodeDestination(
+        cgImage: cgImage,
+        usePng: usePng,
+        quality: Double(quality) / 100.0,
+        stripMetadata: stripMetadata
+      )
 
       return [
-        "bytes": FlutterStandardTypedData(bytes: outputData as Data),
+        "bytes": FlutterStandardTypedData(bytes: outputData),
         "mime": mime,
         "width": cgImage.width,
         "height": cgImage.height,
@@ -147,15 +184,69 @@ final class YapPhotoEncoder {
     }
   }
 
-  private static func decodeOrientedImage(source: CGImageSource, maxEdge: Int?) throws -> CGImage {
+  private static func renderImage(_ image: CGImage, size: CGSize, opaqueWhite: Bool) -> CGImage {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1.0
+    format.opaque = opaqueWhite
+    let renderer = UIGraphicsImageRenderer(size: size, format: format)
+    let rendered = renderer.image { ctx in
+      if opaqueWhite {
+        UIColor.white.setFill()
+        ctx.fill(CGRect(origin: .zero, size: size))
+      }
+      UIImage(cgImage: image).draw(in: CGRect(origin: .zero, size: size))
+    }
+    return rendered.cgImage ?? image
+  }
+
+  private static func encodeDestination(
+    cgImage: CGImage,
+    usePng: Bool,
+    quality: Double,
+    stripMetadata: Bool
+  ) throws -> Data {
+    let targetType: CFString = (usePng ? UTType.png.identifier : UTType.jpeg.identifier) as CFString
+    let outputData = NSMutableData()
+    guard let destination = CGImageDestinationCreateWithData(outputData, targetType, 1, nil) else {
+      throw EncodeError.destinationFailed
+    }
+
+    // Intentionally pass no source EXIF/GPS/TIFF/XMP dictionaries so all metadata is stripped.
+    var destProps: [CFString: Any] = [:]
+    if !usePng {
+      destProps[kCGImageDestinationLossyCompressionQuality] = quality
+    }
+    if stripMetadata {
+      destProps[kCGImagePropertyExifDictionary] = kCFNull
+      destProps[kCGImagePropertyGPSDictionary] = kCFNull
+      destProps[kCGImagePropertyIPTCDictionary] = kCFNull
+      destProps[kCGImagePropertyTIFFDictionary] = kCFNull
+    }
+
+    CGImageDestinationAddImage(destination, cgImage, destProps as CFDictionary)
+    guard CGImageDestinationFinalize(destination) else {
+      throw EncodeError.finalizeFailed
+    }
+    return outputData as Data
+  }
+
+  private static func decodeOrientedImage(source: CGImageSource, maxEdge: Int?, squareCrop: Bool) throws -> CGImage {
     let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
     let rawWidth = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
     let rawHeight = (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
     let origLongEdge = max(rawWidth, rawHeight)
+    let origShortEdge = min(rawWidth, rawHeight)
 
     let targetMaxPixelSize: Int
     if let requested = maxEdge, requested > 0 {
-      if origLongEdge > 0 {
+      if squareCrop && origShortEdge > 0 && origLongEdge > 0 {
+        if origShortEdge > requested {
+          let desiredLong = Int(ceil(Double(origLongEdge) * Double(requested) / Double(origShortEdge)))
+          targetMaxPixelSize = min(origLongEdge, min(8192, max(requested, desiredLong)))
+        } else {
+          targetMaxPixelSize = origLongEdge
+        }
+      } else if origLongEdge > 0 {
         targetMaxPixelSize = min(origLongEdge, requested)
       } else {
         targetMaxPixelSize = requested
@@ -182,7 +273,7 @@ final class YapPhotoEncoder {
       throw EncodeError.decodeFailed
     }
     let rawOrientation = (props?[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value ?? 1
-    return orientAndScale(fallback, exifOrientation: rawOrientation, maxEdge: maxEdge)
+    return orientAndScale(fallback, exifOrientation: rawOrientation, maxEdge: squareCrop ? nil : maxEdge)
   }
 
   private static func orientAndScale(

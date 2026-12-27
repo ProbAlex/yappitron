@@ -197,12 +197,12 @@ void main() {
       await pumpAt(tester, phone, _rowHarness(calls, onTap: () => taps++));
       await tester.drag(find.text('Bea').first, const Offset(-260, 0));
       await settle(tester);
-      await tester.tap(find.byType(ListTile), warnIfMissed: false);
+      await tester.tap(find.byType(ChatRow), warnIfMissed: false);
       await tester.pumpAndSettle();
       expect(taps, 0);
       expect(calls.delete, isEmpty);
 
-      await tester.tap(find.byType(ListTile));
+      await tester.tap(find.byType(ChatRow));
       await tester.pumpAndSettle();
       expect(taps, 1);
     });

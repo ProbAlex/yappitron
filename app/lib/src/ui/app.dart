@@ -16,6 +16,7 @@ import 'settings/app_lock.dart';
 import 'strings/auth.dart';
 import 'theme/theme.dart';
 import 'theme/haptics.dart';
+import 'theme/widgets.dart';
 import 'web_history.dart';
 
 /// The Flutter theme mode for the person's theme preference. The settings screen only changes
@@ -134,13 +135,20 @@ class _YapRootState extends State<YapRoot> with WidgetsBindingObserver {
                   disableAnimations:
                       mq.disableAnimations || app.settings.reduceMotion,
                 ),
-                child: AppLockGate(
-                  app: app,
-                  child: ReceiptLifecycle(
+                child: YapAvatarsScope(
+                  listenable: app.avatarChanges,
+                  bytesFor: app.avatarBytesFor,
+                  child: AppLockGate(
                     app: app,
-                    child: CallsOverlay(
+                    child: ReceiptLifecycle(
                       app: app,
-                      child: PushOpenHandler(app: app, child: child ?? const SizedBox.shrink()),
+                      child: CallsOverlay(
+                        app: app,
+                        child: PushOpenHandler(
+                          app: app,
+                          child: child ?? const SizedBox.shrink(),
+                        ),
+                      ),
                     ),
                   ),
                 ),

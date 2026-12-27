@@ -3,27 +3,37 @@
 
 import 'dart:async';
 import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
 
+import '../api/api_client.dart';
+import '../state/app_state.dart';
+import 'strings/chat.dart';
+
 class BrowserPick {
-  const BrowserPick(this.name, this.bytes);
+  const BrowserPick(this.name, this.bytes, {this.mime = ''});
   final String name;
   final Uint8List bytes;
+  final String mime;
 }
 
 bool get browserPickSupported => true;
 
 /// Opens the browser's file dialog for [accept] (for example "image/*,image/heic"). Returns what
 /// was chosen, or nothing if the person cancels.
-Future<List<BrowserPick>> pickPhotosInBrowser({required String accept, bool camera = false}) async {
+Future<List<BrowserPick>> pickPhotosInBrowser({
+  required String accept,
+  bool capture = false,
+  bool multiple = true,
+}) async {
   final input = web.document.createElement('input') as web.HTMLInputElement;
   input
     ..type = 'file'
-    ..multiple = !camera
+    ..multiple = multiple && !capture
     ..accept = accept;
-  if (camera) input.setAttribute('capture', 'environment');
+  if (capture) input.setAttribute('capture', 'environment');
   input.style.display = 'none';
   web.document.body?.appendChild(input);
   final chosen = Completer<List<web.File>>();
@@ -47,20 +57,25 @@ Future<List<BrowserPick>> pickPhotosInBrowser({required String accept, bool came
 
   final onChange = ((web.Event _) => complete(readFiles())).toJS;
   final onCancel = ((web.Event _) => complete(const [])).toJS;
-  // Safari and some OS file pickers do not reliably dispatch `cancel` on <input type="file">.
-  // When the window regains focus after dismissal, wait briefly for a trailing `change` event;
-  // if none arrives and no files were picked, resolve empty so callers never lock up.
-  final onFocus = ((web.Event _) {
-    focusTimer?.cancel();
-    focusTimer = Timer(const Duration(milliseconds: 400), () {
-      if (chosen.isCompleted) return;
-      complete(readFiles());
-    });
-  }).toJS;
+  final supportsCancelEvent = input.hasProperty('oncancel'.toJS).toDart;
+  // Older browsers and WebViews that lack native <input type="file"> `cancel` events rely on
+  // window `focus` after dismissal. Wait 1500ms before treating an empty selection as cancel so
+  // slow iOS Safari / iCloud video and HEIC transcodes are never truncated.
+  final onFocus = supportsCancelEvent
+      ? null
+      : ((web.Event _) {
+          focusTimer?.cancel();
+          focusTimer = Timer(const Duration(milliseconds: 1500), () {
+            if (chosen.isCompleted) return;
+            complete(readFiles());
+          });
+        }).toJS;
 
   input.addEventListener('change', onChange);
   input.addEventListener('cancel', onCancel);
-  web.window.addEventListener('focus', onFocus);
+  if (onFocus != null) {
+    web.window.addEventListener('focus', onFocus);
+  }
 
   final List<web.File> files;
   try {
@@ -68,14 +83,22 @@ Future<List<BrowserPick>> pickPhotosInBrowser({required String accept, bool came
     files = await chosen.future;
   } finally {
     focusTimer?.cancel();
-    web.window.removeEventListener('focus', onFocus);
+    if (onFocus != null) {
+      web.window.removeEventListener('focus', onFocus);
+    }
     input.remove();
+  }
+
+  for (final f in files) {
+    if (f.size > maxAttachmentBytes) {
+      throw ApiException(0, ChatStrings.fileTooLarge);
+    }
   }
 
   final out = <BrowserPick>[];
   for (final f in files) {
     final buffer = await f.arrayBuffer().toDart;
-    out.add(BrowserPick(f.name, buffer.toDart.asUint8List()));
+    out.add(BrowserPick(f.name, buffer.toDart.asUint8List(), mime: f.type));
   }
   return out;
 }

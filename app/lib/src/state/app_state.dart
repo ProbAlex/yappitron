@@ -30,6 +30,7 @@ import '../ui/strings/settings.dart';
 import '../ui/strings/timer.dart';
 import '../ui/strings/voice.dart';
 import 'attachment_failure.dart';
+import 'avatar_encoder.dart';
 import 'call_session.dart';
 import 'diagnostics.dart';
 import 'ids.dart';
@@ -65,6 +66,7 @@ part 'app_state_blocking.dart';
 part 'app_state_message_actions.dart';
 part 'app_state_push.dart';
 part 'app_state_message_hide.dart';
+part 'app_state_avatars.dart';
 
 /// Largest file that can be sent (the server enforces its own limit too).
 const maxAttachmentBytes = 100 * 1024 * 1024;
@@ -225,11 +227,20 @@ class YapApp extends ChangeNotifier {
   final _callChanges = _Signal();
   final _lockChanges = _Signal();
   final _chatListChanges = _Signal();
+  final _avatarChanges = _Signal();
   final Map<String, _Signal> _messageChanges = {};
   final Map<String, _Signal> _typingChanges = {};
   final Map<String, int> _notifiedRevisions = {};
   String _messagesGlobalKey = '';
   bool _disposed = false;
+
+  final Map<String, AvatarRef> _avatarIndex = {};
+  final Map<String, Uint8List> _avatarCache = {};
+  int _avatarCacheBytes = 0;
+  final Map<String, Future<void>> _avatarLoading = {};
+  final Map<String, DateTime> _avatarBackoffUntil = {};
+  final List<String> _avatarDiskOrder = [];
+  Future<void> _avatarIndexSaveChain = Future.value();
 
   /// Off until the person turns it on: building a card means the gateway fetches the page, so
   /// the gateway learns that address (never who it is sent to). See docs/MEDIA.md.
@@ -314,6 +325,12 @@ class YapApp extends ChangeNotifier {
   /// Notifies when the conversation list, previews, unreads, pins, mutes, pending deletes,
   /// blocked users, or connection status change (not on live typing!).
   Listenable get chatListChanges => _chatListChanges;
+
+  /// Notifies when any decoded avatar bytes or own/peer avatar pointer changes.
+  Listenable get avatarChanges => _avatarChanges;
+
+  /// Whether this account currently has a non-removed profile photo set.
+  bool get hasOwnAvatar => settings.avatar != null && !settings.avatar!.isRemoved;
 
   /// Notifies when messages, pins, edits, receipts, reactions, expiry, or membership change for
   /// one conversation (not on live typing!).
@@ -573,6 +590,7 @@ class YapApp extends ChangeNotifier {
     _callChanges.dispose();
     _lockChanges.dispose();
     _chatListChanges.dispose();
+    _avatarChanges.dispose();
     for (final s in _messageChanges.values) {
       s.dispose();
     }

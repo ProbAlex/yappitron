@@ -15,6 +15,7 @@ import '../theme/widgets.dart';
 import 'about_section.dart';
 import 'account_section.dart';
 import 'appearance_section.dart';
+import 'avatar_picker_sheet.dart';
 import 'chats_media_section.dart';
 import 'notifications_section.dart';
 import 'privacy_section.dart';
@@ -184,13 +185,70 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
 /// The profile card at the top of the list: the avatar, the username and the encryption line.
 class SettingsProfileCard extends StatelessWidget {
-  const SettingsProfileCard({super.key, required this.username});
+  const SettingsProfileCard({
+    super.key,
+    required this.username,
+    this.onEditAvatar,
+  });
+
   final String username;
+
+  /// When set, tapping the avatar opens the profile picture picker and shows a camera badge.
+  final VoidCallback? onEditAvatar;
 
   @override
   Widget build(BuildContext context) {
     final c = context.yap;
     final theme = Theme.of(context);
+    final avatar = YapAvatar(name: username, size: YapAvatar.large);
+    final Widget leading = onEditAvatar == null
+        ? avatar
+        : Material(
+            type: MaterialType.transparency,
+            child: Tooltip(
+              message: SettingsStrings.changeProfilePicture,
+              excludeFromSemantics: true,
+              child: YapPressable(
+                onTap: onEditAvatar,
+                borderRadius: BorderRadius.circular(YapRadius.pill),
+                semanticLabel: SettingsStrings.changeProfilePicture,
+                child: SizedBox(
+                  width: YapAvatar.large,
+                  height: YapAvatar.large,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      avatar,
+                      Positioned(
+                        right: -2,
+                        bottom: -2,
+                        child: ExcludeSemantics(
+                          child: Container(
+                            width: 24,
+                            height: 24,
+                            decoration: BoxDecoration(
+                              color: c.accent,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: c.surface,
+                                width: 2,
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              Icons.camera_alt_outlined,
+                              size: 13,
+                              color: c.onAccent,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
     return Padding(
       padding: const EdgeInsets.fromLTRB(YapSpace.lg, YapSpace.sm, YapSpace.lg, 0),
       child: DecoratedBox(
@@ -203,7 +261,7 @@ class SettingsProfileCard extends StatelessWidget {
           padding: const EdgeInsets.all(YapSpace.lg),
           child: Row(
             children: [
-              YapAvatar(name: username, size: YapAvatar.large),
+              leading,
               const SizedBox(width: YapSpace.lg),
               Expanded(
                 child: Column(
@@ -277,7 +335,10 @@ class _PhoneList extends StatelessWidget {
         builder: (context, _) => SettingsList(
           largeTitle: SettingsStrings.settings,
           children: [
-            SettingsProfileCard(username: app.username ?? ''),
+            SettingsProfileCard(
+              username: app.username ?? '',
+              onEditAvatar: () => showAvatarPickerSheet(context, app),
+            ),
             ..._sectionRows(context, app: app, onTap: onOpen),
           ],
         ),
@@ -308,7 +369,10 @@ class _TwoPane extends StatelessWidget {
               builder: (context, _) => ListView(
                 padding: const EdgeInsets.only(bottom: YapSpace.xxl),
                 children: [
-                  SettingsProfileCard(username: app.username ?? ''),
+                  SettingsProfileCard(
+                    username: app.username ?? '',
+                    onEditAvatar: () => showAvatarPickerSheet(context, app),
+                  ),
                   ..._sectionRows(
                     app: app,
                     context,

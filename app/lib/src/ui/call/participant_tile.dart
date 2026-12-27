@@ -2,6 +2,8 @@
 // gets an accent ring that glows while they talk (a static ring when motion is reduced). Video
 // tiles keep the ring opacity-only, never a shadow over the video.
 
+import 'dart:math' as math;
+
 import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:material_ui/material_ui.dart';
 
@@ -14,6 +16,8 @@ class ParticipantTile extends StatelessWidget {
   const ParticipantTile({
     super.key,
     required this.name,
+    this.avatarUsername,
+    this.showPhoto = true,
     this.video,
     this.isScreen = false,
     this.isLocal = false,
@@ -28,6 +32,12 @@ class ParticipantTile extends StatelessWidget {
 
   /// Shown under the picture and read out by screen readers.
   final String name;
+
+  /// Account username used to look up the profile photo when different from [name].
+  final String? avatarUsername;
+
+  /// Whether to render a profile photo from [YapAvatarsScope].
+  final bool showPhoto;
 
   /// The camera or the shared screen, when on.
   final lk.VideoTrack? video;
@@ -79,12 +89,24 @@ class ParticipantTile extends StatelessWidget {
               ),
             )
           else
-            Center(
-              child: YapAvatar(
-                name: name,
-                size: YapAvatar.xl,
-                semanticLabel: name,
-              ),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final avatarSize = math
+                    .min(
+                      YapAvatar.xl,
+                      math.min(constraints.maxWidth, constraints.maxHeight) *
+                          0.48,
+                    )
+                    .clamp(32.0, YapAvatar.xl);
+                return Center(
+                  child: YapAvatar(
+                    name: avatarUsername ?? name,
+                    size: avatarSize,
+                    semanticLabel: name,
+                    showPhoto: showPhoto,
+                  ),
+                );
+              },
             ),
           if (speaking && hasVideo)
             Positioned.fill(
@@ -162,7 +184,7 @@ class ParticipantTile extends StatelessWidget {
               circle: false,
               borderRadius: radius,
               color: colors.glow,
-              spread: 12,
+              spread: 8,
               child: tile,
             ),
     );

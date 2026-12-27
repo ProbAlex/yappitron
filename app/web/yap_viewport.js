@@ -4,6 +4,7 @@
 // after the virtual keyboard dismisses. External script so strict CSP holds.
 (function () {
   var settleTimers = [];
+  var layoutSettleTimer = null;
 
   function isTextInput(el) {
     if (!el) return false;
@@ -45,6 +46,24 @@
     } catch (_) {
       // Ignore environments where Event constructor is restricted.
     }
+    if (window.visualViewport && typeof window.visualViewport.dispatchEvent === 'function') {
+      try {
+        window.visualViewport.dispatchEvent(new Event('resize'));
+      } catch (_) {
+        // Ignore environments where dispatching on visualViewport is restricted.
+      }
+    }
+  }
+
+  function scheduleLayoutSettle() {
+    if (layoutSettleTimer !== null) {
+      clearTimeout(layoutSettleTimer);
+    }
+    layoutSettleTimer = setTimeout(function () {
+      layoutSettleTimer = null;
+      resetScroll();
+      notifyResize();
+    }, 150);
   }
 
   function resetViewport() {
@@ -73,6 +92,12 @@
   }
 
   window.addEventListener('scroll', resetScroll, { passive: true });
+  window.addEventListener('load', scheduleLayoutSettle);
+  window.addEventListener('pageshow', scheduleLayoutSettle);
+  window.addEventListener('orientationchange', scheduleLayoutSettle);
+  if (document.readyState === 'complete') {
+    scheduleLayoutSettle();
+  }
 
   document.addEventListener('focusin', function (event) {
     if (isTextInput(event && event.target) || isTextInput(document.activeElement)) {

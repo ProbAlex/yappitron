@@ -176,6 +176,8 @@ class _ChatListState extends State<ChatList> {
                     ? GroupInviteTile(
                         app: app,
                         conversation: conversation,
+                        showDivider: showDivider,
+                        ringColor: bg,
                         onOpen: () => widget.onOpen(conversation),
                       )
                     : _requestRow(
@@ -192,6 +194,9 @@ class _ChatListState extends State<ChatList> {
                         app: app,
                         conversation: conversation,
                         selected: conversation.id == widget.selectedId,
+                        wide: wide,
+                        showDivider: showDivider,
+                        ringColor: bg,
                         onTap: () => widget.onOpen(conversation),
                         onDeleted: widget.onDeleted,
                       )
@@ -219,7 +224,8 @@ class _ChatListState extends State<ChatList> {
         slivers: [
           SliverAppBar(
             pinned: true,
-            toolbarHeight: (MediaQuery.textScalerOf(context).scale(28) + YapSpace.xl).clamp(56.0, 104.0),
+            leadingWidth: YapSpace.sm + YapSpace.tapTarget,
+            toolbarHeight: (MediaQuery.textScalerOf(context).scale(28) + YapSpace.xl).clamp(60.0, 104.0),
             backgroundColor: bg,
             surfaceTintColor: Colors.transparent,
             elevation: 0,
@@ -227,12 +233,17 @@ class _ChatListState extends State<ChatList> {
             automaticallyImplyLeading: false,
             centerTitle: false,
             leading: _AccountButton(app: app),
+            actionsPadding: const EdgeInsets.only(right: YapSpace.sm),
             actions: [ComposeButton(app: app, onOpened: widget.onOpen)],
             titleSpacing: YapSpace.xs,
             title: Text(HomeStrings.title, style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700)),
           ),
           SliverToBoxAdapter(child: _toolbar(context, requestCount)),
           body,
+          const SliverSafeArea(
+            top: false,
+            sliver: SliverToBoxAdapter(child: SizedBox(height: YapSpace.sm)),
+          ),
         ],
       ),
     );
@@ -468,27 +479,33 @@ class _AccountButton extends StatelessWidget {
     final name = app.username ?? HomeStrings.appName;
     return Padding(
       padding: const EdgeInsets.only(left: YapSpace.sm),
-      child: PopupMenuButton<String>(
-        tooltip: HomeStrings.accountTooltip,
-        onSelected: (v) {
-          if (v == 'logout') app.logout();
-          if (v == 'previews') _toggleLinkPreviews(context, app);
-          if (v == 'devices') {
-            Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => DevicesScreen(app: app)),
-            );
-          }
-          if (v == 'settings') {
-            Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => SettingsScreen(app: app)),
-            );
-          }
-        },
-        icon: Badge(
-          isLabelVisible: app.pendingLinks.isNotEmpty,
-          child: ExcludeSemantics(child: YapAvatar(name: name, size: 32)),
-        ),
-        itemBuilder: (_) => [
+      child: Center(
+        child: PopupMenuButton<String>(
+          tooltip: HomeStrings.accountTooltip,
+          padding: EdgeInsets.zero,
+          style: IconButton.styleFrom(
+            padding: EdgeInsets.zero,
+            minimumSize: const Size(YapSpace.tapTarget, YapSpace.tapTarget),
+          ),
+          onSelected: (v) {
+            if (v == 'logout') app.logout();
+            if (v == 'previews') _toggleLinkPreviews(context, app);
+            if (v == 'devices') {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => DevicesScreen(app: app)),
+              );
+            }
+            if (v == 'settings') {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => SettingsScreen(app: app)),
+              );
+            }
+          },
+          icon: Badge(
+            isLabelVisible: app.pendingLinks.isNotEmpty,
+            child: ExcludeSemantics(child: YapAvatar(name: name, size: 34)),
+          ),
+          itemBuilder: (_) => [
           const PopupMenuItem(
             value: 'settings',
             child: Text(SettingsStrings.menuEntry),
@@ -514,6 +531,7 @@ class _AccountButton extends StatelessWidget {
             child: Text(HomeStrings.menuLogOut),
           ),
         ],
+        ),
       ),
     );
   }

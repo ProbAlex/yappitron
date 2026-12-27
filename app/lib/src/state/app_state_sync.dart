@@ -432,16 +432,27 @@ extension YapAppSync on YapApp {
         await _handleLog(e['c'] as String, LogEntryDto(seq: e['seq'] as int, kind: e['k'] as int, data: b64d(e['d'] as String)));
       case 'member':
         final c = _convs[e['c'] as String];
+        final who = (e['u'] as String?) ?? '';
+        final state = e['s'] as String;
         if (c != null && c.isGroup) {
-          await _onGroupMember(c, (e['u'] as String?) ?? '', e['s'] as String);
-        } else if (c != null && e['s'] == 'declined') {
+          await _onGroupMember(c, who, state);
+        } else if (c != null && state == 'declined') {
           c.state = ConversationState.declined;
+          if (who.isNotEmpty) _setMember(c, who, 'declined');
           c.touch();
           await _saveConvs();
           _notifyStateChange(mlsChanged: false);
-        } else if (c != null && e['s'] == 'joined' && c.state == ConversationState.declined) {
-          c.state = ConversationState.joined;
+        } else if (c != null && state == 'joined') {
+          if (c.state == ConversationState.declined) {
+            c.state = ConversationState.joined;
+          }
+          if (who.isNotEmpty) _setMember(c, who, 'joined');
           c.touch();
+          await _saveConvs();
+          _notifyStateChange(mlsChanged: false);
+          if (who.isNotEmpty && who != username) {
+            unawaited(_shareOwnAvatarTo(c, force: hasOwnAvatar));
+          }
         }
       case 'typing':
         _handleTyping(e['c'] as String, e['f'] as String);
@@ -464,6 +475,7 @@ extension YapAppSync on YapApp {
         await _handleWelcome(w.id, w.conversationId, w.data, w.joinSeq);
       }
       final server = {for (final d in await api.conversations()) d.id: d};
+      final newlyJoinedAvatarConvs = <Conversation>[];
       for (final c in _convs.values.toList()) {
         final d = server[c.id];
         if (d == null) {
@@ -479,11 +491,20 @@ extension YapAppSync on YapApp {
             continue;
           }
         } else {
+          final prevJoinedOthers = {
+            for (final m in c.members)
+              if (m.username != username && m.state == 'joined') m.username,
+          };
           _applyDto(c, d);
           if (d.state == 'joined' && c.state == ConversationState.invited) {
             c.state = ConversationState.joined;
             c.touch();
             scheduleReceipts(c);
+          }
+          if (c.members.any(
+            (m) => m.username != username && m.state == 'joined' && !prevJoinedOthers.contains(m.username),
+          )) {
+            newlyJoinedAvatarConvs.add(c);
           }
         }
       }
@@ -516,6 +537,12 @@ extension YapAppSync on YapApp {
       _notifyStateChange(mlsChanged: false);
       unawaited(_flushArchive());
       unawaited(_sweepExpired());
+      unawaited(() async {
+        for (final c in newlyJoinedAvatarConvs) {
+          await _shareOwnAvatarTo(c, force: hasOwnAvatar);
+        }
+        await _shareOwnAvatarToEligibleChats();
+      }());
     } on ApiException {
       // Offline or session expired; the realtime layer reconnects and we refresh again.
     }

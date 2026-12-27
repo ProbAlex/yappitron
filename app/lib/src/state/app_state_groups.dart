@@ -322,6 +322,9 @@ extension YapAppGroups on YapApp {
     await _saveConvs();
     notifyListeners();
     if (state == 'left' || state == 'declined') await _finalizeDepartures(c);
+    if (state == 'joined' && who.isNotEmpty && who != username) {
+      unawaited(_shareOwnAvatarTo(c, force: hasOwnAvatar));
+    }
   }
 
   /// Whether this device is still a member of the group's encryption state. False once a Remove
