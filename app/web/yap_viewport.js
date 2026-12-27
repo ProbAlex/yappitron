@@ -84,6 +84,31 @@
     scheduleKeyboardSettle();
   });
 
+  function ensureInteractiveWidget() {
+    if (!document.head) return;
+    var metas = document.head.querySelectorAll('meta[name="viewport"]');
+    for (var i = 0; i < metas.length; i++) {
+      var content = metas[i].getAttribute('content') || '';
+      if (content.indexOf('interactive-widget=') === -1) {
+        var next = content
+          ? content + ', interactive-widget=resizes-content'
+          : 'width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content';
+        metas[i].setAttribute('content', next);
+      }
+    }
+  }
+
+  ensureInteractiveWidget();
+  if (typeof MutationObserver !== 'undefined' && document.head) {
+    var headObserver = new MutationObserver(ensureInteractiveWidget);
+    headObserver.observe(document.head, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['content'],
+    });
+  }
+
   var root = typeof globalThis !== 'undefined' ? globalThis : window;
   root.yapResetViewport = resetViewport;
 })();
