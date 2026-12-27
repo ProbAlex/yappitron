@@ -35,12 +35,26 @@ String mimeFromPastedBytes(Uint8List b) {
   return octetStreamMime;
 }
 
+String _normalizeMime(String raw) {
+  final type = raw.split(';').first.trim().toLowerCase();
+  if (type == 'image/jpg') return 'image/jpeg';
+  return type;
+}
+
+bool _isUnspecifiedMime(String type) {
+  if (type.isEmpty || type == octetStreamMime || type == '*/*' || type.endsWith('/*')) {
+    return true;
+  }
+  final slash = type.indexOf('/');
+  return slash <= 0 || slash == type.length - 1;
+}
+
 /// The MIME type for a pasted file: the clipboard's own type when it is specific, else the name's
 /// type when the clipboard left the type empty, else the bytes.
 String pastedFileMime({required String rawType, required String rawName, required Uint8List bytes}) {
-  final type = rawType.split(';').first.trim().toLowerCase();
+  final type = _normalizeMime(rawType);
   final name = rawName.trim();
-  if (type.isNotEmpty && type != octetStreamMime) return type;
+  if (!_isUnspecifiedMime(type)) return type;
   if (type.isEmpty && name.isNotEmpty) {
     final byName = mimeForName(name);
     if (byName != octetStreamMime) return byName;

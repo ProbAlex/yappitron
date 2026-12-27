@@ -49,6 +49,8 @@ extension YapAppControl on YapApp {
         for (final id in applyMessageControl(c, m)) {
           _forgetCachedBlob(id);
         }
+      case 'avatar':
+        _onAvatarControl(m.sender, d);
       default:
         // A kind from a newer app: ignored.
         break;

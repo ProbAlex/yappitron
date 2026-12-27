@@ -6,6 +6,8 @@ import '../../api/api_client.dart';
 import '../../state/app_state.dart';
 import '../strings/settings.dart';
 import '../theme/theme.dart';
+import '../theme/widgets.dart';
+import 'avatar_picker_sheet.dart';
 import 'settings_group.dart';
 import 'profile_link.dart';
 import 'settings_widgets.dart';
@@ -23,7 +25,7 @@ class _AccountSectionState extends State<AccountSection> {
   late Listenable _listenable = _merge(widget.app);
 
   static Listenable _merge(YapApp app) =>
-      Listenable.merge([app.rootChanges, app.chatListChanges]);
+      Listenable.merge([app.rootChanges, app.chatListChanges, app.avatarChanges]);
 
   @override
   void didUpdateWidget(AccountSection oldWidget) {
@@ -40,6 +42,30 @@ class _AccountSectionState extends State<AccountSection> {
         return SettingsList(largeTitle: widget.largeTitle, children: [
           SettingsGroup(
             children: [
+              SettingsRow(
+                key: const ValueKey('settings-profile-picture'),
+                title: SettingsStrings.profilePictureTitle,
+                subtitle: SettingsStrings.profilePictureHelp,
+                icon: Icons.account_circle_outlined,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ExcludeSemantics(
+                      child: YapAvatar(
+                        name: app.username ?? '',
+                        size: 32,
+                      ),
+                    ),
+                    const SizedBox(width: YapSpace.xs),
+                    Icon(
+                      Icons.chevron_right,
+                      size: 22,
+                      color: context.yap.textMuted,
+                    ),
+                  ],
+                ),
+                onTap: () => showAvatarPickerSheet(context, app),
+              ),
               SettingsRow(
                 title: SettingsStrings.usernameLabel,
                 subtitle: '${app.username ?? ''}\n${SettingsStrings.usernameHelp}',

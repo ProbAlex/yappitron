@@ -31,7 +31,7 @@ abstract final class SettingsStrings {
   static const calls = 'Calls';
   static const callsNav = 'How calls start';
   static const account = 'Account';
-  static const accountNav = 'Username and deleting it';
+  static const accountNav = 'Profile picture, username and deleting it';
   static const about = 'About';
   static const aboutNav = 'Version and what the server sees';
 
@@ -188,6 +188,20 @@ abstract final class SettingsStrings {
   static const callsHelp = 'Applies to the next call you start or join.';
 
   // ---- account
+  static const profilePictureTitle = 'Profile picture';
+  static const profilePictureHelp = 'Shown beside your name in chats and calls.';
+  static const profilePicturePrivacy =
+      'End-to-end encrypted and shared only with people you chat with. Location and camera details are removed.';
+  static const changeProfilePicture = 'Change profile picture';
+  static const choosePhoto = 'Choose photo';
+  static const takePhoto = 'Take photo';
+  static const removePhoto = 'Remove photo';
+  static const avatarTooLarge =
+      'This image is too large (the limit is 25 MB).';
+  static const avatarSaveFailed =
+      'Could not save your profile picture. Try another photo or check your connection.';
+  static const avatarRemoveFailed =
+      'Could not remove your profile picture. Check your connection and try again.';
   static const myLink = 'My link';
   static const myLinkQr = 'QR code for my profile link';
   static const copyLink = 'Copy link';
@@ -201,7 +215,7 @@ abstract final class SettingsStrings {
   static const deleteAccountHelp = 'Removes your account from the server. This cannot be undone.';
   static const deleteSheetTitle = 'Delete your account?';
   static const deleteWhat =
-      'Removed from the server: your account and username, your devices and sign-ins, your encrypted history backup, your blocks, your synced settings and the files you sent.';
+      'Removed from the server: your account and username, your profile picture, your devices and sign-ins, your encrypted history backup, your blocks, your synced settings and the files you sent.';
   static const deleteWhatChats =
       'Everyone in your chats sees that you left. A chat that nobody is in any more is deleted.';
   static const deleteWhatOthers = 'Copies of your messages on other people\'s devices stay on their devices.';
@@ -216,6 +230,7 @@ abstract final class SettingsStrings {
   static const seesTitle = 'What the server can see';
   static const seesList = [
     'Usernames, and which accounts have started chats with each other.',
+    'Whether you set a profile picture and its encrypted size and version, not the picture itself.',
     'Who has blocked whom, and each account\'s privacy choices.',
     'The size and version of your synced settings, but not what they say.',
     'The size of each message and file, and the order messages arrive in.',

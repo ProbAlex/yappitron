@@ -48,7 +48,7 @@ class IncomingCallBanner extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _RingingAvatar(name: who),
+            _RingingAvatar(name: who, showPhoto: ring.from.isNotEmpty),
             const SizedBox(height: YapSpace.md),
             Text(
               '${CallText.incomingFrom} $who',
@@ -108,8 +108,9 @@ class IncomingCallBanner extends StatelessWidget {
 /// The caller's avatar inside a ring that pulses while the phone rings. With reduced motion the
 /// ring is still, and the avatar is the only thing on screen that does not move.
 class _RingingAvatar extends StatefulWidget {
-  const _RingingAvatar({required this.name});
+  const _RingingAvatar({required this.name, this.showPhoto = true});
   final String name;
+  final bool showPhoto;
 
   @override
   State<_RingingAvatar> createState() => _RingingAvatarState();
@@ -178,6 +179,7 @@ class _RingingAvatarState extends State<_RingingAvatar>
                   name: widget.name,
                   size: size,
                   semanticLabel: widget.name,
+                  showPhoto: widget.showPhoto,
                 ),
               ),
             ],

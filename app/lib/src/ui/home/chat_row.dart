@@ -124,114 +124,156 @@ class _ChatRowState extends State<ChatRow> {
     final showTime = widget.time != null && !(largeText && (unreadRow || widget.markedUnread));
     final reduced = YapMotion.reduced(context);
 
-    final row = SizedBox(
-      height: (chatRowHeight + (MediaQuery.textScalerOf(context).scale(1) - 1.3) * 54).clamp(chatRowHeight, 160.0),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: YapSpace.sm),
-        child: ListTile(
-          selected: widget.selected,
-          selectedTileColor: c.accentSoft,
-          selectedColor: c.onAccentSoft,
-          hoverColor: c.surfaceRaised.withValues(alpha: 0.6),
-          focusColor: c.surfaceRaised.withValues(alpha: 0.6),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(YapRadius.md),
-            side: _focused
-                ? BorderSide(color: c.accent, width: 2)
-                : BorderSide.none,
-          ),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: YapSpace.sm,
-          ),
-          horizontalTitleGap: YapSpace.md,
-          minLeadingWidth: widget.avatarSize,
-          minVerticalPadding: 0,
-          leading: widget.leading,
-          title: Row(
+    final borderRadius = BorderRadius.circular(YapRadius.md);
+    final Widget? defaultTrailing = widget.trailing == null &&
+            (widget.time != null || unreadRow || widget.markedUnread)
+        ? Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Flexible(
-                child: Text(
-                  widget.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: text.titleMedium?.copyWith(
-                    color: widget.selected ? c.onAccentSoft : c.text,
+              if (showTime)
+                Text(
+                  widget.time!,
+                  style: text.labelSmall?.copyWith(
+                    fontFeatures: const [
+                      FontFeature.tabularFigures(),
+                    ],
+                    color: unreadRow ? c.accent : c.textMuted,
                     fontWeight: unreadRow
-                        ? FontWeight.w700
-                        : FontWeight.w600,
+                        ? FontWeight.w600
+                        : FontWeight.w500,
                   ),
                 ),
-              ),
-              if (widget.pinned) ...[
-                const SizedBox(width: YapSpace.xs),
-                Icon(
-                  Icons.push_pin_outlined,
-                  size: 14,
-                  color: c.textMuted,
-                  semanticLabel: HomeStrings.pinnedLabel,
+              if (unreadRow) ...[
+                if (showTime) const SizedBox(height: YapSpace.xs),
+                PillBadge(
+                  label: widget.unread > 99 ? '99+' : '${widget.unread}',
                 ),
-              ],
-              if (widget.muted) ...[
-                const SizedBox(width: YapSpace.xs),
-                Icon(
-                  Icons.notifications_off_outlined,
-                  size: 14,
-                  color: c.textMuted,
-                  semanticLabel: HomeStrings.mutedLabel,
+              ] else if (widget.markedUnread) ...[
+                if (showTime) const SizedBox(height: YapSpace.xs + 2),
+                _UnreadDot(
+                  color: c.accent,
+                  label: HomeStrings.markedUnreadLabel,
                 ),
               ],
             ],
+          )
+        : null;
+
+    final titleRow = Row(
+      children: [
+        Flexible(
+          child: Text(
+            widget.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: text.titleMedium?.copyWith(
+              color: widget.selected ? c.onAccentSoft : c.text,
+              fontWeight: unreadRow ? FontWeight.w700 : FontWeight.w600,
+            ),
           ),
-          subtitle: _PreviewLine(
-            text: widget.preview,
-            typing: widget.previewIsTyping,
-            delivery: widget.delivery,
+        ),
+        if (widget.pinned) ...[
+          const SizedBox(width: YapSpace.xs),
+          Icon(
+            Icons.push_pin_outlined,
+            size: 14,
+            color: c.textMuted,
+            semanticLabel: HomeStrings.pinnedLabel,
           ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (widget.trailing != null)
-                widget.trailing!
-              else if (widget.time != null ||
-                  unreadRow ||
-                  widget.markedUnread)
-                Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  mainAxisSize: MainAxisSize.min,
+        ],
+        if (widget.muted) ...[
+          const SizedBox(width: YapSpace.xs),
+          Icon(
+            Icons.notifications_off_outlined,
+            size: 14,
+            color: c.textMuted,
+            semanticLabel: HomeStrings.mutedLabel,
+          ),
+        ],
+      ],
+    );
+
+    final previewLine = _PreviewLine(
+      text: widget.preview,
+      typing: widget.previewIsTyping,
+      delivery: widget.delivery,
+    );
+
+    final mainButton = Expanded(
+      child: MergeSemantics(
+        child: InkWell(
+          onTap: widget.onTap,
+          borderRadius: borderRadius,
+          hoverColor: c.surfaceRaised.withValues(alpha: 0.6),
+          focusColor: c.surfaceRaised.withValues(alpha: 0.6),
+          onFocusChange: (f) {
+            if (_focused != f && mounted) setState(() => _focused = f);
+          },
+          child: Semantics(
+            button: widget.onTap != null,
+            selected: widget.selected,
+            enabled: widget.onTap != null,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: chatRowHeight),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  YapSpace.sm,
+                  YapSpace.sm + 2,
+                  widget.trailing != null ? YapSpace.xs : YapSpace.sm,
+                  YapSpace.sm + 2,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    if (showTime)
-                      Text(
-                        widget.time!,
-                        style: text.labelSmall?.copyWith(
-                          fontFeatures: const [
-                            FontFeature.tabularFigures(),
-                          ],
-                          color: unreadRow ? c.accent : c.textMuted,
-                          fontWeight: unreadRow
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                        ),
+                    ExcludeSemantics(child: widget.leading),
+                    const SizedBox(width: YapSpace.md),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          titleRow,
+                          const SizedBox(height: 2),
+                          previewLine,
+                        ],
                       ),
-                    if (unreadRow) ...[
-                      if (showTime) const SizedBox(height: YapSpace.xs),
-                      PillBadge(
-                        label: widget.unread > 99
-                            ? '99+'
-                            : '${widget.unread}',
-                      ),
-                    ] else if (widget.markedUnread) ...[
-                      if (showTime) const SizedBox(height: YapSpace.xs + 2),
-                      _UnreadDot(
-                        color: c.accent,
-                        label: HomeStrings.markedUnreadLabel,
-                      ),
+                    ),
+                    if (defaultTrailing != null) ...[
+                      const SizedBox(width: YapSpace.sm),
+                      defaultTrailing,
                     ],
                   ],
                 ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: YapSpace.sm),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Ink(
+          decoration: BoxDecoration(
+            color: widget.selected ? c.accentSoft : null,
+            borderRadius: borderRadius,
+            border: _focused ? Border.all(color: c.accent, width: 2) : null,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              mainButton,
+              if (widget.trailing != null)
+                Padding(
+                  padding: const EdgeInsets.only(right: YapSpace.sm),
+                  child: widget.trailing!,
+                ),
             ],
           ),
-          onTap: widget.onTap,
         ),
       ),
     );
@@ -260,19 +302,12 @@ class _ChatRowState extends State<ChatRow> {
       ],
     );
 
-    final rowContent = Focus(
-      canRequestFocus: false,
-      skipTraversal: true,
-      onFocusChange: (f) {
-        if (_focused != f && mounted) setState(() => _focused = f);
-      },
-      child: SwipeRow(
-        enabled: !wide && isTouchSwipePlatform,
-        startActions: widget.swipeStart,
-        endActions: widget.swipeEnd,
-        onDragStart: () => _setPressed(false),
-        child: body,
-      ),
+    final rowContent = SwipeRow(
+      enabled: !wide && isTouchSwipePlatform,
+      startActions: widget.swipeStart,
+      endActions: widget.swipeEnd,
+      onDragStart: () => _setPressed(false),
+      child: body,
     );
 
     return Listener(

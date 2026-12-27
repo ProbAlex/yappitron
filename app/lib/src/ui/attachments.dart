@@ -26,6 +26,8 @@ import 'media/video_card.dart';
 import 'strings/media.dart';
 import 'strings/chat.dart';
 import 'browser_photos.dart';
+import 'chat/paste_images.dart';
+import 'chat/paste_naming.dart';
 import 'theme/theme.dart';
 
 /// Images up to this size are read to find their dimensions when they are chosen.
@@ -33,12 +35,15 @@ const _measureImageBytes = 10 * 1024 * 1024;
 
 // ---------------------------------------------------------------- picking
 
-/// What the attach menu offers: photos and videos (the photo library), or any other file.
-enum AttachKind { photo, camera, file }
+/// What the attach menu offers: photos and videos, GIFs, camera, any file, or clipboard paste.
+enum AttachKind { photo, gif, camera, file, paste }
 
 /// What the browser's photo dialog accepts. HEIC and HEIF are listed by name, so iPhone Safari
 /// offers the photo library with them. (The conversion to JPEG happens at send time.)
 const photoAccept = 'image/*,image/gif,.gif,image/heic,image/heif,.heic,.heif,video/*';
+
+/// What the browser's GIF dialog accepts.
+const gifAccept = 'image/gif,.gif,image/webp,.webp';
 
 /// Whether [bytes] represent an animated image (GIF, animated WebP, or APNG) whose frames must
 /// not be collapsed by single-frame resize decoding.
@@ -54,11 +59,11 @@ final _htmlImgSrcPattern = RegExp(
 );
 
 final _dataUriImagePattern = RegExp(
-  r'^data:image/(gif|png|jpeg|webp);base64,([A-Za-z0-9+/=\s]+)$',
+  r'^data:image/(gif|png|jpe?g|webp);base64,([A-Za-z0-9+/=\s]+)$',
   caseSensitive: false,
 );
 
-/// Extracts strictly inline `data:image/(gif|png|jpeg|webp);base64,...` images from clipboard HTML.
+/// Extracts strictly inline `data:image/(gif|png|jpe?g|webp);base64,...` images from clipboard HTML.
 /// Remote URLs (`http://`, `https://`), SVGs, invalid base64, and 0-byte payloads are ignored.
 List<({String mime, Uint8List bytes})> extractDataUriImagesFromHtml(String html) {
   if (html.isEmpty) return const [];
@@ -72,7 +77,8 @@ List<({String mime, Uint8List bytes})> extractDataUriImagesFromHtml(String html)
     final uriMatch = _dataUriImagePattern.firstMatch(rawSrc);
     if (uriMatch == null) continue;
 
-    final subtype = uriMatch.group(1)!.toLowerCase();
+    final rawSubtype = uriMatch.group(1)!.toLowerCase();
+    final subtype = rawSubtype == 'jpg' ? 'jpeg' : rawSubtype;
     final b64 = uriMatch.group(2)!.replaceAll(RegExp(r'\s+'), '');
     if (b64.isEmpty) continue;
 
@@ -101,11 +107,42 @@ List<({String mime, Uint8List bytes})> extractDataUriImagesFromHtml(String html)
   return results;
 }
 
+/// Extracts strictly same-origin `blob:<origin>/...` image URLs from `<img src="...">` in
+/// clipboard HTML. Cross-origin `blob:` URLs, `http:`/`https:`, `javascript:`, and opaque origins
+/// are ignored. Capped at [maxAttachmentsPerMessage].
+List<String> extractSameOriginBlobUrlsFromHtml(String html, String origin) {
+  if (html.isEmpty) return const [];
+  final cleanOrigin = origin.trim();
+  if (cleanOrigin.isEmpty ||
+      cleanOrigin == 'null' ||
+      (!cleanOrigin.startsWith('https://') && !cleanOrigin.startsWith('http://'))) {
+    return const [];
+  }
+  final baseOrigin = cleanOrigin.endsWith('/')
+      ? cleanOrigin.substring(0, cleanOrigin.length - 1)
+      : cleanOrigin;
+  final prefix = 'blob:$baseOrigin/';
+  if (!html.contains(prefix)) return const [];
+
+  final urls = <String>[];
+  for (final match in _htmlImgSrcPattern.allMatches(html)) {
+    final rawSrc = (match.group(1) ?? match.group(2) ?? '').trim();
+    if (!rawSrc.startsWith(prefix) || rawSrc.length <= prefix.length) continue;
+    if (rawSrc.contains(RegExp(r'\s'))) continue;
+    urls.add(rawSrc);
+    if (urls.length >= maxAttachmentsPerMessage) break;
+  }
+  return urls;
+}
+
 /// Let the person choose files. Returns an empty list if they cancel.
 ///
 /// Must be called straight from the tap that opened the attach menu: the browser only opens a
-/// file dialog during that gesture, so nothing may be awaited before the dialog opens.
+/// file dialog or reads the clipboard during that gesture, so nothing may be awaited before it.
 Future<List<OutgoingFile>> pickOutgoingFiles(AttachKind kind) async {
+  if (kind == AttachKind.paste) {
+    return readClipboardImages();
+  }
   final out = <OutgoingFile>[];
   if (kind == AttachKind.camera && !browserPickSupported) {
     final photo = await ImagePicker().pickImage(source: ImageSource.camera);
@@ -115,13 +152,25 @@ Future<List<OutgoingFile>> pickOutgoingFiles(AttachKind kind) async {
     return out;
   }
   if (kind != AttachKind.file && browserPickSupported) {
-    final camera = kind == AttachKind.camera;
-    for (final p in await pickPhotosInBrowser(accept: camera ? 'image/*' : photoAccept, camera: camera)) {
-      out.add(await prepareOutgoingFile(p.name, p.bytes));
+    final capture = kind == AttachKind.camera;
+    final accept = switch (kind) {
+      AttachKind.camera => 'image/*',
+      AttachKind.gif => gifAccept,
+      _ => photoAccept,
+    };
+    for (final p in await pickPhotosInBrowser(accept: accept, capture: capture)) {
+      out.add(await prepareOutgoingFile(p.name, p.bytes, mime: p.mime));
     }
     return out;
   }
-  final picked = await FilePicker.pickFiles(type: kind == AttachKind.photo ? FileType.media : FileType.any);
+  final picked = switch (kind) {
+    AttachKind.gif => await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['gif', 'webp'],
+      ),
+    AttachKind.photo => await FilePicker.pickFiles(type: FileType.media),
+    _ => await FilePicker.pickFiles(type: FileType.any),
+  };
   for (final f in picked) {
     final length = await f.length() ?? 0;
     if (length > maxAttachmentBytes) {
@@ -136,14 +185,33 @@ Future<OutgoingFile> prepareOutgoingFile(String name, Uint8List bytes, {String? 
   if (bytes.length > maxAttachmentBytes) {
     throw ApiException(0, '"$name" is too large (the limit is ${maxAttachmentBytes ~/ (1024 * 1024)} MB).');
   }
-  mime ??= mimeForName(name);
+  final normalizedMime = (mime ?? '').split(';').first.trim().toLowerCase();
+  final resolvedMime = normalizedMime == 'image/jpg' ? 'image/jpeg' : normalizedMime;
+  final slash = resolvedMime.indexOf('/');
+  final unspecified = resolvedMime.isEmpty ||
+      resolvedMime == octetStreamMime ||
+      resolvedMime == '*/*' ||
+      resolvedMime.endsWith('/*') ||
+      slash <= 0 ||
+      slash == resolvedMime.length - 1;
+  String finalName;
+  String finalMime;
+  if (unspecified) {
+    final info = pastedFileInfo(rawType: mime ?? '', rawName: name, bytes: bytes);
+    finalMime = info.mime;
+    finalName = info.name;
+  } else {
+    finalMime = resolvedMime;
+    final trimmed = name.trim();
+    finalName = trimmed.isNotEmpty ? trimmed : safeNameForMime(finalMime);
+  }
   int? w, h;
-  if (mime.startsWith('image/') && mime != 'image/svg+xml' && bytes.length <= _measureImageBytes) {
+  if (finalMime.startsWith('image/') && finalMime != 'image/svg+xml' && bytes.length <= _measureImageBytes) {
     final size = await imageSize(bytes);
     w = size?.$1;
     h = size?.$2;
   }
-  return OutgoingFile(name: name, mime: mime, bytes: bytes, width: w, height: h);
+  return OutgoingFile(name: finalName, mime: finalMime, bytes: bytes, width: w, height: h);
 }
 
 /// A chosen file, waiting on the message bar: a thumbnail for a picture, the kind's badge for any

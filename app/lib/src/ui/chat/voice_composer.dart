@@ -519,7 +519,12 @@ class _VoiceComposerState extends State<VoiceComposer> {
       );
     } else {
       body = Container(
-        padding: const EdgeInsets.all(YapSpace.sm),
+        padding: const EdgeInsets.fromLTRB(
+          YapSpace.sm,
+          YapSpace.sm,
+          YapSpace.sm,
+          YapSpace.md,
+        ),
         decoration: BoxDecoration(
           color: cancelPending
               ? colors.danger.withValues(alpha: 0.12)

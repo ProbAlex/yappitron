@@ -37,6 +37,8 @@ abstract final class NativeMedia {
     int? maxEdge,
     int quality = 85,
     bool stripMetadata = true,
+    bool squareCrop = false,
+    bool forceJpeg = false,
   }) async {
     if (!isSupported || bytes.isEmpty) return null;
     try {
@@ -45,6 +47,8 @@ abstract final class NativeMedia {
         if (maxEdge != null && maxEdge > 0) 'maxEdge': maxEdge,
         'quality': quality.clamp(1, 100),
         'stripMetadata': stripMetadata,
+        if (squareCrop) 'squareCrop': true,
+        if (forceJpeg) 'forceJpeg': true,
       });
       if (raw == null) return null;
       final outBytes = raw['bytes'];

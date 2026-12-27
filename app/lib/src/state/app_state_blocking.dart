@@ -12,7 +12,24 @@ extension YapAppBlocking on YapApp {
 
   /// Load the server's list (at sign-in and on each refresh).
   Future<void> refreshBlocks() async {
-    blockedUsernames = (await api.blocks()).toSet();
+    final nextBlocked = (await api.blocks()).toSet();
+    final prevBlocked = Set<String>.of(blockedUsernames);
+    blockedUsernames = nextBlocked;
+    var evicted = false;
+    for (final blocked in blockedUsernames) {
+      final canon = _canonAvatarUser(blocked);
+      if (_avatarCache.containsKey(canon)) {
+        _cacheAvatarEvict(canon);
+        evicted = true;
+      }
+      _avatarLoading.remove(canon);
+    }
+    for (final u in prevBlocked.difference(blockedUsernames)) {
+      _avatarBackoffUntil.remove(_canonAvatarUser(u));
+    }
+    if (evicted || !setEquals(prevBlocked, blockedUsernames)) {
+      _notifyAvatarChanges();
+    }
     _notifyStateChange(mlsChanged: false);
   }
 
@@ -37,12 +54,14 @@ extension YapAppBlocking on YapApp {
       }
     }
     if (dismissedRing) _syncRingtoneState();
+    _onUserBlockedAvatar(name);
     _notifyStateChange(mlsChanged: false, forceCall: dismissedRing);
     try {
       await api.block(name);
     } catch (_) {
       if (!alreadyBlocked) {
         blockedUsernames = {...blockedUsernames}..remove(name);
+        _onUserUnblockedAvatar(name);
         _notifyStateChange(mlsChanged: false);
       }
       rethrow;
@@ -62,8 +81,10 @@ extension YapAppBlocking on YapApp {
   }
 
   Future<void> unblockUser(String input) async {
-    await api.unblock(_canonical(input));
+    final name = _canonical(input);
+    await api.unblock(name);
     await refreshBlocks();
+    _onUserUnblockedAvatar(name);
   }
 
   /// The settings screen's names for the same actions.

@@ -106,6 +106,7 @@ extension YapAppSession on YapApp {
     }
     await _loadLocal(name);
     await _loadSettingsLocal(name);
+    await _loadAvatarIndex(name);
     await migrateLegacyMutes();
     unawaited(_enforceDeleted());
     final acquired = await _tabLock.acquire(name, onLost: _onTabLockLost);
@@ -240,6 +241,7 @@ extension YapAppSession on YapApp {
       await _attachDevice(name);
       await _loadLocal(name);
       await _loadSettingsLocal(name);
+      await _loadAvatarIndex(name);
       await migrateLegacyMutes();
       unawaited(_enforceDeleted());
     } else if (key != null) {
@@ -254,6 +256,7 @@ extension YapAppSession on YapApp {
         }
       }
       await _loadLocal(name);
+      await _loadAvatarIndex(name);
     }
     if (_deviceState == DeviceState.pending || _histKey == null) {
       await _beginAwaitingApproval();
@@ -274,6 +277,7 @@ extension YapAppSession on YapApp {
       // pause realtime/sync until the user explicitly calls takeOverSession().
       await _loadLocal(name);
       await _loadSettingsLocal(name);
+      await _loadAvatarIndex(name);
       phase = Phase.signedIn;
       link = RealtimeStatus.offline;
       _notifyStateChange(mlsChanged: false);
@@ -282,6 +286,7 @@ extension YapAppSession on YapApp {
     await _attachDevice(name);
     await _loadLocal(name);
     await _loadSettingsLocal(name);
+    await _loadAvatarIndex(name);
     await migrateLegacyMutes();
     unawaited(_enforceDeleted());
     if (_deviceState == DeviceState.pending || _histKey == null) {
@@ -403,6 +408,7 @@ extension YapAppSession on YapApp {
     _blobCache.clear();
     _blobCacheBytes = 0;
     _blobLoading.clear();
+    _clearAvatarMemoryState();
     busy.clear();
     pendingPreview.value = null;
     _loadingMessages.clear();
@@ -522,6 +528,7 @@ extension YapAppSession on YapApp {
     for (final s in ['hist.$name', 'link.$name']) {
       await store.deleteSecret(s);
     }
+    await _wipeAvatarsLocal(name);
     _convs.clear();
   }
 

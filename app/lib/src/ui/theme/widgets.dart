@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'bubble_cluster.dart';
@@ -85,10 +87,26 @@ class _YapPressableState extends State<YapPressable> {
   }
 }
 
-/// Round monogram avatar: the first letter of a name on a gradient that belongs to that name.
-/// The colour is deterministic (see [memberColorFor]), so a person keeps their colour on every
-/// device and in every chat. With [live] set, a glow rings it, for someone who is typing or
-/// speaking.
+/// Provides live profile picture bytes by username to [YapAvatar] widgets below it.
+class YapAvatarsScope extends InheritedNotifier<Listenable> {
+  const YapAvatarsScope({
+    super.key,
+    required Listenable listenable,
+    required this.bytesFor,
+    required super.child,
+  }) : super(notifier: listenable);
+
+  final Uint8List? Function(String name) bytesFor;
+
+  static Uint8List? bytesOf(BuildContext context, String name) {
+    final scope = context.dependOnInheritedWidgetOfExactType<YapAvatarsScope>();
+    return scope?.bytesFor(name);
+  }
+}
+
+/// Round avatar: shows the person's profile picture when available, or the first letter of their
+/// name on a deterministic gradient (see [memberColorFor]). With [live] set, a glow rings it, for
+/// someone who is typing or speaking.
 class YapAvatar extends StatelessWidget {
   const YapAvatar({
     super.key,
@@ -96,6 +114,8 @@ class YapAvatar extends StatelessWidget {
     this.size = medium,
     this.semanticLabel,
     this.live = false,
+    this.imageBytes,
+    this.showPhoto = true,
   });
 
   static const double small = 28;
@@ -114,6 +134,13 @@ class YapAvatar extends StatelessWidget {
 
   /// Rings the avatar with a breathing glow. Use for someone who is typing or speaking now.
   final bool live;
+
+  /// Explicit image bytes to display instead of looking up [name] in [YapAvatarsScope].
+  final Uint8List? imageBytes;
+
+  /// Whether to look up a profile picture from [YapAvatarsScope]. Set to false for group names so
+  /// a group that shares a username never displays that user's photo.
+  final bool showPhoto;
 
   /// The one-letter initial for [name]. Empty names show "?".
   static String initialFor(String name) {
@@ -135,7 +162,10 @@ class YapAvatar extends StatelessWidget {
     final (start, end) = gradientFor(colors, name);
     final foreground = onGradientFor(start, end);
     final inner = live ? size - 2 * _ringWidth - 2 : size;
-    final circle = Container(
+    final bytes =
+        imageBytes ?? (showPhoto ? YapAvatarsScope.bytesOf(context, name) : null);
+
+    Widget circle = Container(
       width: inner,
       height: inner,
       alignment: Alignment.center,
@@ -149,18 +179,62 @@ class YapAvatar extends StatelessWidget {
       ),
       child: Text(
         initialFor(name),
+        textScaler: TextScaler.noScaling,
         style: TextStyle(
           color: foreground,
-          fontSize: size * 0.42,
+          fontSize: inner * 0.44,
           fontWeight: FontWeight.w600,
           height: 1,
         ),
       ),
     );
+
+    if (bytes != null && bytes.isNotEmpty) {
+      final dpr = MediaQuery.devicePixelRatioOf(context);
+      final cachePx = (inner * dpr).round().clamp(32, 320);
+      final reduced = YapMotion.reduced(context);
+      circle = SizedBox(
+        width: inner,
+        height: inner,
+        child: ClipOval(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              circle,
+              Image.memory(
+                bytes,
+                width: inner,
+                height: inner,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                filterQuality: FilterQuality.medium,
+                cacheWidth: cachePx,
+                cacheHeight: cachePx,
+                frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+                  if (wasSynchronouslyLoaded || reduced) {
+                    return frame == null ? const SizedBox.shrink() : child;
+                  }
+                  return AnimatedOpacity(
+                    opacity: frame == null ? 0 : 1,
+                    duration: YapMotion.fast,
+                    curve: YapMotion.enter,
+                    child: child,
+                  );
+                },
+                errorBuilder: (context, error, stackTrace) =>
+                    const SizedBox.shrink(),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     final Widget body = live
         ? RepaintBoundary(
             child: LiveGlow(
               active: true,
+              spread: 8,
               child: Container(
                 width: size,
                 height: size,

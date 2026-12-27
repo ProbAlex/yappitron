@@ -9,6 +9,7 @@ import '../home/chat_row.dart';
 import '../home/chat_actions_ui.dart';
 import '../strings/groups.dart';
 import '../strings/home.dart';
+import '../theme/theme.dart';
 import 'group_avatar.dart';
 
 /// Everyone in the group except me, in the order the server lists them.
@@ -25,6 +26,9 @@ class GroupChatTile extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.onDeleted,
+    this.wide,
+    this.showDivider = true,
+    this.ringColor,
   });
   final YapApp app;
   final Conversation conversation;
@@ -34,14 +38,30 @@ class GroupChatTile extends StatelessWidget {
   /// Called after deleting or leaving this chat, so a wide layout can clear the open pane.
   final VoidCallback? onDeleted;
 
+  /// Whether the enclosing list is in the wide two-pane layout. Defaults to [ScreenClass.expanded].
+  final bool? wide;
+
+  /// Whether to draw the indented bottom divider.
+  final bool showDivider;
+
+  /// Background colour used for the overlapping avatar cutout rings.
+  final Color? ringColor;
+
   @override
   Widget build(BuildContext context) {
     final c = conversation;
     final last = lastVisibleMessage(c, blocked: app.blockedUsernames);
     final pref = app.settings.prefOf(c.id);
-    final swipeActions = isTouchSwipePlatform
+    final isWide = wide ?? ScreenClass.of(context) == ScreenClass.expanded;
+    final swipeActions = !isWide && isTouchSwipePlatform
         ? chatActions(context, app, c, onDeleted: onDeleted)
         : null;
+    final who = _others(c, app.username);
+    final avatarDiameter = who.length <= 1 ? 46.0 : 32.0;
+    final avatarWidth = who.length <= 1
+        ? 46.0
+        : GroupAvatar.widthFor(who.length, avatarDiameter);
+    final ring = selected ? context.yap.accentSoft : ringColor;
     final now = DateTime.now();
     return ListenableBuilder(
       listenable: app.typingChanges(c.id),
@@ -49,7 +69,13 @@ class GroupChatTile extends StatelessWidget {
         final preview = chatPreview(c, blocked: app.blockedUsernames);
         return ChatRow(
           selected: selected,
-          leading: GroupAvatar(names: _others(c, app.username)),
+          leading: GroupAvatar(
+            names: who,
+            size: avatarDiameter,
+            ringColor: ring,
+          ),
+          avatarSize: avatarWidth,
+          showDivider: showDivider,
           title: c.title,
           preview: c.stale && !preview.typing
               ? GroupStrings.removedLine
@@ -79,19 +105,33 @@ class GroupInviteTile extends StatelessWidget {
     required this.app,
     required this.conversation,
     required this.onOpen,
+    this.showDivider = true,
+    this.ringColor,
   });
   final YapApp app;
   final Conversation conversation;
   final VoidCallback onOpen;
+  final bool showDivider;
+  final Color? ringColor;
 
   @override
   Widget build(BuildContext context) {
     final c = conversation;
     final who = _others(c, app.username);
+    final avatarDiameter = who.length <= 1 ? 46.0 : 32.0;
+    final avatarWidth = who.length <= 1
+        ? 46.0
+        : GroupAvatar.widthFor(who.length, avatarDiameter);
     final creator =
         c.creator ?? (who.isEmpty ? GroupStrings.groupFallback : who.first);
     return ChatRow(
-      leading: GroupAvatar(names: who),
+      leading: GroupAvatar(
+        names: who,
+        size: avatarDiameter,
+        ringColor: ringColor,
+      ),
+      avatarSize: avatarWidth,
+      showDivider: showDivider,
       title: c.title,
       preview: who.isEmpty
           ? GroupStrings.invitedYou(creator, c.title)

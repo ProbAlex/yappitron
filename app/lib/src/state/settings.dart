@@ -9,6 +9,9 @@
 // Rule for anything that changes what other people see: the setting only changes what *I* send.
 // Turning typing previews off hides my draft from others; it does not hide theirs from me.
 
+import 'dart:convert';
+import 'dart:typed_data';
+
 /// What this person's app sends while they type.
 enum TypingMode {
   /// The other people see the draft as it is typed.
@@ -29,6 +32,60 @@ enum PhotoQuality { standard, original }
 
 /// Who may start a chat with me or add me to a group (kept on the server so it can refuse).
 enum Audience { everyone, nobody }
+
+/// Pointer to an account's E2EE profile photo blob on the server.
+/// [version] is a positive monotonic version; when [key] is null (`isRemoved == true`), this
+/// record is a removal tombstone so older versions can never resurrect a deleted avatar.
+class AvatarRef {
+  AvatarRef({required this.version, Uint8List? key})
+      : assert(version > 0),
+        assert(key == null || key.length == 32),
+        key = key == null ? null : Uint8List.fromList(key);
+
+  final int version;
+  final Uint8List? key;
+
+  bool get isRemoved => key == null;
+
+  Map<String, dynamic> toJson() => isRemoved
+      ? {'v': version, 'rm': true}
+      : {'v': version, 'k': base64Url.encode(key!).replaceAll('=', '')};
+
+  /// Validates and parses an untrusted avatar pointer. Returns null on any invalid shape.
+  static AvatarRef? tryFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final v = raw['v'];
+    if (v is! int || v <= 0) return null;
+    if (raw['rm'] == true) {
+      return AvatarRef(version: v, key: null);
+    }
+    final k = raw['k'];
+    if (k is! String || k.isEmpty) return null;
+    try {
+      final decoded = base64Url.decode(base64Url.normalize(k));
+      if (decoded.length != 32) return null;
+      return AvatarRef(version: v, key: Uint8List.fromList(decoded));
+    } on FormatException {
+      return null;
+    }
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! AvatarRef || other.version != version) return false;
+    final a = key, b = other.key;
+    if (a == null || b == null) return a == null && b == null;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(version, key == null ? null : Object.hashAll(key!));
+}
 
 class AppSettings {
   AppSettings({
@@ -52,6 +109,7 @@ class AppSettings {
     this.notifyShowSender = false,
     this.sounds = false,
     this.haptics = true,
+    this.avatar,
     Map<String, ChatPref>? chatPrefs,
     this.version = 0,
   }) : chatPrefs = chatPrefs ?? <String, ChatPref>{};
@@ -100,6 +158,9 @@ class AppSettings {
   /// Haptic ticks where the platform allows them.
   bool haptics;
 
+  /// Pointer to this account's own E2EE profile photo (synced across devices).
+  AvatarRef? avatar;
+
   /// Per-chat state that follows the person across devices (pins, mutes, deleted chats), by
   /// conversation id. Entries equal to the default are not stored.
   final Map<String, ChatPref> chatPrefs;
@@ -134,6 +195,7 @@ class AppSettings {
     'notifyFrom': notifyShowSender,
     'sounds': sounds,
     'haptics': haptics,
+    if (avatar != null) 'avatar': avatar!.toJson(),
     if (chatPrefs.values.any((p) => !p.isDefault))
       'chats': {
         for (final e in chatPrefs.entries)
@@ -171,6 +233,7 @@ class AppSettings {
       notifyShowSender: b('notifyFrom', false),
       sounds: b('sounds', false),
       haptics: b('haptics', true),
+      avatar: AvatarRef.tryFromJson(j['avatar']),
       chatPrefs: {
         if (j['chats'] is Map)
           for (final e in (j['chats'] as Map).entries)

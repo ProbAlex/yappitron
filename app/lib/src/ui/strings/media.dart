@@ -76,8 +76,12 @@ abstract final class MediaStrings {
 
   // Attaching
   static const attachPhotoOrVideo = 'Photo or video';
+  static const attachGif = 'GIF';
   static const attachFile = 'File';
   static const attachCamera = 'Camera';
+  static const attachPasteFromClipboard = 'Paste from clipboard';
+  static const clipboardPermissionDenied = 'Clipboard access was blocked by the browser.';
+  static const clipboardNoImage = 'No image or GIF found on the clipboard.';
   static const removeAttachment = 'Remove';
   static String removeAttachmentNamed(String name) => 'Remove $name';
 

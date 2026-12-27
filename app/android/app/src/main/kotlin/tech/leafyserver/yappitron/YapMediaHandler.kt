@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.media.MediaScannerConnection
@@ -28,6 +30,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -55,10 +58,19 @@ class YapMediaHandler(private val context: Context) : MethodChannel.MethodCallHa
                 val quality = (call.argument<Number>("quality")?.toInt() ?: 85).coerceIn(1, 100)
                 // Re-encoding raw pixel data always strips EXIF/GPS/XMP metadata.
                 val stripMetadata = call.argument<Boolean>("stripMetadata") ?: true
+                val squareCrop = call.argument<Boolean>("squareCrop") ?: false
+                val forceJpeg = call.argument<Boolean>("forceJpeg") ?: false
 
                 executor.execute {
                     try {
-                        val encoded = encodePhotoInternal(bytes, maxEdge, quality, stripMetadata)
+                        val encoded = encodePhotoInternal(
+                            bytes,
+                            maxEdge,
+                            quality,
+                            stripMetadata,
+                            squareCrop,
+                            forceJpeg
+                        )
                         mainHandler.post { result.success(encoded) }
                     } catch (t: Throwable) {
                         mainHandler.post {
@@ -104,23 +116,78 @@ class YapMediaHandler(private val context: Context) : MethodChannel.MethodCallHa
         bytes: ByteArray,
         maxEdge: Int?,
         quality: Int,
-        @Suppress("UNUSED_PARAMETER") stripMetadata: Boolean
+        @Suppress("UNUSED_PARAMETER") stripMetadata: Boolean,
+        squareCrop: Boolean,
+        forceJpeg: Boolean
     ): Map<String, Any> {
-        val decoded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            decodeWithImageDecoder(bytes, maxEdge)
+        var working = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            decodeWithImageDecoder(bytes, maxEdge, squareCrop)
         } else {
-            decodeLegacy(bytes, maxEdge)
+            decodeLegacy(bytes, maxEdge, squareCrop)
         }
 
         try {
-            val width = decoded.width
-            val height = decoded.height
-            val usePng = hasRealTransparency(decoded)
+            if (squareCrop) {
+                val side = min(working.width, working.height)
+                val x = (working.width - side) / 2
+                val y = (working.height - side) / 2
+                if (working.width != side || working.height != side) {
+                    val cropped = Bitmap.createBitmap(working, x, y, side, side)
+                    if (cropped !== working) {
+                        working.recycle()
+                        working = cropped
+                    }
+                }
+                if (maxEdge != null && maxEdge > 0 && side > maxEdge) {
+                    val scaled = Bitmap.createScaledBitmap(working, maxEdge, maxEdge, true)
+                    if (scaled !== working) {
+                        working.recycle()
+                        working = scaled
+                    }
+                }
+            }
+
+            if (forceJpeg && working.hasAlpha()) {
+                val flat = Bitmap.createBitmap(working.width, working.height, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(flat)
+                canvas.drawColor(Color.WHITE)
+                canvas.drawBitmap(working, 0f, 0f, null)
+                working.recycle()
+                working = flat
+            }
+
+            val width = working.width
+            val height = working.height
+
+            if (forceJpeg) {
+                val maxAvatarBytes = 200 * 1024
+                val qualities = linkedSetOf(quality, 85, 72, 55).filter { it <= quality }.ifEmpty { listOf(quality) }
+                var encodedBytes = ByteArray(0)
+                for (q in qualities) {
+                    val output = ByteArrayOutputStream()
+                    val ok = working.compress(Bitmap.CompressFormat.JPEG, q, output)
+                    if (!ok) {
+                        throw IllegalStateException("Bitmap.compress failed for image/jpeg")
+                    }
+                    encodedBytes = output.toByteArray()
+                    if (encodedBytes.size <= maxAvatarBytes) {
+                        break
+                    }
+                }
+                return mapOf(
+                    "bytes" to encodedBytes,
+                    "mime" to "image/jpeg",
+                    "width" to width,
+                    "height" to height
+                )
+            }
+
+            val usePng = hasRealTransparency(working)
             val format = if (usePng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
             val mime = if (usePng) "image/png" else "image/jpeg"
 
             val output = ByteArrayOutputStream()
-            val ok = decoded.compress(format, quality, output)
+            val ok = working.compress(format, quality, output)
             if (!ok) {
                 throw IllegalStateException("Bitmap.compress failed for $mime")
             }
@@ -132,20 +199,20 @@ class YapMediaHandler(private val context: Context) : MethodChannel.MethodCallHa
                 "height" to height
             )
         } finally {
-            decoded.recycle()
+            working.recycle()
         }
     }
 
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.P)
-    private fun decodeWithImageDecoder(bytes: ByteArray, maxEdge: Int?): Bitmap {
+    private fun decodeWithImageDecoder(bytes: ByteArray, maxEdge: Int?, squareCrop: Boolean): Bitmap {
         val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
         return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             val srcW = info.size.width
             val srcH = info.size.height
-            val longEdge = max(srcW, srcH)
-            if (maxEdge != null && maxEdge > 0 && longEdge > maxEdge) {
-                val scale = maxEdge.toDouble() / longEdge.toDouble()
+            val refEdge = if (squareCrop) min(srcW, srcH) else max(srcW, srcH)
+            if (maxEdge != null && maxEdge > 0 && refEdge > maxEdge) {
+                val scale = maxEdge.toDouble() / refEdge.toDouble()
                 val targetW = max(1, (srcW * scale).roundToInt())
                 val targetH = max(1, (srcH * scale).roundToInt())
                 decoder.setTargetSize(targetW, targetH)
@@ -153,7 +220,7 @@ class YapMediaHandler(private val context: Context) : MethodChannel.MethodCallHa
         }
     }
 
-    private fun decodeLegacy(bytes: ByteArray, maxEdge: Int?): Bitmap {
+    private fun decodeLegacy(bytes: ByteArray, maxEdge: Int?, squareCrop: Boolean): Bitmap {
         val orientation = try {
             ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(
                 ExifInterface.TAG_ORIENTATION,
@@ -171,8 +238,8 @@ class YapMediaHandler(private val context: Context) : MethodChannel.MethodCallHa
 
         var sampleSize = 1
         if (maxEdge != null && maxEdge > 0) {
-            val longEdge = max(bounds.outWidth, bounds.outHeight)
-            while (longEdge / (sampleSize * 2) >= maxEdge) {
+            val refEdge = if (squareCrop) min(bounds.outWidth, bounds.outHeight) else max(bounds.outWidth, bounds.outHeight)
+            while (refEdge / (sampleSize * 2) >= maxEdge) {
                 sampleSize *= 2
             }
         }
@@ -193,15 +260,17 @@ class YapMediaHandler(private val context: Context) : MethodChannel.MethodCallHa
             }
         }
 
-        val longEdge = max(bitmap.width, bitmap.height)
-        if (maxEdge != null && maxEdge > 0 && longEdge > maxEdge) {
-            val scale = maxEdge.toDouble() / longEdge.toDouble()
-            val targetW = max(1, (bitmap.width * scale).roundToInt())
-            val targetH = max(1, (bitmap.height * scale).roundToInt())
-            val scaled = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
-            if (scaled !== bitmap) {
-                bitmap.recycle()
-                bitmap = scaled
+        if (!squareCrop) {
+            val longEdge = max(bitmap.width, bitmap.height)
+            if (maxEdge != null && maxEdge > 0 && longEdge > maxEdge) {
+                val scale = maxEdge.toDouble() / longEdge.toDouble()
+                val targetW = max(1, (bitmap.width * scale).roundToInt())
+                val targetH = max(1, (bitmap.height * scale).roundToInt())
+                val scaled = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+                if (scaled !== bitmap) {
+                    bitmap.recycle()
+                    bitmap = scaled
+                }
             }
         }
 

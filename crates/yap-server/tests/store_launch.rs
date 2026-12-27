@@ -1270,7 +1270,7 @@ async fn api_responses_carry_no_store_security_headers_and_are_never_compressed(
             .and_then(|v| v.to_str().ok())
             .expect("CSP header");
         assert!(
-            csp.contains("connect-src 'self' wss://yap.test"),
+            csp.contains("connect-src 'self' blob: wss://yap.test"),
             "{label}: unexpected CSP {csp:?}"
         );
     }
@@ -1290,12 +1290,12 @@ async fn api_responses_carry_no_store_security_headers_and_are_never_compressed(
         .get(header::CONTENT_SECURITY_POLICY)
         .and_then(|v| v.to_str().ok())
         .unwrap();
-    assert!(index_csp.contains("connect-src 'self' wss://yap.test"));
+    assert!(index_csp.contains("connect-src 'self' blob: wss://yap.test"));
     assert!(
         yap_server::web_csp_for_domain("127.0.0.1")
             .to_str()
             .unwrap()
-            .contains("connect-src 'self' wss://127.0.0.1:* ws://127.0.0.1:*")
+            .contains("connect-src 'self' blob: wss://127.0.0.1:* ws://127.0.0.1:*")
     );
 
     std::fs::remove_dir_all(&dir).unwrap();

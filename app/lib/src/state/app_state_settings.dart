@@ -156,6 +156,7 @@ extension YapAppSettings on YapApp {
   /// server copy ([remote] null) is replaced by this device's copy.
   void _adoptRemote(int version, Map<String, dynamic>? remote) {
     final muteBefore = pushMuteMap();
+    final prevAvatar = settings.avatar;
     if (remote == null) {
       final all = settings.toJson();
       _sync.dirty.addAll(all.keys.where((k) => k != 'chats'));
@@ -166,12 +167,34 @@ extension YapAppSettings on YapApp {
     final local = settings.toJson();
     final merged = Map<String, dynamic>.of(remote);
     for (final k in _sync.dirty) {
-      if (k != 'chats' && !k.startsWith('chats/') && local.containsKey(k)) merged[k] = local[k];
+      if (k != 'chats' && !k.startsWith('chats/') && k != 'avatar' && local.containsKey(k)) {
+        merged[k] = local[k];
+      }
+    }
+    // Own avatar pointer merges strictly by highest-version-wins so a newer upload or removal
+    // tombstone on any device can never be rolled back by an older copy.
+    final localAv = AvatarRef.tryFromJson(local['avatar']);
+    final remoteAv = AvatarRef.tryFromJson(remote['avatar']);
+    final lv = localAv?.version ?? 0;
+    final rv = remoteAv?.version ?? 0;
+    if (rv > lv) {
+      merged['avatar'] = remoteAv!.toJson();
+      _sync.dirty.remove('avatar');
+    } else if (lv > rv) {
+      merged['avatar'] = localAv!.toJson();
+      _sync.dirty.add('avatar');
+    } else if (remoteAv != null) {
+      merged['avatar'] = remoteAv.toJson();
+      _sync.dirty.remove('avatar');
+    } else {
+      merged.remove('avatar');
+      _sync.dirty.remove('avatar');
     }
     merged['chats'] = _mergeChats(_chatMap(local), _chatMap(remote));
     if ((merged['chats'] as Map).isEmpty) merged.remove('chats');
     settings = AppSettings.fromJson(merged, version: version);
     if (!mapEquals(muteBefore, pushMuteMap())) _pushMuteChanges.add(null);
+    if (settings.avatar != prevAvatar) _onOwnAvatarPointerUpdated(settings.avatar);
     unawaited(_takeLegacyAutoLoad());
     unawaited(_enforceDeleted());
   }

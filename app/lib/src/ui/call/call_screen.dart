@@ -311,7 +311,7 @@ class _CallViewState extends State<_CallView> {
             // Every tile is a keyed direct child of this one Stack, so changing the stage only
             // changes a tile's geometry and never reparents or recreates its video renderer.
             child: Stack(
-              clipBehavior: Clip.hardEdge,
+              clipBehavior: Clip.none,
               children: [
                 if (stage == CallStage.connecting)
                   Positioned.fill(
@@ -514,10 +514,28 @@ class _CallViewState extends State<_CallView> {
 
   Widget _tileFor(_PlacedTile entry) {
     final p = entry.peer;
+    final String displayName;
+    final String? avatarUsername;
+    final bool showPhoto;
+    if (p.isLocal) {
+      final own = widget.app.username;
+      final hasOwn = own != null && own.isNotEmpty;
+      displayName = CallText.youLabel;
+      avatarUsername = hasOwn ? own : null;
+      showPhoto = hasOwn;
+    } else {
+      final resolved = widget.app.callNameFor(widget.session.callId, p.identity);
+      final hasResolved = resolved != null && resolved.isNotEmpty;
+      displayName = hasResolved ? resolved : CallText.participant;
+      avatarUsername = hasResolved ? resolved : null;
+      showPhoto = hasResolved;
+    }
     if (entry.isScreen) {
       return ParticipantTile(
         key: ValueKey(entry.key),
-        name: p.isLocal ? CallText.youLabel : _nameOf(p),
+        name: displayName,
+        avatarUsername: avatarUsername,
+        showPhoto: showPhoto,
         video: p.screen,
         isScreen: true,
         isLocal: p.isLocal,
@@ -525,7 +543,9 @@ class _CallViewState extends State<_CallView> {
     }
     return ParticipantTile(
       key: ValueKey(entry.key),
-      name: p.isLocal ? CallText.youLabel : _nameOf(p),
+      name: displayName,
+      avatarUsername: avatarUsername,
+      showPhoto: showPhoto,
       video: p.camera,
       isLocal: p.isLocal,
       micOn: p.micOn,
@@ -556,10 +576,6 @@ class _CallViewState extends State<_CallView> {
     }
     return _PermissionCard(body: callFailureText(notice));
   }
-
-  String _nameOf(CallPeer p) =>
-      widget.app.callNameFor(widget.session.callId, p.identity) ??
-      CallText.participant;
 }
 
 class _PlacedTile {
