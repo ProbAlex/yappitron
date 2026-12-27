@@ -631,7 +631,7 @@ final class YapCallKitManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
   }
 
   private func requestFlutterEngine() {
-    let notify = { [weak self] in
+    let notify: () -> Void = { [weak self] in
       self?.onNeedsFlutterEngine?()
     }
     if Thread.isMainThread {
