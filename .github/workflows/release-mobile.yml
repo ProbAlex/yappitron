@@ -395,6 +395,27 @@ jobs:
             -exportOptionsPlist "${RUNNER_TEMP}/ExportOptions.plist" \
             -exportPath build/ios/ipa
 
+          # Verify Dart FFI symbols (_yap_call, _yap_free) actually survived Release linking and
+          # stripping in the final exported .ipa so dlsym(RTLD_DEFAULT, ...) can never fail on iOS.
+          IPA_CHECK="$(find build/ios/ipa -maxdepth 1 -name '*.ipa' | head -n 1)"
+          if [ -z "$IPA_CHECK" ]; then
+            echo "::error::No .ipa produced under app/build/ios/ipa/"
+            exit 1
+          fi
+          VERIFY_DIR="${RUNNER_TEMP}/ipa-verify"
+          rm -rf "$VERIFY_DIR"
+          unzip -q "$IPA_CHECK" "Payload/Runner.app/Runner" -d "$VERIFY_DIR"
+          RUNNER_BIN="${VERIFY_DIR}/Payload/Runner.app/Runner"
+          EXPORTS="$(xcrun dyld_info -exports "$RUNNER_BIN")"
+          for sym in _yap_call _yap_free; do
+            if ! grep -Eq "(^|[[:space:]])${sym}([[:space:]]|$)" <<<"$EXPORTS"; then
+              echo "::error::Exported dyld symbol ${sym} missing from ${RUNNER_BIN}! dlsym(RTLD_DEFAULT) would fail at runtime."
+              exit 1
+            fi
+          done
+          echo "Verified dyld exports in final signed IPA: _yap_call and _yap_free present."
+          rm -rf "$VERIFY_DIR"
+
       - name: Validate & optionally upload IPA to TestFlight (altool)
         if: ${{ inputs.validate_ios || inputs.upload_testflight }}
         env:
